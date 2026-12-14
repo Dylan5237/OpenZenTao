@@ -332,15 +332,11 @@ class ShellNodeStub {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it("M2 集中模式多职责导航去重并保留独立动作授权与干净外壳文案", async () => {
-  const html = await readFile("web/index.html", "utf8");
-  expect(html).toContain("<span>管理配置</span>");
-  expect(html).not.toContain(">仅管理员<");
-  expect(html).toContain("按本人禅道与职责授权显示");
-
+function setupShell() {
   const ids = new Map<string, ShellNodeStub>();
   for (const id of [
     "portal-shell",
@@ -445,6 +441,38 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
   });
 
   shell.drawSidebar(identity, rdRole);
+  return { shell, ids, openRoleTool };
+}
+
+it("改期等提示能自动消失、手动关闭，退出时立即清除，不能带到下一账号", () => {
+  vi.useFakeTimers();
+  const { shell, ids } = setupShell();
+  const portal = ids.get("portal-shell")!;
+  shell.toast("上一个账号的改期回执", "warning");
+  expect(portal.textContent).toContain("改期回执");
+  shell.clear();
+  expect(portal.textContent).not.toContain("改期回执");
+  expect(vi.getTimerCount()).toBe(0);
+  shell.toast("同步完成");
+  portal.querySelector(".toast-close-btn")!.click();
+  expect(portal.textContent).not.toContain("同步完成");
+  expect(vi.getTimerCount()).toBe(0);
+  shell.toast("下一条");
+  vi.advanceTimersByTime(2000);
+  shell.toast("最新提示");
+  vi.advanceTimersByTime(1500);
+  expect(portal.textContent).not.toContain("下一条");
+  expect(portal.textContent).toContain("最新提示");
+  vi.advanceTimersByTime(2000);
+  expect(portal.textContent).not.toContain("最新提示");
+});
+
+it("M2 集中模式多职责导航去重并保留独立动作授权与干净外壳文案", async () => {
+  const html = await readFile("web/index.html", "utf8");
+  expect(html).toContain("<span>管理配置</span>");
+  expect(html).not.toContain(">仅管理员<");
+  expect(html).toContain("按本人禅道与职责授权显示");
+  const { ids, openRoleTool } = setupShell();
 
   // 顶栏去重复组标签与重复账号角色徽标
   const tabs = ids.get("role-tabs")!;

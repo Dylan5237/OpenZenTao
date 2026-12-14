@@ -89,17 +89,21 @@ export function createMeridianShell({
   let notifyAccount;
   let activePopup,
     collapsed = false;
+  let toastTimer, toastStack;
+  function clearToast() {
+    clearTimeout(toastTimer);
+    toastStack?.replaceChildren();
+  }
   function toast(message, tone = "info") {
     const host = byId("portal-shell");
-    if (!host || !message) return;
-    let stack = host.querySelector(":scope > .toast-stack");
-    if (!stack) {
-      stack = el("div", "toast-stack");
-      stack.setAttribute("role", "status");
-      stack.setAttribute("aria-live", "polite");
-      host.append(stack);
+    if (!host || !message || !session.identity) return;
+    if (!toastStack) {
+      toastStack = el("div", "toast-stack");
+      toastStack.setAttribute("role", "status");
+      toastStack.setAttribute("aria-live", "polite");
+      host.append(toastStack);
     }
-    stack.replaceChildren();
+    clearToast();
     const item = el(
       "div",
       "toast-item" + (tone !== "info" ? " tone-" + tone : ""),
@@ -115,15 +119,11 @@ export function createMeridianShell({
         15,
       ),
     );
-    const dismiss = btn("toast-close-btn", "×", () => {
-      clearTimeout(toastTimer);
-      item.remove();
-    });
+    const dismiss = btn("toast-close-btn", "×", clearToast);
     dismiss.setAttribute("aria-label", "关闭提示");
     item.append(sym, el("span", "toast-message", message), dismiss);
-    stack.append(item);
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => stack.replaceChildren(), 3200);
+    toastStack.append(item);
+    toastTimer = setTimeout(clearToast, 3200);
   }
   let baseBrandSub = "禅道协作工作台";
   function drawAccount(identity, role) {
@@ -760,6 +760,7 @@ export function createMeridianShell({
     date,
     toast,
     clear: () => {
+      clearToast();
       if (!managementSectionsFor(session.identity).length) {
         notifyAccount = undefined;
         notifyBadges = {};

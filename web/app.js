@@ -1762,6 +1762,7 @@ function mountPortal(
             finishDeadlineModal();
           },
           onAdjusted(receipt) {
+            if (!scope.current()) return;
             needsSectionRefresh = true;
             closeOverlay({ readMode: "sync" });
             finishDeadlineModal();
@@ -1786,7 +1787,6 @@ function mountPortal(
     editingRoles = true;
     sidebar.hidden = true;
     nav.hidden = true;
-    roleTabs.hidden = true;
     reportPeriod.hidden = true;
     syncToolbarGroup();
     roleSettings.hidden = true;
@@ -2416,7 +2416,9 @@ function mountPortal(
         ? openDeadlineAdjust
         : undefined,
       close: closeOverlay,
-      toast: shell.toast,
+      toast: (message, tone) => {
+        if (scope.current()) shell.toast(message, tone);
+      },
       setBadge: (id, count) => {
         if (scope.current()) setBadge(id, count);
       },

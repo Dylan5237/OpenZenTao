@@ -677,6 +677,12 @@ select {
   max-width: 100%;
   pointer-events: auto;
 }
+@media (max-width: 1140px) {
+  #portal-shell > .toast-stack {
+    top: auto;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .toast-message {
   min-width: 0;
   overflow-wrap: anywhere;
