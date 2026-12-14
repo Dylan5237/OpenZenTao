@@ -82,6 +82,10 @@ export function dataset() {
   }));
   const team = {
     cache: { taskMinutes: 0 },
+    // 仅有计划窗口和测试阻塞的合成版本，不创建发布事实。
+    releaseCalendar: [
+      { product: 29, version: "V1.0.0", date: end, owner: "pm" },
+    ],
     teams: {
       dev: { name: "研发组", lead: "rm", members: ["rd", "qa", "rm"] },
       design: { name: "设计组", lead: "dm", members: ["ds", "dm"] },
@@ -145,6 +149,7 @@ export function dataset() {
       branch: 0,
       module: product === 30 ? 6 : id < 108 ? 4 : 5,
       plan: product === 30 ? "" : id < 108 ? "22" : "23",
+      ...([110, 111].includes(id) && { keywords: "版本:V1.0.0" }),
       parent: 0,
       isParent: false,
       assignedTo,

@@ -34,9 +34,12 @@ try {
     dataDir,
     readOnly: false,
     centralAgent: true,
+    taskNotifyPolicy: { enabled: true },
     // 只渲染样例卡片。无企微凭据、无真实通道，回环限制见 isolate.mjs。
     notify: {
       enabled: true,
+      // 只有兼岗样例能进入通知管理。演示进程阻断除本地模拟禅道以外的出站请求。
+      adminAccounts: ["lead"],
       taskDeadlineNotify: { mode: "dry-run" },
       identities: roles.map((zentaoAccount) => ({
         instanceId: "demo",
@@ -102,6 +105,45 @@ try {
   )
     throw Error();
   stage = "模拟端口";
+  // 体验状态目录由 isolate 独占创建。使用与工作台相同的配置服务初始化合成试点。
+  const { openRecipientGrantStore } = await load(
+    "core/store/recipient-grant-store.js",
+  );
+  const { openNotificationAdminConfigStore } = await load(
+    "core/store/notification-admin-config-store.js",
+  );
+  const options = { dataDir, clock: Date.now, env };
+  const accounts = cfg.taskDeadlineAdjust.allowedAccounts;
+  const grants = openRecipientGrantStore(options);
+  try {
+    grants.confirm(
+      "demo",
+      "lead",
+      accounts.map((account) => ({
+        account,
+        wecomUserId: "sample-" + account,
+        allowedProducts: [29],
+        taskNotifyAuthorized: true,
+        taskDeadlineAdjustAuthorized: true,
+        managerNotifyAuthorized: ["dm", "rm"].includes(account),
+        bugNotifyAuthorized: false,
+        bugMinimalDisclosureApproved: false,
+      })),
+    );
+  } finally {
+    grants.close();
+  }
+  const settings = openNotificationAdminConfigStore(options);
+  try {
+    settings.savePilotScope("demo", "lead", {
+      enabled: true,
+      accounts,
+      products: [29],
+      includeParentTasks: false,
+    });
+  } finally {
+    settings.close();
+  }
   const api = mock(data, +upstream, +delay, run);
   api.listen(+upstream, host);
   await once(api, "listening");
@@ -123,7 +165,7 @@ try {
         "/\n  填 ds 体验设计交接，填 rm 拆解研发任务。演示口令 demo123。",
     );
     console.log(
-      "  兼任设计主管与产品管理填 lead。其他体验账号   qa  rd  dm  pm  fb  pj\n  仅限合成数据。重启重置，不要输入真实口令。\n",
+      "  兼任设计主管、产品管理及通知管理填 lead。其他体验账号   qa  rd  dm  pm  fb  pj\n  仅限合成数据。重启重置，不要输入真实口令。\n",
     );
     console.log("  保留窗口即可使用。回到此窗口按回车停止。\n");
     process.stdin.once("data", stop);

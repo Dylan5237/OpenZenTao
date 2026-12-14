@@ -16,11 +16,13 @@ const kit = process.argv[2] === "--kit" ? resolve(process.argv[3]) : undefined;
 assert.deepEqual(kitPorts(), ["18481", "18482"]);
 assert.deepEqual(kitPorts(true), ["18483", "18484"]);
 assert.throws(() => kitPorts("18485"));
+assert.deepEqual(kitPorts(false, true), ["18485", "18486"]);
+assert.throws(() => kitPorts(true, true));
+assert.throws(() => kitPorts(false, "18485"));
+const manifest =
+  kit && JSON.parse(await readFile(join(kit, "integrity.json"), "utf8"));
 const [web = "18591", up = "18592"] = kit
-  ? kitPorts(
-      JSON.parse(await readFile(join(kit, "integrity.json"), "utf8"))
-        .sideBySide,
-    )
+  ? kitPorts(manifest.sideBySide, manifest.neon)
   : process.argv.slice(2);
 ports(web, up);
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -86,9 +88,32 @@ async function user(account) {
       cookie,
       "X-Bzt-Csrf": result.csrfToken,
     });
+  call.policyPreview = (policy) =>
+    post(
+      "admin/notifications/policy/preview",
+      { policy },
+      {
+        cookie,
+        "X-Bzt-Csrf": result.csrfToken,
+      },
+    );
+  call.simulate = () =>
+    post(
+      "admin/notifications/simulate",
+      {},
+      {
+        cookie,
+        "X-Bzt-Csrf": result.csrfToken,
+      },
+    );
   call.read = async (path) => {
     const response = await fetch(base + "/api/" + path, {
-      headers: { cookie, "X-Bzt-Csrf": result.csrfToken },
+      headers: {
+        origin: base,
+        "Content-Type": "application/json",
+        cookie,
+        "X-Bzt-Csrf": result.csrfToken,
+      },
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
@@ -147,6 +172,17 @@ try {
     [29],
   );
   const lead = await user("lead");
+  assert.equal((await lead.read("session")).notificationAdmin, true);
+  assert.notEqual((await ds.read("session")).notificationAdmin, true);
+  assert.equal((await ds.simulate()).response.status, 403);
+  const { response: simulation, result: trial } = await lead.simulate();
+  assert.equal(simulation.status, 200);
+  assert.equal(trial.mode, "dry-run");
+  assert.ok(trial.recipients > 0 && trial.recipients <= 5);
+  assert.equal(trial.outbox.accepted, 0);
+  const leadPreview = await lead.read("notifications/preview?view=personal");
+  assert.equal(leadPreview.taskDeadline.items.length, 0);
+  assert.ok(!("collector" in leadPreview));
   const leadRoles = (await lead.read("session")).roles.map((r) => r.id).sort();
   assert.deepEqual(leadRoles, ["DM", "PM"]);
   assert.deepEqual(
@@ -156,14 +192,34 @@ try {
   const { story } = await ds.read("tasks/deadline-context?role=DS&taskId=1182");
   assert.equal(story.id, 118);
   assert.ok(story.spec && story.verify && story.untrusted);
+  const calendar = (await ds.read("session")).releaseCalendar;
+  assert.equal(calendar[0]?.version, "V1.0.0");
+  const release = await ds("get_plan_progress", {
+    product: "29",
+    view: "release",
+    version: calendar[0].version,
+  });
+  assert.equal(release.data?.gate, "blocked", release.code);
+  assert.deepEqual(
+    release.data.openSeriousBugs.map(({ id }) => id),
+    [81],
+  );
+  assert.ok(release.data.testIncompleteStoryIds.includes(110));
   const notices = await ds.notifications();
   const upcoming = notices.taskDeadline;
   assert.equal(upcoming.mode, "dry-run");
   assert.equal(upcoming.completeness, "complete");
+  assert.equal(notices.effectivePolicy.grantStatus, "approved");
+  assert.equal(notices.effectivePolicy.enabled, true);
   assert.equal(
     upcoming.digest.previewMessage.url,
     base + "/?view=notifications-preview",
   );
+  const { policy } = await lead.read("admin/notifications/state");
+  const { result: adminView } = await lead.policyPreview(policy);
+  const mine = adminView.digest.find(({ account }) => account === "ds");
+  assert.deepEqual(mine.segments, upcoming.digest.segments);
+  assert.deepEqual(mine.previewMessage, upcoming.digest.previewMessage);
   const overdue = upcoming.items.find(({ id }) => id === 1182);
   assert.equal(overdue.timeState, "overdue");
   assert.equal(overdue.managerAccount, "dm");
@@ -258,6 +314,10 @@ try {
     follow.data.stages.filter((row) => row.required).map((row) => row.state),
     ["not_started", "not_started", "not_started"],
   );
+  const queue = await ds("get_monthly_dev_queue", {});
+  assert.equal(queue.completeness, "complete", queue.code);
+  assert.ok(queue.data.mainPoolIds.includes(id));
+  assert.ok(!queue.data.mainPoolIds.includes(201));
   assert.equal((await ds("get_story_progress", { storyId: 201 })).ok, false);
   const drafts = [];
   for (const account of ["rd", "fb"]) {

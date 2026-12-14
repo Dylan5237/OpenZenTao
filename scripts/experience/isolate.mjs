@@ -5,9 +5,15 @@ import { pathToFileURL } from "node:url";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 export const host = "127.0.0.1";
 export const origin = (port) => "http://" + host + ":" + port;
-// 只允许两组固定回环端口。对照试用时，两个体验包的会话、回执和模拟上游互不影响。
-export function kitPorts(sideBySide = false) {
-  if (typeof sideBySide !== "boolean") throw Error("invalid kit mode");
+// 只允许固定回环端口。对照试用时，各包的会话、回执和模拟上游互不影响。
+export function kitPorts(sideBySide = false, neon = false) {
+  if (
+    typeof sideBySide !== "boolean" ||
+    typeof neon !== "boolean" ||
+    (sideBySide && neon)
+  )
+    throw Error("invalid kit mode");
+  if (neon) return ["18485", "18486"];
   return sideBySide ? ["18483", "18484"] : ["18481", "18482"];
 }
 export function ports(a, b) {

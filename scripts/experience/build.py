@@ -80,8 +80,8 @@ def launcher(path, action):
     path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
 
 
-def assemble(out, version, side_by_side=False):
-    web, upstream = (18483, 18484) if side_by_side else (18481, 18482)
+def assemble(out, version, side_by_side=False, neon=False):
+    web, upstream = (18485, 18486) if neon else (18483, 18484) if side_by_side else (18481, 18482)
     if os.name != "nt" or not re.fullmatch(r"\d+\.\d+\.\d+-rc\.\d+", version):
         raise SystemExit("只支持 Windows 隔离候选，版本格式示例 1.0.4-rc.4。")
     if git("status", "--porcelain") or REPO in out.parents or str(out).startswith("\\\\"):
@@ -118,13 +118,13 @@ def assemble(out, version, side_by_side=False):
         for file in ["start", "demo", "data", "mock", "writes", "isolate"]:
             shutil.copyfile(src / f"scripts/experience/{file}.mjs", experience / f"{file}.mjs")
         guide = (src / "docs/tiangong-quickstart.md").read_text(encoding="utf-8")
-        guide = guide.replace("127.0.0.1:18481/", f"127.0.0.1:{web}/")
+        guide = guide.replace("127.0.0.1:18485/", f"127.0.0.1:{web}/")
         (kit / "先读我.txt").write_bytes(guide.encode("utf-8-sig"))
     launcher(kit / "打开隔离体验.cmd", "")
     launcher(kit / "停止隔离体验.cmd", " --stop")
     files = {p.relative_to(kit).as_posix(): digest(p) for p in sorted(kit.rglob("*")) if p.is_file()}
     write_json(kit / "integrity.json", dict(version=version, sourceSha=sha, node=NODE,
-                                            sideBySide=side_by_side, files=files))
+                                            sideBySide=side_by_side, neon=neon, files=files))
     subprocess.run([exe, kit / "experience/start.mjs", "--verify"], check=True)
     package = out / f"better-zentao-{version}-isolated-x64.zip"
     with zipfile.ZipFile(package, "x") as archive:
@@ -140,6 +140,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--side-by-side", action="store_true", help="使用隔离的第二组回环端口，保留在用的试用记录")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--neon", action="store_true", help="使用桌面弹窗版体验端口，与前两轮试用互相隔离")
+    mode.add_argument("--side-by-side", action="store_true", help="使用隔离的第二组回环端口，保留在用的试用记录")
     args = parser.parse_args()
-    assemble(args.out.resolve(), args.version, args.side_by_side)
+    assemble(args.out.resolve(), args.version, args.side_by_side, args.neon)

@@ -92,8 +92,8 @@ async function active(sha, up) {
 }
 
 async function main() {
-  const { sourceSha: sha, sideBySide } = verify();
-  const [web, up] = kitPorts(sideBySide);
+  const { sourceSha: sha, sideBySide, neon } = verify();
+  const [web, up] = kitPorts(sideBySide, neon);
   if (mode === "--verify") {
     console.log("体验包校验通过 " + sha);
     return;
