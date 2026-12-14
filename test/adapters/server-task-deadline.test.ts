@@ -15,6 +15,7 @@ import {
   externalOrigin,
   login,
   password,
+  storyPath,
   useServerFixture,
 } from "../helpers/server-fixture.ts";
 import {
@@ -29,6 +30,7 @@ import {
 const fixture = useServerFixture();
 const candidates = "/api/tasks/deadline-candidates";
 const change = "/api/tasks/deadline-adjust";
+const context = "/api/tasks/deadline-context?taskId=31&role=RD";
 const wecomConfig = { corpId: "fixture-corp", agentId: 100 };
 const wecomEnv = { BZT_WECOM_APP_SECRET: "isolated-app-fixture-secret" };
 
@@ -288,6 +290,7 @@ function installDeadlineFetch(fake: ReturnType<typeof fakeDeadlineApi>) {
       return path.startsWith("/api.php/v1/tasks/") ||
         path.startsWith("/api.php/v1/executions/") ||
         path === "/api.php/v2/executions" ||
+        path === "/api.php/v2/task/view" ||
         path === "/api.php/v2/action/comment"
         ? fake.handler(url, init)
         : standard(url, init);
@@ -304,6 +307,129 @@ function installDeadlineFetch(fake: ReturnType<typeof fakeDeadlineApi>) {
     },
   };
 }
+
+it("FB-002 仅核对本人所选任务及关联需求，投影可见正文和验收，不写入", async () => {
+  const fx = await setup();
+  await login(fx.client);
+  expect((await fx.client.send(context)).body).toMatchObject({
+    taskId: 31,
+    story: null,
+  });
+  fx.fake.tasks.set(31, { ...deadlineTask(), story: 101 });
+  const story = fixture.upstream().instances.instanceA.story;
+  Object.assign(story, {
+    spec: "<p>筛选 &amp; 导出</p><script>不可展示</script><p>[bzt:v1 {}]</p>",
+    verify: "<p>结果只含所选部门</p>",
+  });
+  const response = await fx.client.send(context);
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    taskId: 31,
+    story: {
+      id: 101,
+      title: story.title,
+      spec: "筛选 & 导出",
+      verify: "结果只含所选部门",
+      untrusted: true,
+    },
+  });
+  expect(
+    fixture
+      .upstream()
+      .requests.filter(({ path }) => path.startsWith("/api.php/v1/stories/"))
+      .map(({ path }) => path),
+  ).toEqual([storyPath]);
+  expect(fx.fake.puts).toHaveLength(0);
+  expect(fx.sends).toHaveLength(0);
+});
+
+it.each([
+  "他人任务",
+  "未授予职责",
+  "产品受限职责",
+  "他人反馈",
+  "跨产品",
+  "禅道拒绝",
+  "已删除需求",
+])("FB-002 %s 不得返回关联需求", async (kind) => {
+  const fx = await setup();
+  const upstream = fixture.upstream();
+  fx.fake.tasks.set(31, {
+    ...deadlineTask(),
+    story: 101,
+    assignedTo: kind === "他人任务" ? "bob" : "alice",
+  });
+  const story = upstream.instances.instanceA.story;
+  if (kind === "禅道拒绝") upstream.fail("instanceA", "alice", storyPath, 403);
+  if (kind === "已删除需求") Object.assign(story, { deleted: true });
+  if (kind === "跨产品") story.product = 30;
+  if (kind === "他人反馈") {
+    story.openedBy = "bob";
+    await writeFile(
+      fixture.teamPath("instanceA"),
+      JSON.stringify({ roles: { FB: ["alice"] } }),
+    );
+  }
+  if (kind === "产品受限职责")
+    await writeFile(
+      fixture.teamPath("instanceA"),
+      JSON.stringify({
+        roles: { RD: ["alice"] },
+        roleProductScopes: [{ account: "alice", role: "RD", productIds: [29] }],
+      }),
+    );
+  await login(fx.client);
+  const response = await fx.client.send(
+    context.replace(
+      "RD",
+      kind === "未授予职责" ? "PM" : kind === "他人反馈" ? "FB" : "RD",
+    ),
+  );
+  const hidden = kind === "已删除需求" || kind === "他人反馈";
+  expect(response.status).toBe(hidden ? 400 : 403);
+  expect(response.body).toMatchObject({
+    code: hidden ? "NOT_FOUND" : "PERMISSION_DENIED",
+  });
+  expect(JSON.stringify(response.body)).not.toContain(story.title);
+  if (["他人任务", "未授予职责", "产品受限职责"].includes(kind))
+    expect(upstream.requests.some(({ path }) => path === storyPath)).toBe(
+      false,
+    );
+});
+
+it("FB-002 核验产品时网络失败不误报为无权", async () => {
+  const fx = await setup();
+  fx.fake.tasks.set(31, { ...deadlineTask(), story: 101 });
+  await login(fx.client);
+  fixture
+    .upstream()
+    .fail("instanceA", "alice", "/api.php/v1/products", "network");
+  const result = await fx.client.send(context);
+  expect(result.status).toBe(503);
+  expect(result.body).toMatchObject({ code: "ZENTAO_UNAVAILABLE" });
+});
+
+it("FB-002 详情读取期间撤销职责，拒绝回传已读取的正文", async () => {
+  const fx = await setup();
+  fx.fake.tasks.set(31, { ...deadlineTask(), story: 101 });
+  await login(fx.client);
+  const pause = fixture.upstream().pauseNextDetail();
+  const pending = fx.client.send(context);
+  await pause.started;
+  try {
+    await writeFile(
+      fixture.teamPath("instanceA"),
+      JSON.stringify({ roles: { RD: ["bob"] } }),
+    );
+  } finally {
+    pause.release();
+  }
+  const response = await pending;
+  expect(response.status).toBe(403);
+  expect(JSON.stringify(response.body)).not.toContain(
+    fixture.upstream().instances.instanceA.story.title,
+  );
+});
 
 it("允许名单只含 alice 时 bob 的候选和写入明确拒绝且零 PUT", async () => {
   const fx = await setup(() => {}, ["alice"]);
@@ -768,6 +894,34 @@ it("候选和改期都需登录，改期缺少 CSRF 或 Origin 时拒绝", async
     200,
   );
   expect((await client.send("/task-deadline.js")).status).toBe(200);
+});
+
+it("CR-020 从通知进入改期时仍显示同一授权任务的产品、模块名称", async () => {
+  const { client } = await setup();
+  await login(client);
+  const result = await client.send(candidates);
+  expect(result.body).toMatchObject({
+    tasks: expect.arrayContaining([
+      expect.objectContaining({
+        id: 31,
+        product: 29,
+        module: 4,
+        productName: "离线产品",
+        moduleName: "模块",
+      }),
+    ]),
+  });
+  const root = deadlineDocument();
+  await renderTaskDeadline(
+    root,
+    {
+      current: () => true,
+      candidates: async () => result.body,
+      submit: async () => ({}),
+    },
+    31,
+  );
+  expect(root.text).toContain("产品 离线产品 · 模块 模块");
 });
 
 it("其他账号不能操作或查询本人的改期", async () => {

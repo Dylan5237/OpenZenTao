@@ -77,6 +77,7 @@ describe("CR-002 WEB-02/05 本地 HTTP 门户", () => {
   it("登录、页面刷新、换号与退出均通过同一本机入口", async () => {
     let now = 1000;
     const close = vi.fn();
+    const checkUpdates = vi.fn(async () => ({ available: true }));
     const login = vi.fn(async (account: string, password: string) => {
       if (password !== "demo") throw new Error("private diagnostic");
       return {
@@ -84,6 +85,7 @@ describe("CR-002 WEB-02/05 本地 HTTP 门户", () => {
         readRoles: async () => [],
         projectError: projectToolError,
         close,
+        checkUpdates,
         call: vi.fn(async () => ({ ok: true })),
       };
     });
@@ -141,6 +143,13 @@ describe("CR-002 WEB-02/05 本地 HTTP 门户", () => {
       expect(await success.json()).toEqual({ account: "a", roles: [] });
       expect(success.headers.get("set-cookie")).toMatch(/HttpOnly/u);
       const cookie = success.headers.get("set-cookie")!.split(";")[0]!;
+      const home = await post(
+        "/api/updates",
+        { role: "PM", section: "home" },
+        cookie,
+      );
+      expect(home.status).toBe(200);
+      expect(checkUpdates).toHaveBeenCalledWith("PM", undefined, "home");
       expect(
         (
           await fetch(portal.url + "/api/session", {

@@ -281,11 +281,6 @@ select {
     gap: 6px;
     padding: 8px 10px;
   }
-  .role-switcher {
-    order: 3;
-    max-width: 100%;
-    overflow: auto;
-  }
   .bzt-brand-sub {
     font-size: 10px;
   }
@@ -331,61 +326,38 @@ select {
   }
 }
 
-/* Compact role dropdown for multi-role accounts (#5) */
-.role-switcher.is-compact {
-  position: relative;
-  overflow: visible;
-  background: transparent;
-  border: 0;
-  padding: 0;
+.home-nav-links {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 7px 19px;
+  border-inline-start: 1px solid var(--border-hairline);
 }
-.role-dropdown-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
+.home-nav-link {
+  margin-inline-start: -1px;
+  padding: 6px 12px;
+  border-inline-start: 2px solid transparent;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: start;
+}
+.home-nav-link:hover {
   color: var(--ink-primary);
-  font-size: 12.5px;
+  background: var(--bg-subtle);
+}
+.home-nav-link.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 600;
-  white-space: nowrap;
+  border-inline-start-color: var(--accent);
 }
-.role-dropdown-trigger:hover {
-  background: var(--bg-surface-hover);
+.bzt-sidebar.is-collapsed .home-nav-links {
+  display: none;
 }
-.role-dropdown-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 900;
-  min-width: 240px;
-  max-width: min(360px, 90vw);
-  padding: 8px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.role-dropdown-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.role-dropdown-group-title {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 0 6px;
-}
-.role-dropdown-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+@media (max-width: 820px) {
+  .home-nav-links {
+    display: none;
+  }
 }
 
 @media (max-width: 820px) and (min-width: 761px) {
@@ -512,10 +484,6 @@ select {
 }
 
 @media (max-width: 760px) {
-  .bzt-topbar .role-switcher {
-    order: 0;
-    margin-inline-start: auto;
-  }
   .bzt-topbar .bzt-topbar-actions {
     width: 100%;
   }
@@ -526,6 +494,12 @@ select {
   }
 }
 @media (max-width: 480px) {
+  .bzt-topbar .notification-owner {
+    display: none;
+  }
+  .bzt-topbar-actions .btn-sm {
+    padding-inline: 6px;
+  }
   .bzt-topbar .bzt-brand {
     min-width: 0;
     flex: 1 1 125px;
@@ -703,6 +677,12 @@ select {
   max-width: 100%;
   pointer-events: auto;
 }
+@media (max-width: 1140px) {
+  #portal-shell > .toast-stack {
+    top: auto;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .toast-message {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -728,17 +708,6 @@ select {
   font-weight: 600;
   color: var(--ink-muted);
   border-top: 1px solid var(--border-hairline);
-}
-.role-count-hint {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-.role-dropdown-hint {
-  padding: 4px 6px 6px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  border-bottom: 1px solid var(--border-hairline);
 }
 .account-pop-roles {
   margin: 0;

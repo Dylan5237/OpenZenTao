@@ -120,6 +120,15 @@ function setup({
 } = {}) {
   const { client, fetch: requests } = mockReadClient((url) => {
     const path = url.pathname.replace("/zentao", "");
+    if (path === "/api.php/v2/story/view") {
+      const row = stories.find(
+        ({ id }) => id === Number(url.searchParams.get("storyID")),
+      );
+      return Response.json(
+        { story: row, actions: row && "actions" in row ? row.actions : [] },
+        { status: row ? 200 : 404 },
+      );
+    }
     if (path.startsWith("/api.php/v1/stories/")) {
       const row = stories.find(
         ({ id }) => id === Number(path.split("/").at(-1)),
@@ -533,6 +542,38 @@ it("CR-018 AC-60b 同批叶子去重，取消、逾期、未指派及历史执�
   ).rejects.toMatchObject({ code: "INVALID_INPUT" });
 });
 
+it("CR-020 计划中的慢详情不阻止空闲通道继续读后面的需求", async () => {
+  const stories = Array.from({ length: 24 }, (_, i) => ({
+    ...story,
+    id: 100 + i,
+  }));
+  const { service, requests } = setup({ stories, tasks: [], bugs: [] });
+  const respond = requests.getMockImplementation()!;
+  const started: number[] = [];
+  let beforeFirstFinished = 0;
+  requests.mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (/\/v1\/stories\/\d+$/u.test(path)) {
+      started.push(Number(path.split("/").at(-1)));
+      if (started.length === 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        beforeFirstFinished = started.length;
+      }
+    }
+    return respond(input, init);
+  });
+  const result = await service.getPlanProgress({
+    view: "plan",
+    product: "29",
+    month: "本月",
+    includeMembers: true,
+  });
+  expect(result.completeness).toBe("complete");
+  expect(result.data).toMatchObject({ total: stories.length });
+  expect(started).toEqual(stories.map(({ id }) => id));
+  expect(beforeFirstFinished).toBeGreaterThan(16);
+});
+
 it("M2 计划页需求与任务读取按批有界，不会一次打满上游读队列", async () => {
   const storyCount = 40;
   const executionCount = 20;
@@ -782,6 +823,23 @@ it("AC-66/67/68 迭代给出指标口径、负责人巡检和已关联的跨产�
     complianceByOwner: [{ owner: "dev", counts: { R05: 1 } }],
     crossProduct: [{ stories: [{ id: 31 }, { id: 42 }] }],
   });
+});
+
+it("AC-54 月度队列只读取当前账号可见产品，不用配置中的其他产品补齐目录", async () => {
+  for (const visibleProducts of [[29], []]) {
+    const { service, requests } = setup({ visibleProducts });
+    const result = await service.getMonthlyDevQueue({});
+    const paths = requests.mock.calls.map(
+      ([url]) => new URL(String(url)).pathname,
+    );
+    expect(paths.some((path) => path.endsWith("/v1/products"))).toBe(true);
+    expect(paths.some((path) => path.includes("/products/30/"))).toBe(false);
+    expect(paths.some((path) => path.includes("/products/29/"))).toBe(
+      visibleProducts.length > 0,
+    );
+    expect(result.data.mainPoolIds).toEqual(visibleProducts.length ? [31] : []);
+    expect(result.completeness).toBe("complete");
+  }
 });
 
 it("AC-54 五桶互斥、未就绪单列，月底提示未开始的需求", async () => {
@@ -1190,4 +1248,34 @@ it("D-03 汇总视图（get_plan_progress）忽略未授权评论与未授权本
   } finally {
     store.close();
   }
+});
+
+it("CR-020 AC-60a 计划成员逐条验证，共享同一批执行任务页", async () => {
+  const executions = Array.from({ length: 40 }, (_, i) => ({
+    ...execution,
+    id: 100 + i,
+  }));
+  const stories = Array.from({ length: 80 }, (_, i) => ({
+    ...story,
+    id: 200 + i,
+    executions: executions.slice(i % 40, (i % 40) + 1),
+  }));
+  const tasks = stories.map(({ id }, i) => ({
+    ...testTask,
+    id: 400 + i,
+    story: id,
+    execution: 100 + (i % 40),
+  }));
+  const { service, requests } = setup({ stories, tasks, executions });
+  const result = await service.getPlanProgress(memberQuery);
+  expect(result.data).toMatchObject({
+    view: "plan",
+    taskCompletionRate: { denominator: 80 },
+  });
+  expect(result.gaps).toEqual([]);
+  const paths = requests.mock.calls.map(
+    ([url]) => new URL(String(url)).pathname,
+  );
+  expect(paths.filter((p) => p.includes("/v1/stories/"))).toHaveLength(80);
+  expect(paths.filter((p) => p.endsWith("/tasks"))).toHaveLength(40);
 });

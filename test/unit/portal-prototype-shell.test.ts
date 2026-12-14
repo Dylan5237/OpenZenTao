@@ -6,9 +6,12 @@ import * as guide from "../../web/review-page.js";
 // @ts-expect-error Native browser module.
 import * as shared from "../../web/notification-admin-shared.js";
 // @ts-expect-error Native browser module.
-import { createMeridianShell } from "../../web/meridian-shell.js";
+import * as shellNavigation from "../../web/meridian-shell.js";
 // @ts-expect-error Native browser module.
 import { sectionsFor } from "../../web/app.js";
+
+const { createMeridianShell, dailyNavigation, notificationNavigation } =
+  shellNavigation;
 
 it("真实工作台在集中模式开放个人待办，本地模式保留原工作台", () => {
   const role = { id: "RD", actions: ["get_my_work"] };
@@ -73,9 +76,10 @@ it("按原型保留个人待办、五个业务入口与独立的评审入口，�
   }
 });
 
-it("真实入口使用原型角色标签、侧栏与原型样式，加载业务页面", async () => {
+it("FB-007 真实入口只在账号菜单展示职责，保留侧栏与原型样式", async () => {
   const html = await readFile("web/index.html", "utf8");
-  expect(html).toContain('class="role-switcher"');
+  expect(html).not.toContain('id="role-tabs"');
+  expect(html).toContain('id="account-popover"');
   expect(html).toContain('class="bzt-sidebar"');
   expect(html).toContain('class="bzt-main"');
   expect(html).toContain("/meridian.css");
@@ -281,6 +285,11 @@ class ShellNodeStub {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
   }
 
+  input(value: string) {
+    this.value = value;
+    for (const listener of this.listeners.get("input") ?? []) listener({});
+  }
+
   showModal() {
     this.open = true;
   }
@@ -331,15 +340,11 @@ class ShellNodeStub {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it("M2 集中模式多职责导航去重并保留独立动作授权与干净外壳文案", async () => {
-  const html = await readFile("web/index.html", "utf8");
-  expect(html).toContain("<span>管理配置</span>");
-  expect(html).not.toContain(">仅管理员<");
-  expect(html).toContain("按本人禅道与职责授权显示");
-
+function setupShell(feedbackOnly = false) {
   const ids = new Map<string, ShellNodeStub>();
   for (const id of [
     "portal-shell",
@@ -359,6 +364,7 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
     "account-menu-wrap",
     "brand-sub",
     "nav-heading",
+    "quick-intake",
     "fb-perm-note",
     "as-of",
     "command-button",
@@ -399,23 +405,29 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
   const fbRole = {
     id: "FB",
     label: "业务反馈者",
-    actions: ["get_my_work", "query_stories"],
+    actions: ["get_my_work", "query_stories", "get_story_progress"],
   };
   const identity = {
     account: "demo",
+    notificationPreview: true,
     displayName: "示例成员",
     serverMode: true,
     readOnly: true,
-    roles: [fbRole, rdRole],
+    roles: feedbackOnly ? [fbRole] : [fbRole, rdRole],
   };
   const openRoleTool = vi.fn();
+  const openSection = vi.fn();
+  const openStory = vi.fn();
+  const active = feedbackOnly ? fbRole : rdRole;
   const shell = createMeridianShell({
     byId: (id: string) => ids.get(id),
-    session: { identity, role: rdRole },
+    session: { identity, role: active },
     sectionsFor: (role: typeof rdRole) =>
-      sectionsFor(role, identity.readOnly, identity.serverMode),
-    openSection: vi.fn(),
-    openStory: vi.fn(),
+      sectionsFor(role, identity.readOnly, identity.serverMode).map(
+        (route: { id: string }) => ({ ...route, roleId: role.id }),
+      ),
+    openSection,
+    openStory,
     openTool: vi.fn(),
     getCurrent: () => "home",
     showAccount: vi.fn(),
@@ -440,11 +452,89 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
       },
     ],
     openRoleTool,
-    contextFor: () => ({ call: vi.fn() }),
+    contextFor: () => ({ role: active, call: vi.fn() }),
   });
 
-  shell.drawRoles(identity, rdRole);
-  shell.drawSidebar(identity, rdRole);
+  shell.drawSidebar(identity, active);
+  return { shell, ids, openRoleTool, identity, openSection, openStory };
+}
+
+it("US-FB-02 业务反馈者按受理单编号先查本人反馈，不把受理单当成研发需求", () => {
+  const { ids, openSection, openStory } = setupShell(true);
+  ids.get("command-button")!.click();
+  const dialog = ids
+    .get("portal-shell")!
+    .descendants((node) => node.classList.contains("cmd-palette"))[0]!;
+  dialog
+    .descendants((node) => node.classList.contains("cmd-input"))[0]!
+    .input("#120");
+  const results = dialog.descendants((node) =>
+    node.classList.contains("cmd-item"),
+  );
+  expect(results[0]?.textContent).toContain("在我的反馈中查找 #120");
+  results[0]?.click();
+  expect(openSection).toHaveBeenCalledWith("workbench", { feedbackId: 120 });
+  expect(openStory).not.toHaveBeenCalled();
+});
+
+it("有提需职责的只读账号仍可起草，移除职责后隐藏入口", () => {
+  const { shell, ids, identity } = setupShell();
+  const action = ids.get("quick-intake")!;
+  const role = {
+    id: "DS",
+    label: "产品设计",
+    actions: ["get_my_work", "create_story"],
+  };
+  expect(action.hidden).toBe(true);
+  shell.drawSidebar({ ...identity, roles: [role] }, role);
+  expect(action.hidden).toBe(false);
+  expect(action.getAttribute("aria-label")).toBe("起草需求");
+  expect(action.textContent).toContain("起草需求");
+  role.actions = ["get_my_work"];
+  shell.drawSidebar({ ...identity, roles: [role] }, role);
+  expect(action.hidden).toBe(true);
+});
+
+it("普通员工在切换页面时仍能进入本人企微提醒，撤权后清除", () => {
+  const { shell, ids, identity } = setupShell();
+  shell.clear();
+  expect(ids.get("notify-nav-section")!.hidden).toBe(false);
+  expect(ids.get("notify-nav")!.textContent).toContain("我的企微提醒");
+  expect(ids.get("notify-nav")!.textContent).not.toContain("通知管理");
+  identity.notificationPreview = false;
+  shell.clear();
+  expect(ids.get("notify-nav-section")!.hidden).toBe(true);
+});
+
+it("改期等提示能自动消失、手动关闭，退出时立即清除，不能带到下一账号", () => {
+  vi.useFakeTimers();
+  const { shell, ids } = setupShell();
+  const portal = ids.get("portal-shell")!;
+  shell.toast("上一个账号的改期回执", "warning");
+  expect(portal.textContent).toContain("改期回执");
+  shell.clear();
+  expect(portal.textContent).not.toContain("改期回执");
+  expect(vi.getTimerCount()).toBe(0);
+  shell.toast("同步完成");
+  portal.querySelector(".toast-close-btn")!.click();
+  expect(portal.textContent).not.toContain("同步完成");
+  expect(vi.getTimerCount()).toBe(0);
+  shell.toast("下一条");
+  vi.advanceTimersByTime(2000);
+  shell.toast("最新提示");
+  vi.advanceTimersByTime(1500);
+  expect(portal.textContent).not.toContain("下一条");
+  expect(portal.textContent).toContain("最新提示");
+  vi.advanceTimersByTime(2000);
+  expect(portal.textContent).not.toContain("最新提示");
+});
+
+it("M2 集中模式多职责导航去重并保留独立动作授权与干净外壳文案", async () => {
+  const html = await readFile("web/index.html", "utf8");
+  expect(html).toContain("<span>企微通知</span>");
+  expect(html).not.toContain(">仅管理员<");
+  expect(html).toContain("按本人禅道与职责授权显示");
+  const { ids, openRoleTool } = setupShell();
 
   // 顶栏去重复组标签与重复账号角色徽标
   const tabs = ids.get("role-tabs")!;
@@ -458,8 +548,8 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
 
   // 侧栏全局只读不逐项贴“只读”标签，且个人待办与职责工作区分组清晰
   const roleNav = ids.get("role-nav")!;
-  expect(roleNav.textContent).toContain("个人待办");
-  expect(roleNav.textContent).toContain("职责工作区 · 研发人员");
+  expect(roleNav.textContent).toContain("今日工作");
+  expect(roleNav.textContent).not.toContain("职责工作区");
   expect(roleNav.textContent).not.toContain("只读");
 
   // ⌘K 命令面板列出共享能力的独立职责授权入口
@@ -468,9 +558,54 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
     .get("portal-shell")!
     .descendants((node) => node.classList.contains("cmd-palette"))[0];
   expect(cmdDialog).toBeDefined();
+  expect(cmdDialog!.textContent).not.toMatch(/切换角色|工作台模式|融合视图/u);
   const fbQueryItem = cmdDialog!
     .descendants((node) => node.classList.contains("cmd-item"))
     .find((btn) => btn.textContent.includes("业务反馈者"));
   fbQueryItem?.click();
   expect(openRoleTool).toHaveBeenCalledWith("FB", "query_stories");
+});
+
+it("Neon 日常按工作目的合并，同一入口仍携带一份完整路由授权", () => {
+  const input = [
+    { id: "home", roleId: "DS" },
+    { id: "workbench:PM", view: "workbench", roleId: "PM" },
+    { id: "workbench:DS", view: "workbench", roleId: "DS" },
+    { id: "workbench:DM", view: "workbench", roleId: "DM" },
+    { id: "stories", roleId: "DS" },
+    { id: "intake", roleId: "DM" },
+    { id: "agenda", roleId: "DS" },
+    { id: "schedule", roleId: "DM" },
+    { id: "release-risks", roleId: "DM" },
+  ].map((route) => ({ ...route, enabled: true }));
+  const items = dailyNavigation(input);
+  expect(items.map((item: { label: string }) => item.label)).toEqual([
+    "今日工作",
+    "需求协作",
+    "日程排期",
+    "团队进展",
+  ]);
+  expect(items.map((item: { id: string }) => item.id)).toEqual([
+    "home",
+    "stories",
+    "agenda",
+    "workbench:DS",
+  ]);
+  expect(dailyNavigation([{ id: "stories", enabled: false }])).toEqual([]);
+  expect(
+    dailyNavigation([{ id: "workbench", roleId: "FB", enabled: true }])[0]
+      .label,
+  ).toBe("我的反馈");
+});
+
+it("Neon 个人提醒、人员授权与通知管理按独立授权收口", () => {
+  const ids = (identity: object) =>
+    notificationNavigation(identity).map((r: { id: string }) => r.id);
+  expect(ids({})).toEqual([]);
+  expect(ids({ notificationPreview: true })).toEqual(["notifications-preview"]);
+  expect(ids({ peopleAdmin: true })).toEqual(["notify-people"]);
+  expect(ids({ notificationAdmin: true, notificationPreview: true })).toEqual([
+    "notifications-preview",
+    "notify-policy",
+  ]);
 });

@@ -1,6 +1,7 @@
 import {
   badge,
   collectorStateLabel,
+  createMemberNameResolver,
   deliveryStateMeta,
   el,
   formatDateTime,
@@ -9,6 +10,8 @@ import {
   productNameOf,
   reasonCodeLabel,
 } from "./notification-admin-shared.js";
+
+import { scenarios } from "./notification-admin-records.js";
 
 const outboxStates = [
   "pending",
@@ -101,6 +104,111 @@ function list(items, empty) {
         items.map((item) => el("li", null, item)),
       )
     : el("p", { class: "na-muted" }, empty);
+}
+
+export function createSimulation(ctx) {
+  const { request, toast } = ctx;
+  const simulationResult = el("div", {
+    class: "na-form",
+    role: "status",
+    hidden: true,
+  });
+  const simulate = el(
+    "button",
+    {
+      type: "button",
+      class: "btn-primary",
+      onclick: async () => {
+        simulate.disabled = true;
+        simulationResult.hidden = false;
+        simulationResult.textContent = "正在执行沙箱模拟…";
+        try {
+          const result = await request("simulate", {});
+          if (!ctx.current()) return;
+          if (result.mode !== "dry-run")
+            throw new Error("未取得沙箱试跑回执。");
+          const nameOf = createMemberNameResolver(ctx.catalog.users);
+          const gaps = [
+            ...(result.taskGaps ?? []),
+            ...(result.bugs?.gaps ?? []),
+          ];
+          simulationResult.replaceChildren(
+            el("strong", null, "本轮模拟完成，真实企微发送 0 条"),
+            el(
+              "p",
+              null,
+              "读取任务 " +
+                result.tasks +
+                " 项 · 模拟接收人 " +
+                result.recipients +
+                " 位",
+            ),
+            el(
+              "p",
+              { class: "na-muted" },
+              "读取来源：" +
+                (result.reader === "collector"
+                  ? "只读采集器"
+                  : "管理员只读会话") +
+                " · 读取缺口 " +
+                gaps.length +
+                " 项 · 策略冲突 " +
+                (result.conflicts?.length ?? 0) +
+                " 项",
+            ),
+            outboxSummary(result.outbox),
+            el(
+              "ul",
+              null,
+              gaps.map((gap) =>
+                el(
+                  "li",
+                  null,
+                  gap.source ?? "读取缺口",
+                  " · ",
+                  gap.reasonCode
+                    ? reasonCodeLabel(gap.reasonCode)
+                    : (gap.reason ?? "数据不完整"),
+                ),
+              ),
+            ),
+            el(
+              "details",
+              null,
+              el("summary", null, "本轮模拟明细（最多显示 100 条）"),
+              result.details?.length
+                ? el(
+                    "ul",
+                    null,
+                    result.details.map((row) =>
+                      el(
+                        "li",
+                        null,
+                        nameOf(row.recipientAccount),
+                        " · ",
+                        scenarios[row.scenario] ?? "通知",
+                        " · ",
+                        outboxMeta(row.state).label,
+                      ),
+                    ),
+                  )
+                : el("p", null, "本轮未返回模拟投递明细。"),
+            ),
+            "本轮结果仅在当前页面显示，不写入通知记录。",
+          );
+          toast?.("安全模拟试跑已完成（真实发送 0 条）", "success");
+        } catch (error) {
+          simulationResult.textContent =
+            error instanceof Error ? error.message : "安全模拟失败，请重试。";
+        } finally {
+          simulate.disabled = false;
+        }
+      },
+    },
+    "执行安全模拟试跑",
+  );
+
+  return { simulate, simulationResult };
 }
 
 export async function renderOverviewPage(container, ctx) {
@@ -245,64 +353,7 @@ export async function renderOverviewPage(container, ctx) {
     });
   }
 
-  const simulationResult = el("div", {
-    class: "na-form",
-    role: "status",
-    hidden: true,
-  });
-  const simulate = el(
-    "button",
-    {
-      type: "button",
-      class: "btn-primary",
-      onclick: async () => {
-        simulate.disabled = true;
-        simulationResult.hidden = false;
-        simulationResult.textContent = "正在执行沙箱模拟…";
-        try {
-          const result = await request("simulate", {});
-          const gaps = [
-            ...(result.taskGaps ?? []),
-            ...(result.bugs?.gaps ?? []),
-          ];
-          simulationResult.replaceChildren(
-            el("strong", null, "本轮模拟完成，真实企微发送 0 条"),
-            el(
-              "p",
-              null,
-              "读取任务 " +
-                result.tasks +
-                " 项 · 模拟接收人 " +
-                result.recipients +
-                " 位",
-            ),
-            el(
-              "p",
-              { class: "na-muted" },
-              "读取来源：" +
-                (result.reader === "collector"
-                  ? "只读采集器"
-                  : "管理员只读会话") +
-                " · 读取缺口 " +
-                gaps.length +
-                " 项 · 策略冲突 " +
-                (result.conflicts?.length ?? 0) +
-                " 项",
-            ),
-            outboxSummary(result.outbox),
-          );
-          toast?.("安全模拟试跑已完成（真实发送 0 条）", "success");
-        } catch (error) {
-          simulationResult.textContent =
-            error instanceof Error ? error.message : "安全模拟失败，请重试。";
-        } finally {
-          simulate.disabled = false;
-        }
-      },
-    },
-    "执行安全模拟试跑",
-  );
-
+  const { simulate, simulationResult } = createSimulation(ctx);
   function attentionCard(title, count, description, page) {
     return el(
       "article",
@@ -327,6 +378,11 @@ export async function renderOverviewPage(container, ctx) {
       "section",
       { class: "na-page" },
       el("header", { class: "na-head" }, el("h1", null, "运行概览"), simulate),
+      el(
+        "p",
+        { class: "na-muted" },
+        "试跑读取已保存的规则，在临时账本模拟任务与 Bug 通知。停用的规则也可能参与模拟，不会外发。",
+      ),
       simulationResult,
       el(
         "div",

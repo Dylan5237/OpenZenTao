@@ -196,6 +196,9 @@ interface AdminContext {
   readonly wecomChannelConfigured: boolean;
   readonly readWecomDirectory?: () => Promise<WecomDirectorySyncResult>;
   readonly workbenchUrl?: string;
+  readonly previewRecipients: (
+    evidence: NotificationEvidence,
+  ) => ReadonlyMap<string, TaskDeadlineScope> | undefined;
   readonly readDirectory: () => Promise<readonly RecipientDirectoryEntry[]>;
   readonly evidence: (
     fresh: boolean,
@@ -740,31 +743,38 @@ export function createNotificationAdmin(options: {
           settings.saveTaskPolicy(instanceId, account, policy);
           return { saved: true, conflicts };
         }
+        // 冲突校验覆盖所有成员。卡片则沿用试跑的成员、试点和授权产品交集。
+        const recipients = evidence && context.previewRecipients(evidence);
         const members = evidence?.members ?? [];
         const tasksById = new Map(
           evidence?.inventory.tasks.map((task) => [task.id, task]),
         );
         const people = summarizeTaskPolicyForMembers(policy, members).map(
           ({ account, schedule, ...summary }) => {
+            const recipient = recipients?.get(account);
             const personMembers = members.filter(
               (row) => row.account === account,
             );
-            const tasks = [
-              ...new Set(personMembers.map(({ taskId }) => taskId)),
-            ].flatMap((id) => {
-              const task = id === undefined ? undefined : tasksById.get(id);
-              return task ? [task] : [];
-            });
+            const tasks =
+              recipient?.inventory?.tasks ??
+              [...new Set(personMembers.map(({ taskId }) => taskId))].flatMap(
+                (id) => {
+                  const task = id === undefined ? undefined : tasksById.get(id);
+                  return task ? [task] : [];
+                },
+              );
             const preview =
               schedule &&
+              (!recipients || recipient) &&
               previewTaskDigest(
                 {
                   ...scope,
                   account,
-                  membership: personMembers[0],
+                  membership: recipient?.membership ?? personMembers[0],
                   notificationPolicy: policy,
                 },
-                tasks,
+                // 派发和个人预览按任务编号排序。卡片只展示前三条，不能用采集顺序截断。
+                [...tasks].sort((a, b) => a.id - b.id),
                 context.workbenchUrl,
               );
             return {

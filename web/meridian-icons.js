@@ -1,5 +1,22 @@
 // Lucide v0.475.0 (ISC). Vectors retained from Fuxi build mwskyptfsv2y4a v11.
 const shapes = {
+  Bell: [
+    [
+      "path",
+      {
+        d: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21a3 3 0 0 0 4 0",
+      },
+    ],
+  ],
+  Settings: [
+    ["circle", { cx: "12", cy: "12", r: "3" }],
+    [
+      "path",
+      {
+        d: "M10 2h4l.7 2.8 2 .9 2.6-1.1 2 3.5-2.1 1.9v4l2.1 1.9-2 3.5-2.6-1.1-2 .9L14 22h-4l-.7-2.8-2-.9-2.6 1.1-2-3.5L4.8 14v-4L2.7 8.1l2-3.5 2.6 1.1 2-.9z",
+      },
+    ],
+  ],
   ArrowRight: [
     ["path", { d: "M5 12h14" }],
     ["path", { d: "m12 5 7 7-7 7" }],

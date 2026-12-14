@@ -16,7 +16,10 @@ import {
   deadlineChangeRequestId,
   taskDeadlineAdjustReplayInput,
 } from "../../services/task-deadline-adjust.ts";
-import { portalMonthSchema } from "../../services/portal.ts";
+import {
+  portalMonthSchema,
+  portalUpdateRequest,
+} from "../../services/portal.ts";
 import {
   createServerRuntime,
   projectServerError,
@@ -48,17 +51,6 @@ const actionForm = z.strictObject({
   month: portalMonthSchema.optional(),
 });
 
-const updateForm = z.strictObject({
-  role: z.string().min(1).max(16),
-  section: z
-    .enum(["workbench", "intake", "stories", "schedule", "release-risks"])
-    .optional(),
-  acknowledge: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
-});
-
 const emptyForm = z.strictObject({});
 
 const assets = new Map<string, readonly [string, string]>([
@@ -79,6 +71,7 @@ const assets = new Map<string, readonly [string, string]>([
     "meridian-home-controls",
     "plan-members",
     "personal-home",
+    "neon-today",
     "daily-pages",
     "management-pages",
     "workbench-page",
@@ -107,6 +100,8 @@ const assets = new Map<string, readonly [string, string]>([
     "workbench-page",
     "task-deadline",
     "notification-admin",
+    "neon",
+    "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
     [name + ".css", "text/css"],
@@ -228,7 +223,21 @@ export async function startServer(options: StartServerOptions) {
   ): Promise<void> {
     setSecurityHeaders(res);
     const rawPath = req.url ?? "";
-    const path = rawPath.startsWith("/?") ? "/" : rawPath;
+    const contextPath = "/api/tasks/deadline-context";
+    const previewPath = "/api/notifications/preview";
+    const previewView =
+      rawPath === previewPath + "?view=home"
+        ? "home"
+        : rawPath === previewPath + "?view=personal"
+          ? "personal"
+          : undefined;
+    const path = previewView
+      ? previewPath
+      : rawPath.startsWith(contextPath + "?")
+        ? contextPath
+        : rawPath.startsWith("/?")
+          ? "/"
+          : rawPath;
     const agent = Object.values(agentPaths).some((entry) => entry === path);
     const peopleAction = Object.entries(peopleAdminRoutes).find(
       ([route]) => path === "/api/admin/people/" + route,
@@ -291,7 +300,9 @@ export async function startServer(options: StartServerOptions) {
         "/api/call",
         "/api/updates",
         "/api/roles",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-adjust",
         "/api/tasks/deadline-notifications",
         "/api/tasks/deadline-notifications/remediate",
@@ -306,7 +317,9 @@ export async function startServer(options: StartServerOptions) {
       [
         "/api/session",
         "/api/startup",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-notifications",
         "/api/notifications/preview",
       ].includes(path)
@@ -420,17 +433,66 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (
+      path === "/api/intake/catalog" ||
+      path === contextPath ||
       path === "/api/tasks/deadline-candidates" ||
       path === "/api/notifications/preview"
     ) {
       try {
         const csrf = readHeader(req.headers["x-bzt-csrf"]);
         if (csrf !== undefined) runtime.verifyCsrf(sessionId, csrf);
-        const value =
-          path === "/api/notifications/preview"
-            ? await runtime.getNotificationPreview(sessionId)
-            : await runtime.getDeadlineCandidates(sessionId);
-        return reply(res, 200, value);
+        if (path === "/api/intake/catalog")
+          return reply(res, 200, await runtime.getIntakeCatalog(sessionId));
+        if (path === contextPath) {
+          const params = new URLSearchParams(rawPath.slice(path.length + 1));
+          const fields = z
+            .strictObject({
+              taskId: z
+                .string()
+                .regex(/^[1-9]\d*$/u)
+                .transform(Number)
+                .pipe(z.int()),
+              role: z.string().min(1),
+            })
+            .safeParse(Object.fromEntries(params));
+          if (params.size !== 2 || !fields.success)
+            return failure(
+              res,
+              400,
+              "INVALID_INPUT",
+              "请核对任务编号和当前职责。",
+            );
+          return reply(
+            res,
+            200,
+            await runtime.getDeadlineContext(sessionId, fields.data),
+          );
+        }
+        if (path === previewPath) {
+          const preview = await runtime.getNotificationPreview(
+            sessionId,
+            previewView,
+          );
+          if (previewView === "home") {
+            const { taskDeadline, effectivePolicy } = preview;
+            return reply(res, 200, {
+              taskDeadline: {
+                mode: taskDeadline.mode,
+                statusNote: taskDeadline.statusNote,
+                summary: taskDeadline.summary,
+                digest: taskDeadline.digest,
+                completeness: taskDeadline.completeness,
+                gaps: taskDeadline.gaps,
+              },
+              effectivePolicy: {
+                conflicted: effectivePolicy.conflicted,
+                digestRunAt: effectivePolicy.digestRunAt,
+              },
+            });
+          }
+          return reply(res, 200, preview);
+        }
+        return reply(res, 200, await runtime.getDeadlineCandidates(sessionId));
       } catch (error) {
         return businessError(res, runtime.projectError(error));
       }
@@ -511,7 +573,7 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (path === "/api/updates") {
-      const fields = updateForm.safeParse(body);
+      const fields = portalUpdateRequest.safeParse(body);
       if (!fields.success) {
         return failure(res, 400, "INVALID_INPUT", "同步检查参数不合法。");
       }

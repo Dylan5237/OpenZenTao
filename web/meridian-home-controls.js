@@ -225,6 +225,8 @@ export function filterControls(
     fields,
     search,
     onChange,
+    initialSearch = "",
+    matchNumber,
     placeholder = "关键词 / #ID…",
     native = false,
     unit = "项",
@@ -264,6 +266,7 @@ export function filterControls(
   }
   const input = add(bar, "input", undefined, prefix + "-input");
   input.type = "search";
+  input.value = initialSearch;
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.addEventListener("input", onChange);
@@ -303,8 +306,11 @@ export function filterControls(
     },
     matches(row) {
       const keyword = input.value.trim().toLowerCase();
+      const number = matchNumber && /^#?(\d+)$/u.exec(keyword);
       return (
-        (!keyword || search(row).toLowerCase().includes(keyword)) &&
+        (number
+          ? matchNumber(row) === Number(number[1])
+          : !keyword || search(row).toLowerCase().includes(keyword)) &&
         controls.every(
           ({ select, value }) =>
             !select.value || String(value(row)) === select.value,

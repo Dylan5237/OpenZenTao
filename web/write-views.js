@@ -43,7 +43,7 @@ const storyIds = field("storyIds", "需求编号", "ids", {
   required: true,
   placeholder: "多个编号用逗号或顿号分隔",
 });
-const notify = field("notify", "发送企微提醒", "checkbox", { value: true });
+const notify = field("notify", "发送企微群提醒", "checkbox", { value: true });
 const months = { required: true, placeholder: "例如 2026-12 或 下月" };
 const fromDesign = ({ mode }) => mode === "from_design";
 const storyClose = ({ mode }) => mode === "story";
@@ -56,6 +56,35 @@ const intakeModes = [
   ["crossModule", "跨模块找后端"],
   ["backfilled", "急事先做后补录"],
 ];
+const intakeHints = {
+  standard: "在一个模块登记一条需求。先选模块，再写清要解决的问题。",
+  pair: "分别选择设计态和运行态模块，将同时生成两条关联草稿。",
+  crossModule: "选择需要配合的后端模块，有来源需求时填入它的编号。",
+  backfilled: "工作已开始时补登记。请按实际情况填写研发开始日期。",
+};
+const intakeSteps = ["归属与标题", "范围与验收", "来源与安排"];
+const modalSteps = ["选场景与归属", "范围与验收", "来源与安排", "预览并确认"];
+const scenarioNotes = {
+  standard: ["单模块登记新需求", "1 条草稿"],
+  pair: ["同步创建两端关联需求", "2 条关联草稿"],
+  crossModule: ["请其他后端模块配合实现", "跨模块协作"],
+  backfilled: ["已先行开展的应急补录", "需填实际开始日"],
+};
+function intakeStep(name) {
+  if (
+    [
+      "product",
+      "module",
+      "title",
+      "derivesFrom",
+      "backfilled.actualStartedAt",
+    ].includes(name) ||
+    name.startsWith("pair.")
+  )
+    return 0;
+  if (name.startsWith("spec.") || name === "verify") return 1;
+  return 2;
+}
 const channels = [
   ["wecom", "企微"],
   ["meeting", "会议"],
@@ -121,7 +150,11 @@ const stageFields = stages.flatMap(([stage, label], index) => {
     (template === "feature" && index >= 3);
   const options = { when, advanced: true };
   return [
-    field(`assignees.${stage}`, `${label}负责人`, "text", options),
+    field(`assignees.${stage}`, `${label}负责人`, "text", {
+      when,
+      advanced: ["interface", "delivery"].includes(stage),
+      placeholder: "姓名或账号，留空按协作规范匹配",
+    }),
     field(`dates.${stage}.estStarted`, `${label}预计开始`, "date", options),
     field(`dates.${stage}.deadline`, `${label}截止日期`, "date", options),
     field(`estimates.${stage}`, `${label}预计工时`, "hours", options),
@@ -132,7 +165,7 @@ const forms = {
   create_story: [
     field("product", "产品名称或编号", "text", required),
     field("module", "模块路径或编号", "text", required),
-    field("category", "需要先走设计吗？（N02）", "segments", {
+    field("category", "需要先走设计吗？", "segments", {
       choices: [
         ["", "按规范推荐"],
         ["design", "先走设计（设计类）"],
@@ -140,10 +173,10 @@ const forms = {
       ],
       full: true,
     }),
-    field("plan", "本月 L3 计划（N04）", "text", {
+    field("plan", "本月计划", "text", {
       placeholder: "自动匹配本月计划",
     }),
-    field("version", "目标版本标签（N04）", "text", {
+    field("version", "目标版本标签", "text", {
       placeholder: "暂不绑定版本",
     }),
     field("title", "需求标题", "text", {
@@ -151,8 +184,8 @@ const forms = {
       full: true,
       placeholder: "用清晰的结果描述诉求…",
     }),
-    field("feedbackBy", "谁提出的（来源必登记 · N01）"),
-    field("intake.channel", "来源渠道（N01）", "select", {
+    field("feedbackBy", "谁提出的"),
+    field("intake.channel", "来源渠道", "select", {
       choices: [["", "选择渠道"], ...channels],
     }),
     field("requirementId", "关联用户需求编号（可选）", "id", {
@@ -167,7 +200,7 @@ const forms = {
       ...required,
       when: paired,
     }),
-    field("derivesFrom", "触发源需求（derivesFrom）", "id", {
+    field("derivesFrom", "来源需求编号（可选）", "id", {
       when: crossModule,
     }),
     field("backfilled.actualStartedAt", "研发实际开始日期", "date", {
@@ -188,10 +221,10 @@ const forms = {
       full: true,
       placeholder: "可选：明确本期排除边界，减少返工",
     }),
-    field("spec.designRef.doc", "设计文档（可选 · R05）", "text", {
+    field("spec.designRef.doc", "设计文档（可选）", "text", {
       placeholder: "如：《权限系统架构详设》",
     }),
-    field("spec.designRef.section", "设计文档章节（R05）", "text", {
+    field("spec.designRef.section", "设计文档章节", "text", {
       placeholder: "章节（如 §3.2）",
     }),
     field("spec.designRef.version", "设计文档版本", "text", { advanced: true }),
@@ -229,7 +262,9 @@ const forms = {
         ["activate", "激活现有需求并移交"],
       ],
     }),
-    field("receiver", "研发接收人姓名或账号"),
+    field("receiver", "研发接收人姓名或账号", "text", {
+      placeholder: "留空按模块匹配研发主管，请在预览中核对",
+    }),
     field("comment", "移交说明", "textarea"),
     notify,
     field("feature.product", "目标产品", "text", {
@@ -265,6 +300,7 @@ const forms = {
     { ...storyIds, when: decomposeStories },
     field("execution", "所属执行名称或编号", "text", {
       when: decomposeStories,
+      placeholder: "留空按产品和月份匹配执行",
     }),
     field("taskId", "父任务编号", "id", { when: subtasks, required: true }),
     notify,
@@ -443,6 +479,10 @@ function buildForm(make, tool, role, initial, options) {
   const isIntake = tool === "create_story";
   const simple = isIntake && role === "FB" && options.intakePage;
   const intakePage = isIntake && options.intakePage;
+  const guided = Boolean(intakePage && !simple);
+  const wizard = guided && options.modal;
+  let step = 0;
+  const lastStep = intakeSteps.length - 1;
   const choices = intakeModes.filter(
     ([mode]) => role !== "RD" || mode !== "pair",
   );
@@ -463,6 +503,33 @@ function buildForm(make, tool, role, initial, options) {
   form.noValidate = true;
   const fieldset = make("fieldset", "", "write-fieldset");
   if (intakePage) fieldset.className += " intake-form-body";
+  const progress = guided && make("ol", "", "intake-progress");
+  if (guided) {
+    progress.setAttribute("aria-label", "提需步骤");
+    progress.tabIndex = -1;
+    if (wizard) {
+      for (const label of modalSteps) {
+        const item = make("li");
+        item.append(make("span"), make("span", label));
+        progress.append(item);
+      }
+    } else {
+      intakeSteps.forEach((label, index) =>
+        progress.append(make("li", `${index + 1} · ${label}`)),
+      );
+      form.append(progress);
+    }
+  }
+  function updateProgress(index) {
+    if (!guided) return;
+    [...progress.children].forEach((item, i) => {
+      item.setAttribute("aria-current", i === index ? "step" : "false");
+      if (wizard) {
+        item.className = i < index ? "is-done" : "";
+        item.children[0].textContent = i < index ? "✓" : String(i + 1);
+      }
+    });
+  }
   const grid = make("div", "", "form-grid");
   const details = make("details");
   details.append(make("summary", simple ? "提交所需补充内容" : "补充信息"));
@@ -471,6 +538,7 @@ function buildForm(make, tool, role, initial, options) {
   const fields = [];
   const settings = [];
   const manualCatalog = new Set();
+  const catalogPickers = new Map();
   const manualOverrides = new Set();
   const catalog = catalogEntries(options.intakeCatalog);
 
@@ -508,11 +576,76 @@ function buildForm(make, tool, role, initial, options) {
   function switchIntakeMode(mode) {
     if (mode === "batchImport" && !options.showBatch) return;
     batch = mode === "batchImport";
-    if (!batch && choices.some(([value]) => value === mode)) intakeMode = mode;
+    if (!batch && choices.some(([value]) => value === mode)) {
+      if (guided && intakeMode !== mode) {
+        step = 0;
+        details.open = false;
+      }
+      intakeMode = mode;
+    }
     options.showBatch?.(batch);
   }
 
-  if (isIntake && !simple) {
+  if (wizard) {
+    const scenarios = make("div", "", "neon-scenarios");
+    scenarios.setAttribute("role", "group");
+    scenarios.setAttribute("aria-label", "选择本次提需场景");
+    scenarios.append(make("strong", "选择本次提需场景"));
+    for (const [mode, name] of choices) {
+      const [note, badge] = scenarioNotes[mode];
+      const card = make("button", "", "neon-scenario");
+      card.type = "button";
+      card.append(
+        make("strong", name),
+        make("span", note),
+        make("small", badge),
+      );
+      card.addEventListener("click", () => {
+        if (locked || mode === intakeMode) return;
+        switchIntakeMode(mode);
+        updateForm();
+      });
+      settings.push(() => {
+        card.setAttribute("aria-pressed", String(mode === intakeMode));
+        card.disabled = locked;
+      });
+      scenarios.append(card);
+    }
+    settings.push(() => {
+      scenarios.hidden = step !== 0;
+    });
+    const context = make("p", "", "neon-intake-context");
+    settings.push(() => {
+      context.hidden = step === 0;
+      const name = choices.find(([mode]) => mode === intakeMode)[1];
+      context.textContent = `当前场景：${name} · ${locate("title").control.value.trim()}`;
+    });
+    fieldset.append(scenarios, context);
+    if (options.renderSources) {
+      const source = make("details", "", "neon-source-picker");
+      const summary = make("summary");
+      source.append(summary);
+      let loaded = false;
+      source.addEventListener("toggle", () => {
+        if (!source.open || loaded || locked) return;
+        loaded = true;
+        return options.renderSources(source, (input) => {
+          if (!prefill(input)) return false;
+          source.open = false;
+          summary.focus?.();
+          return true;
+        });
+      });
+      settings.push(() => {
+        source.hidden = step !== 0;
+        const id = locate("requirementId").control.value.trim();
+        summary.textContent = id
+          ? "关联用户需求 #" + id + " · 更换来源"
+          : "从待关联的用户需求带入（可选）";
+      });
+      fieldset.append(source);
+    }
+  } else if (isIntake && !simple) {
     const entries = options.showBatch
       ? [...choices, ["batchImport", "批量导入草稿"]]
       : choices;
@@ -543,9 +676,14 @@ function buildForm(make, tool, role, initial, options) {
     const wrapper = make(
       "label",
       "",
-      prefix ? "bzt-field is-full" : "bzt-field",
+      guided
+        ? "bzt-field is-full is-required"
+        : prefix
+          ? "bzt-field is-full"
+          : "bzt-field",
     );
     const picker = make("select", "", "bzt-input");
+    catalogPickers.set(prefix, { wrapper, control: picker });
     picker.name = `${prefix}catalog`;
     const placeholder = make("option", `请选择${label}`);
     placeholder.value = "";
@@ -579,11 +717,24 @@ function buildForm(make, tool, role, initial, options) {
     settings.push((selection) => {
       const [productField, moduleField] = findFields();
       const entry = matchingModule(prefix);
+      const available =
+        !moduleField.control.value && !manualCatalog.has(prefix)
+          ? catalog.find(({ product }) =>
+              [String(product.id), product.name].includes(
+                productField.control.value,
+              ),
+            )
+          : undefined;
+      placeholder.textContent = available
+        ? "请选择" + available.product.name + "的模块"
+        : "请选择" + label;
       const manuallyEntered =
         manualCatalog.has(prefix) ||
-        (!entry &&
+        (!available &&
+          !entry &&
           Boolean(productField.control.value || moduleField.control.value));
-      wrapper.hidden = when ? !when(selection) : false;
+      wrapper.hidden =
+        (guided && step !== 0) || (when ? !when(selection) : false);
       picker.value = manuallyEntered ? "manual" : (entry?.key ?? "");
       if (!manuallyEntered) {
         productField.wrapper.hidden = true;
@@ -621,7 +772,7 @@ function buildForm(make, tool, role, initial, options) {
         control,
         segments(
           spec.label,
-          spec.name === "category"
+          spec.name === "category" && !guided
             ? spec.choices.filter(([value]) => value)
             : spec.choices,
           () => control.value,
@@ -653,8 +804,11 @@ function buildForm(make, tool, role, initial, options) {
       if (spec.kind === "id") control.inputMode = "numeric";
     }
     if (spec.placeholder) control.placeholder = spec.placeholder;
+    if (wizard && spec.name === "verify")
+      control.placeholder = "怎样验证这条需求已经满足？请按条目换行。";
     if (spec.kind === "textarea")
-      control.rows = simple && !spec.advanced ? 3 : 2;
+      control.rows =
+        wizard && !spec.advanced ? 4 : simple && !spec.advanced ? 3 : 2;
     if (checkbox) {
       control.checked = spec.value === true;
       control.defaultChecked = control.checked;
@@ -683,7 +837,7 @@ function buildForm(make, tool, role, initial, options) {
     picker.append(defaultChoice, manualChoice);
     label.append(make("span", spec.label), picker);
     group.append(label);
-    grid.append(group);
+    extra.append(group);
     appendField(
       {
         ...spec,
@@ -707,7 +861,8 @@ function buildForm(make, tool, role, initial, options) {
       const show =
         manualOverrides.has(spec.name) || Boolean(control.value.trim());
       picker.value = show ? "manual" : "";
-      wrapper.hidden = !show;
+      group.hidden = step !== lastStep;
+      wrapper.hidden = group.hidden || !show;
     });
   }
 
@@ -715,21 +870,40 @@ function buildForm(make, tool, role, initial, options) {
   const alongsideCatalog = isIntake && catalog.length > 0;
   if (alongsideCatalog) {
     appendCatalog("", simple ? "涉及平台与功能模块" : "产品与模块");
-    if (!simple)
+    if (!simple && !guided)
       appendField({
         ...specs.find(({ name }) => name === "category"),
         full: false,
       });
   }
   for (const spec of specs) {
-    if (alongsideCatalog && spec.name === "category") continue;
+    if (spec.name === "notify" && options.writeNotification === false) {
+      grid.append(
+        make(
+          "p",
+          "此操作未开通企微群提醒。员工个人通知仍按各自的接收设置处理。",
+          "form-footer-note",
+        ),
+      );
+      continue;
+    }
+    if (alongsideCatalog && !guided && spec.name === "category") continue;
     if (intakePage && ["plan", "version"].includes(spec.name)) {
       appendOverride(spec);
       continue;
     }
     if (spec.name === "pair.product")
       appendCatalog("pair.", "配对产品与模块", paired);
-    appendField(spec);
+    if (
+      guided &&
+      [
+        "spec.notInScope",
+        "spec.designRef.doc",
+        "spec.designRef.section",
+      ].includes(spec.name)
+    )
+      appendField({ ...spec, advanced: true });
+    else appendField(spec);
   }
 
   const modeField = locate("mode")?.control;
@@ -740,29 +914,11 @@ function buildForm(make, tool, role, initial, options) {
   addChild.type = "button";
   children.append(childRows, addChild);
   const routing = make("p", "", "form-footer-note");
-  const missingScope = make("p", "请写清本次实现范围。", "field-warn is-full");
-  const missingSection = make(
-    "p",
-    "R05 提醒：填写了设计文档名但未注明章节，请补充章节编号或标题。",
-    "field-warn is-full",
-  );
-  const pairedNote = make(
-    "div",
-    "将为所选产品与配对产品生成草稿，关联方式以预览为准。",
-    "bzt-alert tone-info",
-  );
-  if (intakePage && !simple) {
-    locate("spec.scope").wrapper.append(missingScope);
-    grid.insertBefore?.(missingSection, locate("verify").wrapper);
-  }
+  const scenarioHint = guided && !wizard && make("p", "", "intake-hint");
+  if (scenarioHint) fieldset.append(scenarioHint);
   const routeValues =
     options.routeStrip &&
-    [
-      "归属产品",
-      "L3 月度计划",
-      "草稿默认指派给（状态维护人 · N05）",
-      "后续移交研发主管（接收人 · N10）",
-    ].map((label) => {
+    ["归属产品", "月度计划", "草稿维护人", "后续移交给"].map((label) => {
       const cell = make("div", "", "routing-cell");
       const value = make("strong");
       cell.append(make("span", label), value);
@@ -781,7 +937,8 @@ function buildForm(make, tool, role, initial, options) {
       const visible =
         !(simple && spec.advanced && !completing) &&
         (!spec.when || spec.when(selection));
-      wrapper.hidden = !visible;
+      // 切换步骤只收起控件，跨场景的字段才从最终预览中排除。
+      wrapper.hidden = !visible || (guided && intakeStep(spec.name) !== step);
       control.disabled = !visible;
       control.required = visible && spec.required === true;
     }
@@ -791,12 +948,30 @@ function buildForm(make, tool, role, initial, options) {
     );
     if (isIntake) {
       const entry = matchingModule();
+      if (guided) {
+        updateProgress(form.hidden ? lastStep + 1 : step);
+        back.hidden = step === 0;
+        back.disabled = locked;
+        if (options.routeStrip)
+          options.routeStrip.hidden = batch || step !== lastStep;
+        if (scenarioHint) {
+          scenarioHint.hidden = step !== 0;
+          scenarioHint.textContent = intakeHints[intakeMode];
+        }
+      }
       routing.textContent = simple
         ? completing
           ? "补齐实际信息后，核对预览并提交草稿。"
           : "提交时先核对诉求内容。"
-        : "预览会展示字段来源、计划、状态维护人与指派对象。";
+        : guided && step !== lastStep
+          ? `下一步：${intakeSteps[step + 1]}`
+          : "先核对内容和指派对象，确认后才会创建草稿。";
       submitLabel = simple && !completing ? "提交诉求" : "预览并创建";
+      if (guided) submitLabel = step === lastStep ? "预览需求" : "下一步";
+      if (wizard) {
+        submitLabel = step === lastStep ? "生成草稿预览" : routing.textContent;
+        routing.hidden = step !== lastStep;
+      }
       if (!locked) updateSubmitLabel(submitLabel);
       if (routeValues) {
         const [product, plan, maintainer, receiver] = routeValues;
@@ -812,15 +987,6 @@ function buildForm(make, tool, role, initial, options) {
               ? entry.module.designLead
               : "按规范指派 · 见预览";
         receiver.textContent = entry?.module.devLead ?? "按模块配置 · 见预览";
-      }
-      if (!simple) {
-        missingScope.hidden = Boolean(
-          locate("spec.scope").control.value.trim(),
-        );
-        missingSection.hidden =
-          !locate("spec.designRef.doc").control.value.trim() ||
-          Boolean(locate("spec.designRef.section").control.value.trim());
-        pairedNote.hidden = intakeMode !== "pair";
       }
     }
   }
@@ -882,7 +1048,15 @@ function buildForm(make, tool, role, initial, options) {
   const submit = make("button", "", "btn-primary");
   function updateSubmitLabel(label) {
     submit.textContent = label;
-    if (intakePage) adorn(submit, simple && !completing ? "Send" : "Sparkles");
+    if (intakePage)
+      adorn(
+        submit,
+        guided && step !== lastStep
+          ? "ArrowRight"
+          : simple && !completing
+            ? "Send"
+            : "Sparkles",
+      );
   }
   updateSubmitLabel(submitLabel);
   submit.type = "submit";
@@ -892,8 +1066,27 @@ function buildForm(make, tool, role, initial, options) {
     intakePage ? "form-footer-bar" : "filter-actions",
   );
   if (isIntake) footer.append(routing);
+  if (options.modal && options.closeModal) {
+    const cancel = make("button", "取消", "btn-secondary");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => options.closeModal());
+    settings.push(() => {
+      cancel.hidden = guided && step !== 0;
+      cancel.disabled = locked;
+    });
+    footer.append(cancel);
+  }
+  const back = guided && make("button", "上一步", "btn-secondary");
+  if (guided) {
+    back.type = "button";
+    back.addEventListener("click", () => {
+      if (locked || !step) return;
+      clearInvalid();
+      moveTo(step - 1);
+    });
+    footer.append(back);
+  }
   footer.append(submit);
-  if (intakePage && !simple) fieldset.append(pairedNote);
   if (simple)
     details.addEventListener("toggle", () => {
       if (completing) return;
@@ -901,12 +1094,6 @@ function buildForm(make, tool, role, initial, options) {
       if (completing) sync();
     });
   form.append(fieldset, footer);
-  for (const name of [
-    "spec.scope",
-    "spec.designRef.doc",
-    "spec.designRef.section",
-  ])
-    locate(name)?.control.addEventListener("input", sync);
   form.addEventListener("change", sync);
 
   function apply(input) {
@@ -929,15 +1116,24 @@ function buildForm(make, tool, role, initial, options) {
       advanced ||= spec.advanced === true;
     }
     sync();
-    if (advanced) details.open = true;
+    if (advanced && !guided) details.open = true;
   }
 
   apply(initial);
 
-  function payload() {
+  function payload(currentStep) {
     const input = {};
+    if (
+      options.writeNotification === false &&
+      specs.some((s) => s.name === "notify")
+    )
+      input.notify = false;
     for (const { spec, control } of fields) {
-      if (control.disabled) continue;
+      if (
+        control.disabled ||
+        (currentStep !== undefined && intakeStep(spec.name) !== currentStep)
+      )
+        continue;
       const value = valueOf(spec, control);
       if (value !== undefined) setValue(input, spec.name, value);
     }
@@ -954,10 +1150,13 @@ function buildForm(make, tool, role, initial, options) {
       input.cleanup.scope ??= {};
     }
     if (input.intake && (!input.intake.channel || !input.intake.rawText))
-      throw new Error("请同时填写反馈渠道和反馈原话。");
+      throw fieldError("请同时填写反馈渠道和反馈原话。", "intake.channel");
     const ref = input.spec?.designRef ?? input.feature?.designRef;
     if (ref && (!ref.doc || !ref.section))
-      throw new Error("请同时填写设计文档和章节。");
+      throw fieldError(
+        "请同时填写设计文档和章节。",
+        guided ? `spec.designRef.${ref.doc ? "section" : "doc"}` : undefined,
+      );
     if (tool === "set_story_meta") input.waiver.rule = "R13";
     return input;
   }
@@ -971,6 +1170,7 @@ function buildForm(make, tool, role, initial, options) {
 
   function prefill(input) {
     if (locked) return false;
+    if (guided) step = 0;
     const mode = selectedIntakeMode(input);
     if (choices.some(([value]) => value === mode)) intakeMode = mode;
     if (batch) {
@@ -987,15 +1187,28 @@ function buildForm(make, tool, role, initial, options) {
     manualCatalog.clear();
     manualOverrides.clear();
     intakeMode = defaultIntakeMode;
+    step = 0;
     if (isIntake && !simple) locate("category").control.value = "";
-    if (simple) {
-      completing = false;
-      details.open = false;
-    }
+    if (simple) completing = false;
+    if (intakePage) details.open = false;
     updateForm();
   }
 
+  function moveTo(index) {
+    step = index;
+    details.open = false;
+    fieldset.scrollTop = 0;
+    if (wizard) options.scrollToTop();
+    updateForm();
+    progress.focus?.();
+  }
+
   function prepareForm() {
+    if (guided && step !== lastStep) {
+      payload(step);
+      moveTo(step + 1);
+      return false;
+    }
     if (!simple || completing) return true;
     payload();
     completing = true;
@@ -1005,7 +1218,10 @@ function buildForm(make, tool, role, initial, options) {
   }
 
   function clearInvalid() {
-    for (const { wrapper, control } of fields) {
+    for (const { wrapper, control } of [
+      ...fields,
+      ...catalogPickers.values(),
+    ]) {
       wrapper.classList?.remove?.("is-invalid");
       control.removeAttribute?.("aria-invalid");
     }
@@ -1013,9 +1229,17 @@ function buildForm(make, tool, role, initial, options) {
   function markInvalid(fieldName) {
     clearInvalid();
     if (!fieldName) return;
-    const entry = locate(fieldName);
-    if (!entry) return;
+    let entry = locate(fieldName);
+    if (!entry || entry.control.disabled) return;
+    if (guided && step !== intakeStep(fieldName)) moveTo(intakeStep(fieldName));
     if (entry.spec.advanced) details.open = true;
+    if (
+      entry.wrapper.hidden &&
+      ["product", "module", "pair.product", "pair.module"].includes(fieldName)
+    )
+      entry =
+        catalogPickers.get(fieldName.startsWith("pair.") ? "pair." : "") ??
+        entry;
     entry.wrapper.classList?.add?.("is-invalid");
     entry.control.setAttribute?.("aria-invalid", "true");
     entry.wrapper.scrollIntoView?.({ block: "nearest" });
@@ -1024,6 +1248,7 @@ function buildForm(make, tool, role, initial, options) {
   form.addEventListener("input", clearInvalid);
   return {
     form,
+    progress: wizard ? progress : undefined,
     payload,
     prefill,
     resetForm,
@@ -1248,13 +1473,230 @@ function display(value) {
   return String(value ?? "空");
 }
 
+const fieldNames = {
+  product: "产品编号",
+  module: "模块编号",
+  modules: "涉及模块",
+  title: "标题",
+  category: "需求类别",
+  status: "状态",
+  reviewer: "评审人",
+  assignedTo: "指派给",
+  verify: "验收条件",
+  spec: "需求描述",
+  stories: "关联需求",
+  story: "所属需求",
+  notify: "企微群提醒",
+  comment: "备注",
+  pri: "优先级",
+  plan: "所属计划",
+  name: "任务名称",
+  type: "类型",
+  execution: "所属执行",
+  estimate: "预计工时",
+  estStarted: "预计开始",
+  deadline: "截止日期",
+  parent: "上级编号",
+  source: "来源",
+  keywords: "关键词",
+  branch: "分支",
+  version: "版本",
+  feedbackBy: "反馈人",
+  desc: "任务描述",
+};
+const fieldValues = {
+  category: { feature: "研发需求", design: "设计需求" },
+  type: {
+    devel: "开发",
+    test: "测试",
+    design: "设计",
+    discuss: "讨论",
+    affair: "事务",
+    story: "研发需求",
+  },
+  status: {
+    draft: "草稿",
+    active: "激活",
+    reviewing: "评审中",
+    closed: "关闭",
+    wait: "未开始",
+  },
+};
+
+function readableSpec(value) {
+  return value
+    .replace(/<\/?(?:h[1-6]|p|ul|ol|li|br)\b[^>]*>/giu, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+function appendPreviewValue(make, pill, name, value) {
+  if (
+    ["spec", "desc"].includes(name) &&
+    typeof value === "string" &&
+    /<(?:h\d|p|ul|li)\b/iu.test(value)
+  ) {
+    // 仅转换应用生成的排版标记。保留完整写入原文可供核对，任何内容都不作为 DOM 解析。
+    const readable = readableSpec(value);
+    const raw = make("details");
+    raw.append(make("summary", "核对写入原文"), make("pre", value));
+    const block = make("div", "", "preview-spec");
+    const stage = stages.find(([code]) => readable === `[bzt:stage=${code}]`);
+    block.append(
+      make("span", stage ? `阶段标记 · ${stage[1]}` : readable),
+      raw,
+    );
+    pill.append(block);
+    return;
+  }
+  const label =
+    typeof value === "string" &&
+    Object.hasOwn(fieldValues, name) &&
+    Object.hasOwn(fieldValues[name], value)
+      ? fieldValues[name][value]
+      : undefined;
+  const text =
+    Array.isArray(value) &&
+    value.every((v) => ["string", "number"].includes(typeof v))
+      ? value.join("、") || "未指定"
+      : display(value);
+  pill.append(make("strong", label ?? text));
+}
+
 function list(make, tag, entries) {
   const node = make(tag);
   for (const entry of entries) node.append(make("li", entry));
   return node;
 }
 
-function previewBody(make, output, plan, showHeading) {
+// 只在预览摘要里翻译模板生成的来源标签，逐字段展开仍可核对原文。
+function storySummary(spec) {
+  const start = spec.lastIndexOf("<h3>来源</h3>");
+  if (start < 0) return readableSpec(spec);
+  let source = spec
+    .slice(start)
+    .replace("<li>来源：user</li>", "<li>来源：用户反馈</li>");
+  for (const [id, label] of channels)
+    source = source.replace(
+      "<li>渠道：" + id + "</li>",
+      "<li>渠道：" + label + "</li>",
+    );
+  return readableSpec(spec.slice(0, start) + source);
+}
+
+function storyReview(make, output, steps, catalog) {
+  const modules = catalogEntries(catalog);
+  for (const { action, fields } of steps) {
+    if (!action.startsWith("story.create")) continue;
+    const card = make("article", "", "neon-review");
+    const entry = modules.find(
+      ({ key }) => key === fields.product?.value + ":" + fields.module?.value,
+    );
+    if (fields.title) card.append(make("strong", display(fields.title.value)));
+    const labels = [
+      entry
+        ? entry.product.name + " / " + entry.module.path
+        : [
+            fields.product && "产品 #" + fields.product.value,
+            fields.module && "模块 #" + fields.module.value,
+          ]
+            .filter(Boolean)
+            .join(" / "),
+      fieldValues.category[fields.category?.value],
+      fields.assignedTo &&
+        "初始指派 " +
+          fields.assignedTo.value +
+          "（" +
+          origins[fields.assignedTo.origin] +
+          "）",
+      fields.plan && "计划 #" + fields.plan.value,
+    ].filter(Boolean);
+    if (labels.length)
+      card.append(make("p", labels.join(" · "), "neon-review-meta"));
+    if (typeof fields.spec?.value === "string") {
+      // 摘要只省略末尾机器标记，逐字段预览保留完整原文。
+      const text = storySummary(fields.spec.value).replace(
+        /\n?\[bzt:v1 [^\]\r\n]+\]$/u,
+        "",
+      );
+      if (text) card.append(make("p", text));
+    }
+    if (fields.verify)
+      card.append(
+        make("b", "验收条件"),
+        make("p", display(fields.verify.value)),
+      );
+    output.append(card);
+  }
+  const trace = make("div", "", "neon-review-trace");
+  trace.append(
+    make(
+      "span",
+      steps.map((step) => actions[step.action] ?? step.action).join(" → "),
+    ),
+  );
+  for (const { fields } of steps)
+    if (fields.notify)
+      trace.append(
+        make("strong", "企微群提醒 · " + display(fields.notify.value)),
+      );
+  output.append(trace);
+}
+
+function taskReview(make, output, preview) {
+  for (const { action, fields } of preview.steps) {
+    if (action !== "task.create") continue;
+    const card = make("article", "", "neon-review");
+    const account = fields.assignedTo.value;
+    const person =
+      preview.affects.find((entry) => entry.startsWith(account + " ")) ??
+      account;
+    const withOrigin = (field, value = display(field.value)) =>
+      value + "（" + origins[field.origin] + "）";
+    card.append(
+      make("strong", display(fields.name.value)),
+      make(
+        "p",
+        [
+          "需求 #" + fields.story.value,
+          "执行 #" + fields.execution.value,
+          "企微群提醒 · " + display(fields.notify.value),
+        ].join(" · "),
+        "neon-review-meta",
+      ),
+      make(
+        "p",
+        [
+          "负责人 " + withOrigin(fields.assignedTo, person),
+          fields.estStarted && "开始 " + withOrigin(fields.estStarted),
+          fields.deadline && "截止 " + withOrigin(fields.deadline),
+          fields.estimate && "预计工时 " + withOrigin(fields.estimate),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+    output.append(card);
+  }
+}
+
+function previewBody(
+  make,
+  output,
+  plan,
+  showHeading,
+  input,
+  modal,
+  tool,
+  catalog,
+) {
   if (showHeading) output.append(make("h2", "操作预览"));
   const summary = make("div", "", "bzt-alert tone-info");
   const summaryBody = make("div");
@@ -1263,11 +1705,66 @@ function previewBody(make, output, plan, showHeading) {
     summaryBody.append(
       make("p", `影响范围 ${plan.preview.affects.join("、")}`, "alert-sub"),
     );
+  if (input?.backfilled?.actualStartedAt)
+    summaryBody.append(
+      make(
+        "p",
+        `补录的研发实际开始日期为 ${input.backfilled.actualStartedAt}。此日期记在诉求记录中，需求仍按草稿受理。`,
+        "alert-sub",
+      ),
+    );
   summary.append(summaryBody);
   adorn(summary, "Info", 16);
   output.append(summary);
+  if (modal && input?.mode === "from_design") {
+    // 新需求创建时先指派维护人，移交接收人以最终的指派步骤为准。
+    const receiver = plan.preview.steps.find(
+      (step) => step.action === "story.assign",
+    )?.fields.assignedTo?.value;
+    const handoff = make("div", "", "neon-handoff");
+    handoff.append(make("span", `原设计需求 #${input.storyId}`));
+    if (receiver) {
+      const named = plan.preview.affects.find((value) =>
+        value.startsWith(receiver + " "),
+      );
+      handoff.append(make("strong", "研发接收人 " + (named ?? receiver)));
+    }
+    output.append(handoff);
+  }
+  let content = output;
+  const reviewStory =
+    modal &&
+    (tool === "create_story" || tool === "handoff_story") &&
+    plan.preview.steps.some(({ action }) => action.startsWith("story.create"));
+  // 子任务和其他操作可能使用不同字段。只有标准接收拆解才收起逐字段预览。
+  const reviewTasks =
+    modal &&
+    tool === "decompose_stories" &&
+    plan.preview.steps.some(({ action }) => action === "task.create") &&
+    plan.preview.steps.every(
+      ({ action, fields }) =>
+        action === "story.linkExecution" ||
+        (action === "task.create" &&
+          fields.story &&
+          fields.execution &&
+          fields.name &&
+          fields.assignedTo &&
+          fields.notify),
+    );
+  if (reviewStory || reviewTasks) {
+    if (reviewStory) storyReview(make, output, plan.preview.steps, catalog);
+    else taskReview(make, output, plan.preview);
+    content = make("details", "", "neon-write-details");
+    content.append(
+      make(
+        "summary",
+        "逐项核对写入内容与字段来源（" + plan.preview.steps.length + " 步）",
+      ),
+    );
+    output.append(content);
+  }
   if (plan.opId && showHeading)
-    output.append(
+    content.append(
       make("p", `${plan.level} · 操作编号 ${plan.opId}`, "invariant-note"),
     );
   const steps = make("ol", "", "preview-steps-list");
@@ -1281,10 +1778,23 @@ function previewBody(make, output, plan, showHeading) {
     item.append(target);
     const fields = make("div", "", "preview-fields-wrap");
     for (const [name, { value, origin }] of Object.entries(step.fields)) {
+      if (
+        step.action === "task.create" &&
+        name === "title" &&
+        step.fields.name?.value === value &&
+        step.fields.name.origin === origin
+      )
+        continue;
       const pill = make("div", "", "preview-field-pill");
       pill.append(
-        make("span", name, "preview-field-k"),
-        make("strong", display(value)),
+        make(
+          "span",
+          Object.hasOwn(fieldNames, name) ? fieldNames[name] : name,
+          "preview-field-k",
+        ),
+      );
+      appendPreviewValue(make, pill, name, value);
+      pill.append(
         make(
           "span",
           origins[origin],
@@ -1296,16 +1806,23 @@ function previewBody(make, output, plan, showHeading) {
     if (fields.childElementCount !== 0) item.append(fields);
     steps.append(item);
   }
-  if (plan.preview.steps.length) output.append(steps);
+  if (plan.preview.steps.length) content.append(steps);
   if (plan.warnings.length) {
     const warnings = make("div", "", "bzt-alert tone-warn");
     const body = make("div");
+    const notices = new Map();
+    for (const { code, message } of plan.warnings) {
+      const label = /^R\d+$/u.test(code) ? code + " " + message : message;
+      notices.set(label, (notices.get(label) ?? 0) + 1);
+    }
     body.append(
       make("strong", "操作提示"),
       list(
         make,
         "ul",
-        plan.warnings.map(({ code, message }) => `${code} ${message}`),
+        Array.from(notices, ([label, count]) =>
+          count > 1 ? label + "（" + count + " 条）" : label,
+        ),
       ),
     );
     warnings.append(body);
@@ -1403,6 +1920,15 @@ export function renderWrite(
   options = {},
 ) {
   if (!Object.hasOwn(forms, tool)) return;
+  const modal = options.modal;
+  if (modal && tool === "create_story")
+    options = {
+      ...options,
+      intakePage: true,
+      scrollToTop: () => {
+        container.scrollTop = 0;
+      },
+    };
   function make(tag, text, className) {
     const node = container.ownerDocument.createElement(tag);
     if (text) node.textContent = text;
@@ -1410,9 +1936,14 @@ export function renderWrite(
     return node;
   }
   const page = options.intakePage || tool === "import_stories";
-  const view = make("div", "", page ? "daily-write-view" : "view-results");
+  const view = make(
+    "div",
+    "",
+    modal ? "neon-write" : page ? "daily-write-view" : "view-results",
+  );
   const {
     form,
+    progress,
     payload,
     prefill,
     resetForm,
@@ -1428,7 +1959,8 @@ export function renderWrite(
   const inline = make("section", "", "daily-write-inline");
   inline.hidden = true;
   const dialog = make("dialog", "", "write-modal daily-write-dialog");
-  const usesDialog = !options.inModal && typeof dialog.showModal === "function";
+  const usesDialog =
+    !modal && !options.inModal && typeof dialog.showModal === "function";
   const title = make("h3");
   const opIdChip = make("span", "", "bzt-badge mono");
   opIdChip.hidden = true;
@@ -1451,7 +1983,9 @@ export function renderWrite(
     if (current() && attempt?.acted && !dialog.open) openDialog("操作回执");
   });
   dialog.append(head, detail, foot);
-  view.append(form, inline);
+  if (progress) view.append(progress);
+  if (modal) view.append(inline, form);
+  else view.append(form, inline);
   if (usesDialog) view.append(reopen, dialog);
   let output = inline;
   container.replaceChildren(view);
@@ -1501,6 +2035,7 @@ export function renderWrite(
   });
 
   function show(message, error = false) {
+    output.removeAttribute?.("aria-label");
     output.hidden = !message;
     output.replaceChildren();
     foot.replaceChildren();
@@ -1512,6 +2047,19 @@ export function renderWrite(
     );
     notice.setAttribute("role", error ? "alert" : "status");
     output.append(notice);
+  }
+
+  // 长表单在窄屏中会把新结果挤到视口外。先展示影响与回执，不把焦点送到确认键。
+  function revealResult(label) {
+    if (output === detail) {
+      detail.scrollTop = 0;
+      return;
+    }
+    output.setAttribute("aria-label", label);
+    output.tabIndex = -1;
+    output.focus?.({ preventScroll: true });
+    if (modal) container.scrollTop = 0;
+    else output.scrollIntoView?.({ block: "start" });
   }
 
   function showError(error, fallback) {
@@ -1563,6 +2111,11 @@ export function renderWrite(
     finishPreview = undefined;
     clearTimeout(timer);
     attempt = undefined;
+    if (modal) {
+      form.hidden = false;
+      if (progress) progress.hidden = false;
+      container.scrollTop = 0;
+    }
     if (output === detail) {
       output = inline;
       detail.replaceChildren();
@@ -1615,6 +2168,7 @@ export function renderWrite(
     if (!current() || busy || attempt?.acted) return;
     reset();
     let input;
+    let invalidIntakeField;
     try {
       clearInvalid();
       if (!prepareForm()) return;
@@ -1625,6 +2179,7 @@ export function renderWrite(
       return;
     }
     busy = true;
+    if (modal) form.hidden = true;
     setLocked(true);
     if (!usesDialog) {
       inline.hidden = false;
@@ -1652,15 +2207,32 @@ export function renderWrite(
       openDialog("操作前预览确认", plan);
       show();
       output.hidden = false;
-      previewBody(make, output, plan, output === inline);
+      previewBody(
+        make,
+        output,
+        plan,
+        output === inline,
+        input,
+        modal,
+        tool,
+        options.intakeCatalog,
+      );
+      revealResult("操作预览");
       if (
         !plan.opId ||
         plan.preview.steps.length === 0 ||
         plan.level === "W0" ||
         plan.level === "W3"
-      )
+      ) {
+        if (modal) {
+          const controls = make("div", "", "write-confirm-controls");
+          controls.append(editButton());
+          output.append(controls);
+        }
         return;
+      }
       attempt = {
+        input,
         opId: plan.opId,
         expires: Date.parse(plan.expiresAt),
         ready:
@@ -1672,13 +2244,36 @@ export function renderWrite(
       busy = false;
       showConfirmation(attempt);
     } catch (error) {
-      if (pending()) reset("生成预览失败。", error);
+      if (pending()) {
+        reset("生成预览失败。", error);
+        if (tool === "create_story" && options.intakePage && role !== "FB") {
+          const { missing, fields } = error?.details ?? {};
+          invalidIntakeField = [missing, fields]
+            .filter(Array.isArray)
+            .flat()
+            .find((name) => fieldLabels.has(name));
+        }
+      }
     } finally {
       finish();
       if (finishPreview === finish) finishPreview = undefined;
       busy = false;
-      if (current()) setLocked(false);
+      if (current()) {
+        setLocked(false);
+        if (invalidIntakeField) markInvalid(invalidIntakeField);
+      }
     }
+  }
+
+  function editButton() {
+    const edit = make("button", "返回修改", "btn-secondary");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      if (!current() || busy || !edit.isConnected || attempt?.acted) return;
+      reset();
+      (progress || form).focus?.({ preventScroll: true });
+    });
+    return edit;
   }
 
   function confirmControls(
@@ -1716,16 +2311,19 @@ export function renderWrite(
       update();
       if (!button.disabled) await onConfirm();
     });
-    controls.append(check, button);
+    controls.append(check);
+    if (modal && !entry.acted) controls.append(editButton());
+    controls.append(button);
     return { controls, update };
   }
 
   function showConfirmation(entry) {
+    if (progress) progress.hidden = false;
     const hold = make("p", "", "invariant-note");
     hold.setAttribute("role", "status");
     const { controls, update } = confirmControls(
       entry,
-      "确认执行",
+      modal && tool === "handoff_story" ? "确认移交" : "确认执行",
       () => execute(entry),
       () => Date.now() >= entry.ready && Date.now() < entry.expires,
     );
@@ -1781,7 +2379,14 @@ export function renderWrite(
       if (resume) renderReceipt(entry, error);
       else {
         showError(error);
-        previewBody(make, output, entry.plan, output === inline);
+        previewBody(
+          make,
+          output,
+          entry.plan,
+          output === inline,
+          entry.input,
+          modal,
+        );
         showConfirmation(entry);
       }
       return;
@@ -1817,7 +2422,14 @@ export function renderWrite(
         if (output === detail && !dialog.open) reset(undefined, error);
         else {
           showError(error, "请重新核对预览并等待确认。");
-          previewBody(make, output, entry.plan, output === inline);
+          previewBody(
+            make,
+            output,
+            entry.plan,
+            output === inline,
+            entry.input,
+            modal,
+          );
           showConfirmation(entry);
         }
       } else {
@@ -1870,6 +2482,11 @@ export function renderWrite(
   }
 
   function receiptHeading(entry) {
+    if (modal) {
+      form.hidden = true;
+      if (progress) progress.hidden = true;
+      container.scrollTop = 0;
+    }
     output.hidden = false;
     if (output === detail) {
       const level = entry.plan?.level;
@@ -1915,8 +2532,21 @@ export function renderWrite(
       if (lookup.isConnected) return lookupReceipt(entry);
     });
     buttons.append(lookup);
+    if (receipt?.status === "confirmed" && options.openCreated) {
+      for (const { type, id } of receipt.created) {
+        if (type !== "story") continue;
+        const open = make("button", "查看需求 #" + id, "btn-secondary btn-sm");
+        open.type = "button";
+        open.addEventListener("click", () => {
+          if (current() && !busy && entry === attempt && forgetOperation(entry))
+            options.openCreated(id);
+        });
+        buttons.append(open);
+      }
+    }
     (output === detail ? foot : output).append(buttons);
 
+    revealResult("操作回执");
     if (entry.inaccessible) {
       output.append(
         make(
@@ -1945,12 +2575,13 @@ export function renderWrite(
         if (start.isConnected) startNewOperation(entry);
       });
       buttons.append(start);
-      if (options.onClose) {
+      const closeView = options.onClose ?? options.closeModal;
+      if (closeView) {
         const done = make("button", "完成并关闭", "btn-primary btn-sm");
         done.type = "button";
         done.addEventListener("click", () => {
           if (!done.isConnected) return;
-          if (forgetOperation(entry)) options.onClose();
+          if (forgetOperation(entry)) closeView();
         });
         buttons.append(done);
       }

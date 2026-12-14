@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The packaged portal is a native browser module.
 import { renderWorkbench } from "../../web/workbench-page.js";
 // @ts-expect-error The packaged portal is a native browser module.
-import { renderPersonalHome } from "../../web/personal-home.js";
+import { renderPersonalHome, renderAgenda } from "../../web/personal-home.js";
 
 class ElementStub {
   readonly children: ElementStub[] = [];
@@ -151,6 +151,7 @@ function page(
     readOnly?: boolean;
     designMaintainers?: { account: string; realname?: string; lead: boolean }[];
     displayName?: string;
+    dashboardLabel?: string;
     releaseCalendar?: { product: number; version: string; date: string }[];
   } = {},
 ) {
@@ -206,6 +207,392 @@ afterEach(() => {
 });
 
 describe("M2 集中模式个人待办", () => {
+  it("FB-001 首页先给可定位的紧急任务、需求、交接、工作入口概览，按需展开", async () => {
+    const root = new ElementStub("div");
+    const openRoleTool = vi.fn();
+    const navigate = vi.fn();
+    const target = {
+      ...story,
+      id: 116,
+      category: "design",
+      progress: { value: "待移交" },
+    };
+    const call = vi.fn(async () =>
+      data({
+        action: { overdue: [{ ...task, timeState: "overdue" }] },
+        maintained: [
+          target,
+          ...Array.from({ length: 7 }, (_, i) => ({ ...story, id: 220 + i })),
+        ],
+      }),
+    );
+    await renderPersonalHome(root, {
+      account: person.account,
+      role: { id: "DS" },
+      serverMode: true,
+      call,
+      openRoleTool,
+      navigate,
+      navigation: [
+        {
+          tool: "create_story",
+          label: "提需求",
+          kind: "write",
+          roleId: "DS",
+          roleLabel: "设计人员",
+        },
+      ],
+    });
+    const overview = root.descendants((n) => n.className === "ph-overview")[0]!;
+    expect(overview).toBeDefined();
+    shows(
+      overview,
+      "个人待办",
+      "逾期",
+      "我的需求",
+      "8 条",
+      "设计交接",
+      "待移交",
+      "工作入口",
+    );
+    shows(overview, "#11 校验部门筛选", "#116 <b>权限筛选</b>", "提需求");
+    expect(overview.descendants((n) => n.tag === "b")).toHaveLength(0);
+    const links = overview.descendants((n) => n.tag === "button");
+    expect(links.map((n) => n.attributes.get("aria-controls"))).toEqual([
+      "ph-tasks",
+      "ph-stories",
+      "ph-handoff",
+      "ph-tools",
+    ]);
+    for (const link of links)
+      expect(
+        root.descendants(
+          (n) =>
+            n.attributes.get("id") === link.attributes.get("aria-controls"),
+        ),
+      ).toHaveLength(1);
+    find(root, "button", "提需求").click();
+    expect(navigate).toHaveBeenCalledWith("intake");
+    expect(openRoleTool).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+  it("FB-006 产品受限时不自动读取本人全量数据，仅给出获准操作", async () => {
+    const root = new ElementStub("div");
+    const call = vi.fn();
+    const openRoleTool = vi.fn();
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DM", products: [29], actions: ["query_stories"] },
+      navigation: [
+        {
+          tool: "query_stories",
+          label: "需求查询",
+          kind: "read",
+          roleId: "DM",
+          roleLabel: "设计主管",
+        },
+      ],
+      call,
+      openRoleTool,
+    });
+    expect(call).not.toHaveBeenCalled();
+    expect(root.textContent).not.toMatch(/暂无待办|无权|读取失败|设计交接/u);
+    find(root, "button", "需求查询").click();
+    expect(openRoleTool).toHaveBeenCalledWith("DM", "query_stories");
+  });
+  it("CR-020 详情发现 Agent 移交、改派或本人任务改期才要求补读首页", async () => {
+    const root = new ElementStub("div");
+    const source = {
+      ...story,
+      category: "design",
+      progress: { value: "待移交", level: "recorded" },
+    };
+    const ctx = {
+      serverMode: true,
+      role: { id: "DS" },
+      account: person.account,
+      navigation: [],
+      onSync: vi.fn(),
+      call: async () =>
+        data({ raised: [source], action: { dueToday: [task] } }),
+    };
+    await renderPersonalHome(root, ctx);
+    const check = ctx.onSync.mock.calls[0]![1] as (
+      id: number,
+      detail: unknown,
+    ) => boolean;
+    const detail = {
+      story: source,
+      progress: source.progress,
+      stages: [{ tasks: [task] }],
+    };
+    expect(check(37, data(detail))).toBe(false);
+    for (const update of [
+      { maintainer: person },
+      { receiver: story.maintainer },
+      { nextStage: "acceptance" },
+    ])
+      expect(
+        check(37, data({ ...detail, story: { ...source, ...update } })),
+      ).toBe(true);
+    expect(check(37, data({ ...detail, progress: { value: "已移交" } }))).toBe(
+      true,
+    );
+    expect(
+      check(
+        37,
+        data({
+          ...detail,
+          story: { ...source, currentOwner: story.maintainer },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      check(
+        37,
+        data({
+          ...detail,
+          stages: [{ tasks: [{ ...task, deadline: "2026-11-28" }] }],
+        }),
+      ),
+    ).toBe(true);
+    expect(check(37, data(detail, { completeness: "partial" }))).toBe(true);
+    expect(check(37, undefined)).toBe(true);
+  });
+
+  it("CR-020 直接搜索 Agent 新建的研发需求后重取本人待办，其他人的无关详情不触发", async () => {
+    const ctx = {
+      serverMode: true,
+      role: { id: "DS" },
+      account: person.account,
+      navigation: [],
+      onSync: vi.fn(),
+      call: async () => data({ raised: [{ ...story, category: "design" }] }),
+    };
+    await renderPersonalHome(new ElementStub("div"), ctx);
+    const check = ctx.onSync.mock.calls[0]![1] as (
+      id: number,
+      detail: unknown,
+    ) => boolean;
+    const feature = {
+      ...story,
+      id: 202,
+      currentOwner: story.maintainer,
+      receiver: story.maintainer,
+    };
+    const changed = (detail: object) =>
+      check(202, data({ story: feature, stages: [], ...detail }));
+    expect(changed({ related: { derivesFrom: 37 } })).toBe(true);
+    expect(changed({ story: { ...feature, maintainer: person } })).toBe(true);
+    expect(changed({ story: { ...feature, currentOwner: person } })).toBe(true);
+    expect(changed({ people: { raisedBy: person.account } })).toBe(true);
+    expect(
+      changed({ stages: [{ tasks: [{ ...task, assignedTo: person }] }] }),
+    ).toBe(true);
+    expect(changed({ related: { derivesFrom: 55 } })).toBe(false);
+    expect(changed({})).toBe(false);
+  });
+
+  it.each(["DS", "DM"])(
+    "CR-020 %s 首屏按已核实的交接、等待与跟进展示，避免重复计数",
+    async (id) => {
+      const root = new ElementStub("div");
+      const openStory = vi.fn();
+      const transfer = {
+        ...story,
+        category: "design",
+        title: "待移交的方案",
+        progress: { value: "待移交", level: "recorded" },
+      };
+      const follow = {
+        ...story,
+        id: 38,
+        title: "同事在跟进",
+        currentOwner: { account: "qa", realname: "测试同事" },
+        nextStage: "test",
+        nextTimeState: "overdue",
+        nextDeadline: "2026-11-25",
+      };
+      const waiting = {
+        ...story,
+        id: 39,
+        title: "等补充材料",
+        waitingFor: story.maintainer,
+        status: "draft",
+      };
+      const call = vi.fn(async (_tool: string, input: { homeView: string }) =>
+        input.homeView === "priorities"
+          ? data({})
+          : data(
+              {
+                new: [transfer, follow],
+                raised: [
+                  transfer,
+                  follow,
+                  waiting,
+                  { ...follow, id: 40, title: "已关闭事项", status: "closed" },
+                  {
+                    ...transfer,
+                    id: 41,
+                    title: "他人负责的交接",
+                    currentOwner: follow.currentOwner,
+                  },
+                  {
+                    ...story,
+                    id: 42,
+                    title: "等研发接收",
+                    currentOwner: follow.currentOwner,
+                    progress: { value: "待接收", level: "recorded" },
+                  },
+                ],
+                maintained: [transfer, follow],
+                waiting_ready: [waiting],
+              },
+              {
+                inferences: [
+                  {
+                    field: "story:38:followUp",
+                    level: "recorded",
+                    basis: "测试任务已建，待开测",
+                  },
+                ],
+              },
+            ),
+      );
+      await renderPersonalHome(root, {
+        serverMode: true,
+        readOnly: true,
+        role: { id },
+        account: person.account,
+        navigation: [],
+        call,
+        openStory,
+      });
+      const side = root.descendants((n) => n.className === "ph-side-stack")[0]!;
+      shows(
+        side,
+        "设计交接",
+        "待移交的方案",
+        "等补充材料",
+        "等待 状态维护人",
+        "我在跟进",
+        "同事在跟进",
+        "当前处理人 测试同事",
+        "测试任务已建，待开测",
+        "已逾期",
+        "2026-11-25",
+      );
+      expect(side.textContent).not.toMatch(/已关闭事项|确认移交|测试中/u);
+      expect(side.textContent.match(/同事在跟进/gu)).toHaveLength(1);
+      expect(side.textContent.match(/待移交的方案/gu)).toHaveLength(1);
+      const [mine, theirs] = side.descendants(
+        (n) => n.className === "ph-collaboration",
+      );
+      expect(mine!.textContent).not.toContain("他人负责的交接");
+      expect(theirs!.textContent).toContain("他人负责的交接");
+      expect(theirs!.textContent).toMatch(
+        /同事在跟进.*等研发接收.*他人负责的交接/su,
+      );
+      expect(theirs!.textContent).not.toContain("准备移交研发");
+      find(side, "button", transfer.title).click();
+      expect(openStory).toHaveBeenCalledWith(37);
+      expect(call).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("CR-020 首页明确提示正文维护人覆盖范围，只提供本职责已授权的核对入口", async () => {
+    const root = new ElementStub("div");
+    const openRoleTool = vi.fn();
+    const ctx = {
+      serverMode: true,
+      role: { id: "DS" },
+      account: person.account,
+      openRoleTool,
+      call: async (_tool: string, input: { homeView: string }) =>
+        input.homeView === "priorities"
+          ? data({})
+          : data(
+              {},
+              {
+                hints: ["所选月有 12 条未关闭需求尚未核对正文角色标签。"],
+                inferences: [
+                  {
+                    field: "maintained",
+                    level: "inferred",
+                    basis: "未核实正文标签",
+                  },
+                ],
+              },
+            ),
+    };
+    await renderPersonalHome(root, {
+      ...ctx,
+      navigation: [
+        {
+          tool: "query_stories",
+          kind: "read",
+          roleId: "DS",
+          label: "需求查询",
+        },
+      ],
+    });
+    expect(root.textContent).toContain("12 条未关闭需求尚未核对正文角色标签");
+    expect(root.textContent).not.toContain("当前没有需要你处理的事项");
+    expect(root.textContent).toContain("还有需求待核对维护人");
+    find(root, "button", "核对我维护的需求").click();
+    expect(openRoleTool).toHaveBeenCalledWith("DS", "query_stories", {
+      role: "maintainer",
+    });
+    await renderPersonalHome(root, {
+      ...ctx,
+      navigation: [
+        {
+          tool: "query_stories",
+          kind: "read",
+          roleId: "FB",
+          label: "需求查询",
+        },
+      ],
+    });
+    expect(root.textContent).not.toContain("核对我维护的需求");
+    await renderPersonalHome(root, {
+      ...ctx,
+      navigation: [],
+      call: async () => data({}),
+    });
+    expect(root.textContent).not.toContain("正文角色标签");
+  });
+
+  it("CR-020 设计跟进仅使用本轮结果，不把部分数据或无证据阶段说成已移交", async () => {
+    const root = new ElementStub("div");
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DS" },
+      account: person.account,
+      navigation: [],
+      call: async (_tool: string, input: { homeView: string }) =>
+        input.homeView === "priorities"
+          ? data({ raised: [{ ...story, title: "已撤权" }] })
+          : data(
+              {
+                raised: [
+                  {
+                    ...story,
+                    category: "design",
+                    progress: { value: "无法判断", level: "inferred" },
+                  },
+                ],
+              },
+              {
+                completeness: "partial",
+                gaps: [{ source: "story", reason: "无法核实原生关联" }],
+              },
+            ),
+    });
+    expect(root.textContent).not.toMatch(/已撤权|已移交|待移交|确认移交/u);
+    shows(root, "无法核实原生关联", "仅显示已核实的事项");
+  });
+
   it.each(["替换", "撤权", "部分"])(
     "AC-60c 集中首页先出已核实任务，完整查询%s后不残留旧内容",
     async (outcome) => {
@@ -216,7 +603,7 @@ describe("M2 集中模式个人待办", () => {
       });
       const call = vi.fn(
         async (_tool: string, input: { homeView?: string }) => {
-          if (input.homeView === "tasks")
+          if (input.homeView === "priorities")
             return data({ action: { dueToday: [task] } });
           await gate;
           if (outcome === "撤权") throw new Error("没有权限");
@@ -245,7 +632,7 @@ describe("M2 集中模式个人待办", () => {
       expect(first).toContain("正在核对交接");
       expect(ready).toBe("true");
       expect(call.mock.calls.map(([, input]) => input)).toEqual([
-        { homeView: "tasks", markSeen: false },
+        { homeView: "priorities", markSeen: false },
         { homeView: "full", markSeen: false },
       ]);
       expect(root.textContent).not.toContain(task.name);
@@ -262,6 +649,54 @@ describe("M2 集中模式个人待办", () => {
         if (outcome === "部分")
           expect(root.textContent).toContain("未能核对来源");
       }
+    },
+  );
+
+  it.each(["DS", "PM"])(
+    "AC-60c %s 没有任务时可以直接打开已核实的待评审需求，复核失败立即移除",
+    async (id) => {
+      const root = new ElementStub("div");
+      const openStory = vi.fn();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const call = vi.fn(async (_tool: string, input: { homeView: string }) => {
+        if (input.homeView === "priorities")
+          return data({ action: { toReview: [story] } });
+        await gate;
+        throw new Error("没有权限");
+      });
+      const pending = renderPersonalHome(root, {
+        serverMode: true,
+        role: { id },
+        navigation: [],
+        openStory,
+        call,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      try {
+        shows(root, story.title, "待评审", "正在核对");
+        expect(root.children[0]?.attributes.get("data-home-ready")).toBe(
+          "true",
+        );
+        expect(
+          root.children[0]?.attributes.get("data-home-complete"),
+        ).toBeUndefined();
+        find(root, "button", story.title).click();
+        expect(openStory).toHaveBeenCalledWith(story.id);
+      } finally {
+        release();
+        await pending;
+      }
+      expect(root.textContent).not.toContain(story.title);
+      expect(
+        root.children[0]?.attributes.get("data-home-ready"),
+      ).toBeUndefined();
+      expect(call.mock.calls.map(([, i]) => i.homeView)).toEqual([
+        "priorities",
+        "full",
+      ]);
     },
   );
 
@@ -342,7 +777,7 @@ describe("M2 集中模式个人待办", () => {
     expect(root.textContent).not.toContain("按服务端");
     find(root, "button", "测试与验收 (1)").click();
     expect(matches()).toHaveLength(1);
-    find(root, "button", "展开其余 2 条需求").click();
+    find(root, "button", "展开其余 4 条需求").click();
     shows(root, "跟进项8");
     expect(call).toHaveBeenCalledTimes(2);
   });
@@ -756,6 +1191,7 @@ describe("WEB-03 原型角色工作台", () => {
       {},
       {
         displayName: "登录姓名",
+        dashboardLabel: "团队评审",
         designMaintainers: [
           { ...person, lead: true },
           { ...teammate, lead: false },
@@ -775,8 +1211,7 @@ describe("WEB-03 原型角色工作台", () => {
     await renderWorkbench(root, ctx);
     shows(
       root,
-      "登录姓名（设计主管）",
-      "工作台视图",
+      "团队评审",
       "现在需要您处理的事项",
       "团队与我维护的需求（按维护人筛选）",
       "全部设计团队",
@@ -795,8 +1230,11 @@ describe("WEB-03 原型角色工作台", () => {
     expect(root.textContent).not.toContain(personal.title);
     find(root, "button", "转发进度卡").click();
     expect(ctx.openStory).toHaveBeenCalledWith(managed.id, "card");
-    find(root, "button", "融合视图").click();
-    expect(ctx.setMode).toHaveBeenCalledWith("hybrid");
+    expect(root.textContent).not.toMatch(/工作台视图|融合视图|经典表格/u);
+    expect(
+      root.descendants((node) => node.className.includes("role-chip")),
+    ).toHaveLength(0);
+    expect(ctx.setMode).not.toHaveBeenCalled();
     expect(ctx.call).toHaveBeenCalledWith("scan_workflow_risks", {
       scope: { mine: true },
       rules: ["R04"],
@@ -849,14 +1287,7 @@ describe("WEB-03 原型角色工作台", () => {
       });
     });
     await renderWorkbench(root, ctx);
-    shows(
-      root,
-      "经典表格",
-      "研发需求列表",
-      "用户需求池",
-      "阶段进展",
-      story.title,
-    );
+    shows(root, "研发需求列表", "用户需求池", "阶段进展", story.title);
     expect(
       root.descendants((node) => node.className.includes("kpi-grid-3")),
     ).toHaveLength(0);
@@ -895,6 +1326,40 @@ describe("WEB-03 原型角色工作台", () => {
     shows(root, "已移交", "核对接收", "下一步：功能研发");
     expect(root.textContent).not.toContain("下一步：dev");
     expect(root.textContent).not.toContain("研发测试中");
+  });
+
+  it("US-FB-02 我的反馈可以核对第四条草稿，按受理单编号精确筛选后可清空", async () => {
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {
+        get_my_work: data({
+          raised: [1200, 12, 203, 204].map((id) => ({
+            ...story,
+            id,
+            title: "本人草稿" + id,
+          })),
+        }),
+        query_stories: data({
+          items: [{ ...story, id: 120, title: "原始诉求" }],
+        }),
+      },
+    );
+    await renderWorkbench(root, { ...ctx, feedbackId: 120 });
+    shows(root, "受理单 #120", "原始诉求");
+    expect(root.textContent).not.toContain("本人草稿1200");
+    expect(root.textContent).not.toContain("本人草稿204");
+    expect(root.textContent).not.toContain("查看全部");
+    find(root, "button", "清空").click();
+    shows(root, "本人草稿1200", "本人草稿204");
+    const cards = root.descendants(
+      (node) => node.tag === "button" && node.textContent === "查看进度卡片",
+    );
+    expect(cards).toHaveLength(4);
+    cards.at(-1)?.click();
+    expect(ctx.openStory).toHaveBeenCalledWith(204, "card");
+    expect(ctx.navigate).not.toHaveBeenCalled();
   });
 
   it("业务反馈显示本人诉求的四步进度，带着原话进入预览流程", async () => {
@@ -1590,5 +2055,148 @@ describe("WEB-03 原型角色工作台", () => {
     fail = false;
     find(failing.root, "button", "重试").click();
     await vi.waitFor(() => shows(failing.root, "变更中的设计规范"));
+  });
+});
+
+describe("Neon 首屏", () => {
+  it("真实待办优先，设计移交与任务不串号。筛选只改本地显示，预览独立核准", async () => {
+    const root = new ElementStub("div");
+    const openStory = vi.fn(),
+      openDeadlineAdjust = vi.fn(),
+      openNotificationPreview = vi.fn();
+    const call = vi.fn(async () =>
+      data({
+        action: {
+          overdue: [{ ...task, timeState: "overdue" }],
+          dueToday: [{ ...task, id: 14, name: "检查状态" }],
+          dueSoon: [
+            { ...task, id: 16, timeState: "due_soon", name: "下周安排" },
+          ],
+        },
+        raised: [
+          {
+            ...story,
+            id: 11,
+            category: "design",
+            progress: { value: "待移交", level: "recorded" },
+          },
+          {
+            ...story,
+            id: 17,
+            progress: { value: "已移交", level: "recorded" },
+          },
+        ],
+      }),
+    );
+    const readNotificationPreview = vi.fn(async () => ({
+      taskDeadline: {
+        mode: "dry-run",
+        completeness: "complete",
+        digest: { segments: { overdue: [11], due_today: [14], due_soon: [] } },
+      },
+    }));
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DS" },
+      navigation: [],
+      account: "operator",
+      displayName: "林乔",
+      call,
+      openStory,
+      openDeadlineAdjust,
+      openNotificationPreview,
+      readNotificationPreview,
+    });
+    const today = root.descendants((n) => n.className === "neon-dashboard")[0]!;
+    shows(
+      today,
+      "已逾期任务",
+      "今日待处理",
+      "我在跟进",
+      "企微提醒",
+      "待移交",
+      "已移交",
+      "检查状态",
+      "下周安排",
+    );
+    expect(
+      today.descendants((n) => n.className.includes("neon-todo-row")),
+    ).toHaveLength(3);
+    const metrics = today.descendants((n) =>
+      n.className.includes("neon-metric-value"),
+    );
+    expect(metrics.map((n) => n.textContent)).toEqual(["1", "3", "1", "2"]);
+    metrics[0]!.parent!.click();
+    expect(today.textContent).not.toContain("检查状态");
+    find(today, "button", "核对与改期").click();
+    expect(openDeadlineAdjust).toHaveBeenCalledWith(11);
+    find(today, "button", "全部待办").click();
+    find(today, "button", "核对移交").click();
+    expect(openStory).toHaveBeenCalledWith(11);
+    find(today, "button", "展开明细").click();
+    expect(openNotificationPreview).toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(readNotificationPreview).toHaveBeenCalledOnce();
+  });
+  it("提醒读取失败不显示零或旧汇总，任务仍可用", async () => {
+    const root = new ElementStub("div");
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DS" },
+      account: "operator",
+      navigation: [],
+      call: async () => data({ action: { dueToday: [task] } }),
+      readNotificationPreview: async () => {
+        throw Error("private");
+      },
+      openNotificationPreview: vi.fn(),
+    });
+    const today = root.descendants((n) => n.className === "neon-dashboard")[0]!;
+    shows(today, task.name, "提醒暂时无法核对");
+    expect(today.textContent).not.toContain("private");
+    expect(
+      today.descendants((n) => n.className.includes("neon-metric-value")).at(-1)
+        ?.textContent,
+    ).toBe("—");
+  });
+  it("日程按叶子任务去重，显示缺口，拒绝后清空", async () => {
+    let sync!: () => Promise<void>;
+    const root = new ElementStub("div");
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce(
+        data(
+          {
+            action: {
+              dueToday: [
+                task,
+                { ...task, id: 13, name: "父任务", isParent: true },
+              ],
+            },
+            new: [task],
+          },
+          { completeness: "partial", gaps: [{ reason: "范围未核实" }] },
+        ),
+      )
+      .mockRejectedValueOnce({ status: 403 });
+    await renderAgenda(root, {
+      current: () => true,
+      role: { id: "DS" },
+      call,
+      onSync: (f: typeof sync) => {
+        sync = f;
+      },
+    });
+    expect(call).toHaveBeenCalledWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
+    shows(root, task.name, "范围未核实");
+    expect(root.textContent).not.toContain("父任务");
+    expect(
+      root.descendants((n) => n.className.includes("neon-task-row")),
+    ).toHaveLength(1);
+    await sync();
+    expect(root.textContent).not.toContain(task.name);
   });
 });

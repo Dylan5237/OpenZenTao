@@ -22,6 +22,25 @@ import {
   type WorkbenchRuntime,
 } from "./workbench.ts";
 
+// 今日工作和各职责看板各自记录已读进度，两种部署使用同一组页面标识。
+export const portalUpdateRequest = z.strictObject({
+  role: z.string().min(1).max(16),
+  section: z
+    .enum([
+      "home",
+      "workbench",
+      "intake",
+      "stories",
+      "schedule",
+      "release-risks",
+    ])
+    .optional(),
+  acknowledge: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
+});
+
 const personal = [
   "get_my_work",
   "get_story_progress",

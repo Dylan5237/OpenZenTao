@@ -4,9 +4,12 @@ import * as app from "../../web/app.js";
 
 const {
   aboutModeText,
+  accountSections,
   aggregatedNavigation,
+  accountNavigation,
   buildReadInput,
   clearDeadlineLocation,
+  clearNotificationPreviewLocation,
   createPortalSession,
   initialAction,
   initializePortalSession,
@@ -31,6 +34,189 @@ const json = (data: unknown, status = 200) => Response.json(data, { status });
 const unauthorized = () => json({ ok: false, code: "AUTH_FAILED" }, 401);
 
 describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
+  it("FB-006/007 按事项自动选用一项完整授权，不让用户以切换职责寻找功能", () => {
+    const common = [
+      "get_my_work",
+      "query_stories",
+      "get_story_progress",
+      "get_plan_progress",
+      "get_monthly_dev_queue",
+    ];
+    const ds = {
+      id: "DS",
+      actions: [
+        ...common,
+        "create_story",
+        "handoff_story",
+        "decompose_stories",
+      ],
+    };
+    const rm = {
+      id: "RM",
+      actions: [
+        ...common,
+        "decompose_stories",
+        "get_member_schedule",
+        "close_stories",
+      ],
+    };
+    const pm = {
+      id: "PM",
+      actions: [...common, "get_member_schedule", "set_story_meta"],
+    };
+    const restricted = {
+      id: "DM",
+      products: [31],
+      actions: ["query_stories", "assign_story"],
+    };
+    const sections = accountSections({
+      roles: [restricted, fb, pm, rm, ds],
+      serverMode: true,
+    });
+    const match = (id: string) =>
+      sections
+        .filter((item: { id: string }) => item.id === id)
+        .map((item: { roleId: string }) => item.roleId);
+    expect(match("home")).toEqual(["DS"]);
+    expect(match("agenda")).toEqual(["DS"]);
+    expect(
+      accountSections({ roles: [fb], serverMode: true }),
+    ).not.toContainEqual(expect.objectContaining({ id: "agenda" }));
+    expect(match("intake")).toEqual(["DS"]);
+    expect(match("stories")).toEqual(["DS"]);
+    expect(match("schedule")).toEqual(["RM"]);
+    expect(match("release-risks")).toEqual(["PM"]);
+    expect(
+      new Set(
+        sections
+          .filter((s: { id: string }) => s.id.startsWith("workbench"))
+          .map((s: { roleId: string }) => s.roleId),
+      ),
+    ).toEqual(new Set(["FB", "PM", "RM", "DS"]));
+    expect(
+      accountSections({ roles: [rm], serverMode: true }),
+    ).not.toContainEqual(expect.objectContaining({ id: "intake" }));
+    expect(
+      accountSections({ roles: [restricted], serverMode: true }).map(
+        (s: { id: string }) => s.id,
+      ),
+    ).toEqual(["home"]);
+    expect(accountSections({ roles: [], serverMode: true })).toEqual([]);
+  });
+
+  it("FB-002 改期按本人授权读取所选任务上下文，产品受限或无详情授权不提供读取方法", async () => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({
+          account: "me",
+          roles: [
+            { id: "PM", products: [30], actions: ["query_stories"] },
+            { id: "DS", actions: ["get_story_progress"] },
+          ],
+          taskDeadlineAdjust: true,
+          serverMode: true,
+        }),
+      )
+      .mockResolvedValueOnce(json({ scope: "仅显示可见内容" }))
+      .mockResolvedValueOnce(
+        json({
+          account: "me",
+          roles: [qa],
+          taskDeadlineAdjust: true,
+          serverMode: true,
+        }),
+      );
+    const portal = createPortalSession(send);
+    await portal.restore();
+    const ctx = portal.deadlineScope(new AbortController().signal);
+    await ctx.context(1182);
+    expect(send.mock.calls[1]?.[0]).toBe(
+      "/api/tasks/deadline-context?taskId=1182&role=DS",
+    );
+    await portal.restore();
+    expect(
+      portal.deadlineScope(new AbortController().signal).context,
+    ).toBeUndefined();
+    await expect(ctx.context(1182)).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("FB-007 共用入口按业务去重，保留不同提需流程和限定产品，不需要切换角色", () => {
+    const roles = [
+      { id: "FB", actions: ["create_story", "get_my_work"] },
+      { id: "RD", actions: ["create_story", "get_my_work"] },
+      { id: "DS", actions: ["create_story", "get_my_work", "query_stories"] },
+      { id: "DM", actions: ["create_story", "get_my_work", "query_stories"] },
+      { id: "RM", actions: ["query_stories"], products: [29] },
+    ];
+    const nav = accountNavigation(roles);
+    const ids = (tool: string) =>
+      nav
+        .filter((entry: { tool: string }) => entry.tool === tool)
+        .map((entry: { roleId: string }) => entry.roleId);
+    // 个人明细保留各业务分组，重复的同范围查询只提供一次。
+    expect(ids("get_my_work").sort()).toEqual(["DM", "DS", "FB", "RD"]);
+    expect(ids("create_story").sort()).toEqual(["DM", "FB", "RD"]);
+    expect(ids("query_stories").sort()).toEqual(["DM", "RM"]);
+    expect(
+      nav.map((item: { scopeLabel: string }) => item.scopeLabel),
+    ).toContain("产品 #29");
+    expect(
+      accountNavigation(roles, true).some(
+        (item: { kind: string }) => item.kind === "write",
+      ),
+    ).toBe(false);
+  });
+
+  it("FB-006 受限查询只能提交当前授权允许的范围", () => {
+    const [team, schedule, release] = accountNavigation([
+      {
+        id: "RD",
+        actions: ["get_team_work", "get_member_schedule", "get_plan_progress"],
+      },
+    ]);
+    expect([team.label, schedule.label, release.label]).toEqual([
+      "我的未完成任务",
+      "我的排期",
+      "发布门禁",
+    ]);
+    expect(
+      buildReadInput("get_plan_progress", "DS", { view: "plan", plan: "9" }),
+    ).toEqual({ view: "release" });
+    expect(
+      buildReadInput("get_team_work", "RD", {
+        team: "全组",
+        members: "a,b",
+        view: "overdue",
+      }),
+    ).toEqual({ view: "all_open" });
+    expect(
+      buildReadInput("get_member_schedule", "QA", {
+        members: "abc",
+        estimateHours: "20",
+      }),
+    ).not.toHaveProperty("newTask");
+    expect(
+      buildReadInput("scan_workflow_risks", "DM", { mine: "false" }),
+    ).toHaveProperty("scope.mine", true);
+  });
+
+  it("FB-007 集中会话撤销其他职责后，页面及迟到结果一并失效", async () => {
+    const identity = { account: "me", roles: [qa, fb], serverMode: true };
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(identity))
+      .mockResolvedValueOnce(json({ ...identity, roles: [qa] }));
+    const portal = createPortalSession(send);
+    await portal.restore();
+    const stale = portal.scope(undefined, portal.identity.roles[1]);
+    expect(await portal.sync()).toBe("workspace");
+    expect(stale.current()).toBe(false);
+    await expect(stale.call("create_story", {})).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("首屏使用已授予的工具，并按职责选择工作分组或管理视图", () => {
     const groups = {
       FB: ["raised"],
@@ -245,6 +431,32 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
       tool: "confirm_operation",
       input: { opId: "demo", previewAck: true },
     });
+  });
+
+  it("CR-020 断网提供中文恢复路径，写入无回执时不能提示重复提交", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({ account: "demo", roles: [fb], taskDeadlineAdjust: true }),
+      )
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+      .mockResolvedValueOnce(json({ ok: true }));
+    const portal = createPortalSession(request);
+    await portal.restore();
+    const scope = portal.scope();
+    await expect(scope.call("get_my_work", {})).rejects.toThrow(
+      "请检查网络连接",
+    );
+    await expect(
+      scope.call("confirm_operation", { opId: "demo" }),
+    ).rejects.toThrow("先按原操作编号查询回执");
+    await expect(
+      portal.deadlineScope(new AbortController().signal).submit({ taskId: 31 }),
+    ).rejects.toThrow("先核对原任务的截止日期");
+    await expect(scope.call("get_my_work", {})).resolves.toEqual({ ok: true });
+    expect(request).toHaveBeenCalledTimes(5);
   });
 
   it("切换、导航和退出会拒绝旧页面请求，并保留退出账号校验", async () => {
@@ -732,6 +944,27 @@ describe("本机门户首次登录与职责设置", () => {
       ),
     ).toBe(false);
     expect(history.replaceState).not.toHaveBeenCalled();
+  });
+
+  it("CR-020 企微预览只打开一次，保留非预览参数和锚点", () => {
+    const history = { state: { s: 1 }, replaceState: vi.fn() };
+    const base = "https://work.internal/";
+    for (const [url, expected] of [
+      ["?view=notifications-preview&keep=yes#work", "?keep=yes#work"],
+      ["?keep=yes#notifications-preview", "?keep=yes"],
+    ] as const) {
+      clearNotificationPreviewLocation(new URL(base + url), history);
+      expect(history.replaceState).toHaveBeenLastCalledWith(
+        history.state,
+        "",
+        base + expected,
+      );
+    }
+    clearNotificationPreviewLocation(
+      new URL(base + "?view=task-deadline&taskId=37"),
+      history,
+    );
+    expect(history.replaceState).toHaveBeenCalledTimes(2);
   });
 
   it("M2 预备：本机门户显示冻结与迁移至集中工作台提示", () => {

@@ -237,9 +237,9 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(
       content.find((node) => node.className === "drawer-meta-card"),
     ).toBeTruthy();
-    expect(button(root, "研发看范围")).toBeTruthy();
+    expect(button(root, "范围与验收")).toBeTruthy();
 
-    const change = button(root, "研发看范围").emit("click");
+    const change = button(root, "范围与验收").emit("click");
     await vi.advanceTimersByTimeAsync(120);
     expect(
       content.find((node) => node.className.includes("daily-spec-card")),
@@ -346,13 +346,221 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     const ctx = context(call, ["query_stories", "create_story"]);
     const root = new ElementStub("main");
     await renderStories(root, ctx, { tab: "flow" });
-    expect(root.textContent).toContain("需求流转与阶段管线");
+    expect(root.textContent).toContain("需求协作");
     expect(
       root.find((node) => node.className === "flow-grid").children,
     ).toHaveLength(9);
     await button(root, "前往对应视图").emit("click");
     expect(ctx.navigate).toHaveBeenCalledWith("intake");
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("FB-006 提需目录不可用时不回退到未过滤的产品，读取失败明确提示可手填", async () => {
+    const root = new ElementStub("main");
+    const ctx = context(vi.fn<Call>(), ["create_story"]);
+    const loadIntakeCatalog = vi
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error("未授权"), { code: "PERMISSION_DENIED" }),
+      )
+      .mockRejectedValueOnce(new Error("目录超时"));
+    const page = {
+      ...ctx,
+      loadIntakeCatalog,
+      intakeCatalog: { products: [{ id: 30 }] },
+    };
+    await renderIntake(root, page);
+    expect(ctx.renderWrite).not.toHaveBeenCalled();
+    expect(root.textContent).not.toMatch(/未授权|报错|没有权限/);
+    await renderIntake(root, page);
+    expect(root.textContent).toContain("可手动填写产品和模块");
+    expect(ctx.renderWrite).toHaveBeenCalledWith(
+      expect.anything(),
+      "create_story",
+      expect.anything(),
+      expect.objectContaining({ intakeCatalog: undefined }),
+    );
+  });
+
+  it("FB-005 提需页只提供当前职责可用的清单和操作", async () => {
+    const call = vi.fn<Call>();
+    const root = new ElementStub("main");
+    const ctx = context(call, ["create_story"]);
+    await renderIntake(root, ctx);
+    expect(
+      root.find((node) => node.className.includes("intake-req-panel")).hidden,
+    ).toBe(true);
+    expect(root.textContent).not.toContain("可提需 + 带入用户需求");
+    expect(call).not.toHaveBeenCalled();
+    await renderIntake(root, context(call));
+    expect(root.textContent).not.toContain("前往需求流转");
+  });
+
+  it.each(["PERMISSION_DENIED", "NOT_FOUND"])(
+    "FB-005 自动加载清单遇到 %s 时仅收起附属区域，刷新恢复后可继续带入",
+    async (code) => {
+      const denied = { ok: false, code, message: "对象不存在或没有查看权限。" };
+      const call = vi
+        .fn<Call>()
+        .mockResolvedValueOnce(denied)
+        .mockResolvedValueOnce(
+          result({ items: [story], countsByProgress: { 未就绪: 1 } }),
+        );
+      const root = new ElementStub("main");
+      const onSync = vi.fn<(load: () => Promise<void>) => void>();
+      const ctx = context(call, ["create_story", "query_stories"]);
+      await renderIntake(root, { ...ctx, onSync });
+      const panel = root.find((node) =>
+        node.className.includes("intake-req-panel"),
+      );
+      expect(panel.hidden).toBe(true);
+      expect(root.textContent).not.toContain(denied.message);
+      expect(ctx.renderWrite).toHaveBeenCalledOnce();
+      await onSync.mock.calls[0]?.[0]();
+      expect(panel.hidden).toBe(false);
+      expect(button(root, "一键带入并关联")).toBeTruthy();
+    },
+  );
+
+  it("FB-005 清单加载保留网络和条件错误，业务反馈部分成功时仍展示数据与缺口", async () => {
+    const root = new ElementStub("main");
+    const call = vi
+      .fn<Call>()
+      .mockRejectedValueOnce(new Error("请求超时"))
+      .mockResolvedValueOnce({
+        ok: false,
+        code: "MISSING_REQUIRED",
+        message: "需要补齐条件",
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("清单不可读"), { code: "PERMISSION_DENIED" }),
+      )
+      .mockResolvedValueOnce(
+        result({ items: [story], countsByProgress: { 未就绪: 1 } }),
+      );
+    const ctx = context(call, ["create_story", "query_stories"]);
+    await renderIntake(root, ctx);
+    expect(root.textContent).toContain("请求超时");
+    await button(root, "重新读取").emit("click");
+    expect(root.textContent).toContain("需要补齐条件");
+    ctx.role.id = "FB";
+    await renderIntake(root, ctx);
+    expect(
+      root.find((node) => node.className.includes("intake-req-panel")).hidden,
+    ).toBe(false);
+    expect(root.textContent).toContain("部分数据未读取");
+    expect(root.textContent).toContain(story.title);
+  });
+
+  it("团队进展展示可见的交接与评审，保留缺口，切换阶段后从服务端重新查询", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(
+        result(
+          {
+            items: [
+              {
+                ...story,
+                progress: { value: "待移交", level: "recorded" },
+                receiver: { account: "rm", realname: "研发主管" },
+              },
+            ],
+            total: 1,
+          },
+          true,
+        ),
+      )
+      .mockResolvedValueOnce(result({ items: [], total: 0 }));
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "handoff_story",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, ctx);
+    expect(call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        status: ["unclosed"],
+        progress: expect.arrayContaining([
+          "待接收",
+          "待评审",
+          "待移交",
+          "待验收",
+        ]),
+      }),
+    );
+    expect(root.textContent).toContain("读取超时");
+    expect(root.textContent).toContain("研发主管");
+    await button(root, "核对移交").emit("click");
+    expect(ctx.openStory).toHaveBeenCalledWith(72);
+    await button(root, "研发接收").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ progress: ["待接收"], page: 1 }),
+    );
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).toContain("暂无");
+  });
+
+  it("需求协作默认按列表查询，常用关系和待移交一键定位，不保留冲突阶段", async () => {
+    const call = vi.fn<Call>().mockResolvedValue({
+      ...result({
+        items: [story],
+        countsByProgress: { 待移交: 21 },
+        total: 21,
+        page: 1,
+        pageSize: 20,
+        hasMore: true,
+      }),
+      truncated: true,
+    });
+    const root = new ElementStub("main");
+    await renderStories(root, {
+      ...context(call, ["query_stories", "get_story_progress"]),
+      serverMode: true,
+    });
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ page: 1 }),
+    );
+    expect(root.textContent).not.toContain("显示前 100 条");
+    expect(root.textContent).toContain("第 1 / 2 页");
+    await button(root, "我维护的").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ role: "maintainer" }),
+    );
+    await button(root, "待移交").emit("click");
+    expect(call.mock.calls.at(-1)?.[1]).toMatchObject({ progress: ["待移交"] });
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty("role");
+  });
+
+  it("弹窗带入复用待关联清单，设计人员仅查询指派给本人的用户需求", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue(
+        result(
+          { items: [story], total: 1, countsByProgress: { 用户诉求: 1 } },
+          true,
+        ),
+      );
+    const root = new ElementStub("main");
+    const ctx = context(call, ["query_stories", "create_story"]);
+    ctx.role.id = "DS";
+    await dailyPages.renderIntakeSources(root, ctx, ctx.prefill);
+    expect(call).toHaveBeenCalledExactlyOnceWith("query_stories", {
+      type: "requirement",
+      role: "assigned",
+      unlinked: true,
+      page: 1,
+      limit: 20,
+    });
+    expect(root.textContent).toContain("读取超时");
+    await button(root, "一键带入并关联").emit("click");
+    expect(ctx.prefill).toHaveBeenCalledWith(
+      expect.objectContaining({ requirementId: 72, title: story.title }),
+    );
   });
 
   it("从真实未关联清单带入当前提需表单并保留读取缺口", async () => {
@@ -411,12 +619,9 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     );
     expect(root.textContent).toContain("评审与传递中");
     expect(root.textContent).toContain("已完待移交 / 已移交");
-    await button(root, "生成三段任务").emit("click");
-    expect(ctx.openTool).toHaveBeenCalledWith(
-      "decompose_stories",
-      { storyIds: [72], template: "design" },
-      { preview: true },
-    );
+    // 禅道草稿还不能关联执行，实际拆解必须等激活后再做。
+    expect(() => button(root, "生成三段任务")).toThrow();
+    expect(root.textContent).toContain("先在禅道激活");
     expect(ctx.openStory).not.toHaveBeenCalled();
     await button(root, story.title).emit("click");
     expect(ctx.openStory).toHaveBeenCalledWith(72);
@@ -590,7 +795,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     const root = new ElementStub("main");
     await renderStoryDrawer(root, ctx, 72);
     expect(root.textContent).toContain("需求尚为草稿");
-    await button(root, "研发看范围").emit("click");
+    await button(root, "范围与验收").emit("click");
     expect(root.textContent).toContain("不做批量导出");
     expect(root.textContent).toContain("业务说明第 4 节");
     expect(call).toHaveBeenLastCalledWith("get_story_progress", {
@@ -663,6 +868,228 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       page: 1,
       limit: 20,
     });
+  });
+
+  const designDetail = {
+    story: { ...story, status: "active" },
+    progress: { value: "待传递", level: "recorded" },
+    people: { raisedBy: "pm" },
+    stages: [
+      {
+        stage: "review",
+        required: true,
+        state: "done",
+        tasks: [],
+        evidence: [],
+      },
+    ],
+    related: { bugs: [], features: [] },
+    risks: [],
+    card: "已核实的进度卡",
+  };
+
+  it.each(["可接收", "只读", "其他人", "数据不全", "已拆解"])(
+    "CR-020 主管从本人新接收的需求打开拆解表单，%s",
+    async (mode) => {
+      const incoming = {
+        ...designDetail,
+        story: {
+          ...designDetail.story,
+          category: "feature",
+          currentOwner: { account: mode === "其他人" ? "other" : "lead" },
+        },
+        progress: {
+          value: mode === "已拆解" ? "研发中" : "待接收",
+          level: "recorded",
+        },
+        stages: [
+          {
+            stage: "dev",
+            state: mode === "已拆解" ? "doing" : "missing",
+            required: true,
+            tasks: [],
+            evidence: [],
+          },
+        ],
+      };
+      const call = vi
+        .fn<Call>()
+        .mockResolvedValue(result(incoming, mode === "数据不全"));
+      const ctx = {
+        ...context(call),
+        account: "lead",
+        role: {
+          id: "RM",
+          label: "研发主管",
+          actions: ["get_story_progress", "decompose_stories"],
+        },
+        readOnly: mode === "只读",
+      };
+      const root = new ElementStub("main");
+      await renderStoryDrawer(root, ctx, 72);
+      if (mode === "可接收") {
+        await button(root, "拆解任务并接收").emit("click");
+        expect(ctx.openTool).toHaveBeenCalledWith(
+          "decompose_stories",
+          { storyIds: [72], template: "feature" },
+          { preview: false },
+        );
+      } else expect(root.textContent).not.toContain("拆解任务并接收");
+    },
+  );
+
+  it("CR-020 集中详情权限失效，立即撤掉标题和操作，切换卡片不能复活旧数据", async () => {
+    const denied = Object.assign(new Error("无法核实当前权限"), {
+      code: "PERMISSION_DENIED",
+    });
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(result(designDetail))
+      .mockRejectedValue(denied);
+    const root = new ElementStub("main");
+    const ctx = {
+      ...context(call, ["get_story_progress", "handoff_story"]),
+      serverMode: true,
+    };
+    await renderStoryDrawer(root, ctx, 72);
+    expect(root.textContent).toContain(story.title);
+    await button(root, "同步详情").emit("click");
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).not.toContain("待传递");
+    expect(root.textContent).not.toMatch(
+      /无法核实当前权限|转发给业务|重新读取/u,
+    );
+    expect(root.textContent).toContain("当前范围内没有可显示的需求");
+    expect(root.textContent).not.toContain(designDetail.card);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("FB-006 未授权详情不出现红色报错、编号或刷新按钮，连接失败仍可重试", async () => {
+    for (const code of ["NOT_FOUND", "NETWORK_ERROR"]) {
+      const denied = code === "NOT_FOUND";
+      const call = vi
+        .fn<Call>()
+        .mockRejectedValue(
+          Object.assign(
+            new Error(denied ? "对象不存在或没有查看权限。" : "连接中断"),
+            { code },
+          ),
+        );
+      const root = new ElementStub("main");
+      await renderStoryDrawer(
+        root,
+        { ...context(call, ["get_story_progress"]), serverMode: true },
+        201,
+      );
+      if (denied) {
+        expect(root.textContent).not.toMatch(
+          /查看权限|#201|转发给业务|重新读取/u,
+        );
+        expect(root.textContent).toContain("当前范围内没有可显示的需求");
+      } else {
+        expect(root.textContent).toContain("连接中断");
+        expect(root.textContent).toContain("重新读取");
+      }
+    }
+  });
+
+  it("CR-020 评审已完成可准备移交并核对接收人，不能自动确认传递", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(result(designDetail));
+    const ctx = context(call, ["get_story_progress", "handoff_story"]);
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, ctx, 72);
+    await button(root, "准备移交研发").emit("click");
+    expect(ctx.openTool).toHaveBeenCalledWith(
+      "handoff_story",
+      { storyId: 72, mode: "from_design" },
+      { preview: true },
+    );
+    expect(root.textContent).toContain("传递任务");
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("CR-020 激活后无任务才可预览三段拆解", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        ...designDetail,
+        progress: { value: "设计中", level: "recorded" },
+        stages: [],
+      }),
+    );
+    const ctx = context(call, ["get_story_progress", "decompose_stories"]);
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, ctx, 72);
+    await button(root, "生成【设计/评审/传递】三段任务").emit("click");
+    expect(ctx.openTool).toHaveBeenCalledWith(
+      "decompose_stories",
+      { storyIds: [72], template: "design" },
+      { preview: true },
+    );
+  });
+
+  it("CR-020 研发中和测试中是需求业务阶段，不冒充任务已开工", async () => {
+    for (const [stage, value, label] of [
+      ["dev", "研发中", "研发"],
+      ["test", "测试中", "测试"],
+    ]) {
+      const payload = {
+        ...designDetail,
+        story: { ...designDetail.story, category: "feature" },
+        progress: { value, level: "recorded" },
+        stages: [
+          {
+            stage,
+            state: "not_started",
+            required: true,
+            tasks: [
+              { id: 11, name: "核对需求", status: "wait", isParent: false },
+            ],
+          },
+        ],
+      };
+      const call = vi.fn<Call>().mockResolvedValue(result(payload));
+      const root = new ElementStub("main");
+      await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+      expect(root.textContent).toContain(label + "任务已建，尚未开始");
+    }
+  });
+
+  it("CR-020 关联研发直接跟进，不能引导重复创建或从缺口生成进度卡", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result(
+        {
+          ...designDetail,
+          related: { bugs: [], features: [88] },
+          progress: { value: "待移交", level: "recorded" },
+        },
+        true,
+      ),
+    );
+    const ctx = context(call, ["get_story_progress", "handoff_story"]);
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, ctx, 72);
+    expect(root.textContent).toContain("关联研发需求");
+    await button(root, "#88").emit("click");
+    expect(ctx.openStory).toHaveBeenCalledWith(88);
+    expect(root.textContent).not.toContain("移交研发");
+    await button(root, "转发给业务").emit("click");
+    expect(root.textContent).not.toContain("一键复制");
+    expect(root.textContent).toContain("请先同步详情");
+  });
+
+  it("CR-020 只读工作台可带编号向本地 Agent 提问，不带入禅道原文或授权", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(result(designDetail));
+    const copy = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+    vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
+    const ctx = { ...context(call, ["get_story_progress"]), readOnly: true };
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, ctx, 72);
+    await button(root, "复制给本地 Agent").emit("click");
+    expect(copy).toHaveBeenCalledWith(
+      expect.stringMatching(/#72.*预览.*等我确认/u),
+    );
+    expect(copy.mock.calls[0]?.[0]).not.toContain(story.title);
+    expect(ctx.openTool).not.toHaveBeenCalled();
   });
 
   it("CR-013 详情抽屉同步失败保留已有内容、显示待审核/变更中状态且关联需求可点击跳转", async () => {

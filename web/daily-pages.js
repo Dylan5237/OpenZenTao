@@ -1,4 +1,5 @@
 import { icon } from "./meridian-icons.js";
+import { storyRow } from "./neon-today.js";
 import { transferHint } from "./meridian-home-controls.js";
 import {
   boardStackSkeleton,
@@ -252,7 +253,14 @@ function safeLink(parent, label, href) {
   return put(parent, "span", label);
 }
 
-function statusOf(parent, result) {
+// query_stories 也用 truncated 表示仍有下一页。已有翻页控件时不把正常分页报成读取上限。
+function cutOff(result, paged = true) {
+  return (
+    result.truncated &&
+    !(paged && result.data?.hasMore && result.data?.total != null)
+  );
+}
+function statusOf(parent, result, paged = false) {
   if (result.completeness === "partial") {
     const box = put(parent, "div", undefined, "bzt-alert tone-warn daily-gap");
     box.setAttribute("role", "status");
@@ -261,8 +269,8 @@ function statusOf(parent, result) {
     for (const { source, reason } of result.gaps ?? [])
       put(list, "li", `${source} · ${reason}`);
   }
-  if (result.truncated)
-    notice(parent, "查询结果超过显示上限，当前显示前 100 条。", "warn");
+  if (cutOff(result, paged))
+    notice(parent, "当前只显示部分结果，请缩小查询范围后核对。", "warn");
 }
 
 function panelHeading(panel, title, subtitle) {
@@ -402,12 +410,15 @@ function outcome(parent, message, retry) {
 }
 
 function accepted(result) {
-  if (!result?.ok) throw new Error(result?.message || "查询未返回可用结果。");
+  if (!result?.ok)
+    throw Object.assign(new Error(result?.message || "查询未返回可用结果。"), {
+      code: result?.code,
+    });
   return result;
 }
 
 // 集中只读的输入始终留在此页。查重、创建与确认沿用各自独立的授权流程。
-function renderLocalDraft(editor, ctx) {
+export function renderLocalDraft(editor, ctx) {
   panelHeading(
     editor,
     "先说说遇到了什么",
@@ -433,7 +444,7 @@ function renderLocalDraft(editor, ctx) {
   const product = field(
     "input",
     "涉及产品或页面（选填）",
-    "例如，移动端的需求列表",
+    "例如，工作台的需求列表",
     160,
   );
   const acceptance = field(
@@ -503,7 +514,8 @@ export async function renderIntake(container, ctx, initial = {}) {
   const page = put(container, "div", undefined, "bzt-page daily-page");
   const fb = ctx.role.id === "FB";
   const mayCreate = can(ctx, "create_story");
-  const design = ["DM", "DS"].includes(ctx.role.id) && mayCreate;
+  const mayQuery = can(ctx, "query_stories");
+  const design = ["DM", "DS"].includes(ctx.role.id) && mayCreate && mayQuery;
   const head = pageHeading(
     page,
     fb ? "极简提诉求" : "提需求",
@@ -511,16 +523,16 @@ export async function renderIntake(container, ctx, initial = {}) {
       ? "先记录问题和期望，再交给负责的同事跟进。"
       : fb
         ? "用自然语言说清业务诉求，提交前核对补充内容。"
-        : "系统按规范匹配本月 L3 计划并在预览中列出状态维护人。",
+        : mayCreate
+          ? "选择提需方式，分步填写，预览确认后才会创建草稿。"
+          : "",
     ctx.readOnly
       ? "只读 · 本页草稿"
-      : fb
+      : fb && mayCreate
         ? "业务反馈入口"
-        : design
-          ? "可提需 + 带入用户需求"
-          : mayCreate
-            ? "可提需求"
-            : "只读查看",
+        : mayCreate
+          ? "可提需求"
+          : "只读查看",
     mayCreate,
   );
   const routeStrip =
@@ -546,27 +558,44 @@ export async function renderIntake(container, ctx, initial = {}) {
       ? "这里仅列出当前职责可查看的记录，不能代替产品内完整查重。"
       : fb
         ? "可打开业务进度卡片并复制转发。"
-        : "带入后根据预览建立追溯关系。",
+        : design
+          ? "带入后根据预览建立追溯关系。"
+          : "查看当前职责可见的用户需求。",
   );
-  const count = put(sideHeading, "span", undefined, "daily-count");
-  const list = put(side, "div", undefined, "item-list intake-req-list");
   const { mode, rawText, ...fields } = initial;
   if (rawText && !fields.spec?.background)
     fields.spec = { ...fields.spec, background: rawText };
-  const feedback = put(
-    side,
-    "p",
-    "",
-    "readonly-muted-note daily-intake-feedback",
-  );
-  feedback.setAttribute("role", "status");
+  let intakeCatalog = ctx.intakeCatalog;
+  if (mayCreate && !ctx.readOnly && ctx.loadIntakeCatalog) {
+    const message = put(
+      editor,
+      "p",
+      "正在读取可选产品和模块…",
+      "readonly-muted-note",
+    );
+    message.setAttribute("role", "status");
+    try {
+      intakeCatalog = await ctx.loadIntakeCatalog();
+      if (!ctx.current()) return;
+      message.hidden = intakeCatalog.completeness !== "partial";
+    } catch (error) {
+      if (!ctx.current() || error.status === 401) return;
+      if (["PERMISSION_DENIED", "NOT_FOUND"].includes(error.code)) {
+        page.replaceChildren();
+        put(page, "p", "当前没有可用的提需入口。", "empty-inline");
+        return;
+      }
+      intakeCatalog = undefined;
+    }
+    message.textContent = "产品目录未读全，可手动填写产品和模块。";
+  }
   let batch;
   const options = {
     modeBar: head,
     routeStrip,
     intakePage: true,
     intakeMode: mode === "backfill" ? "backfilled" : mode,
-    intakeCatalog: ctx.intakeCatalog,
+    intakeCatalog,
     onReceipt(receipt) {
       if (receipt.status === "confirmed") void load();
     },
@@ -586,14 +615,13 @@ export async function renderIntake(container, ctx, initial = {}) {
         {},
         {
           intakePage: true,
-          intakeCatalog: ctx.intakeCatalog,
+          intakeCatalog,
           onReceipt: options.onReceipt,
         },
       );
     }
     editor.hidden = show;
     if (batch) batch.hidden = !show;
-    if (routeStrip) routeStrip.hidden = show;
   }
   // The editor itself owns the scroll area. The FB heading stays visible above it.
   const form =
@@ -602,30 +630,75 @@ export async function renderIntake(container, ctx, initial = {}) {
       : editor;
   const writer =
     mayCreate && ctx.renderWrite(form, "create_story", fields, options);
+  function showList(visible) {
+    side.hidden = !visible;
+    columns.className = visible
+      ? "intake-split vp-fill"
+      : "intake-split vp-fill is-draft-only";
+  }
+  showList(mayQuery);
   if (ctx.readOnly) {
     renderLocalDraft(editor, ctx);
-    if (!can(ctx, "query_stories")) {
-      side.hidden = true;
-      columns.className += " is-draft-only";
-    }
   } else if (!mayCreate) {
     const box = put(editor, "div", undefined, "empty-state-action");
-    put(
-      box,
-      "p",
-      "当前职责没有提需求权限，可前往「需求流转」查看需求进度或联系设计侧登记。",
-      "empty-inline",
-    );
-    button(
-      box,
-      "前往需求流转",
-      () => ctx.navigate("stories"),
-      "btn-secondary btn-sm",
-      "ArrowRight",
-    );
+    put(box, "p", "当前职责没有提需求权限，可联系设计侧登记。", "empty-inline");
+    if (mayQuery)
+      button(
+        box,
+        "前往需求流转",
+        () => ctx.navigate("stories"),
+        "btn-secondary btn-sm",
+        "ArrowRight",
+      );
   }
   if (mode === "batchImport" && options.showBatch)
     writer?.selectIntakeMode?.(mode);
+  const load = intakeList(side, sideHeading, ctx, {
+    fb,
+    design,
+    writer,
+    showList,
+  });
+  if (mayQuery) {
+    ctx.onSync?.(load);
+    return load();
+  }
+}
+
+export function renderIntakeSources(container, ctx, prefill) {
+  if (
+    !["DS", "DM"].includes(ctx.role.id) ||
+    !can(ctx, "query_stories") ||
+    !can(ctx, "create_story") ||
+    ctx.readOnly
+  )
+    return;
+  const head = put(container, "div", undefined, "neon-source-head");
+  put(
+    head,
+    "span",
+    "带入会替换产品、模块、标题和提出人，保留已写的范围与验收条件。",
+  );
+  return intakeList(container, head, ctx, {
+    fb: false,
+    design: true,
+    writer: { prefill },
+    showList(visible) {
+      if (!visible) container.remove();
+    },
+  })();
+}
+
+function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
+  const count = put(sideHeading, "span", undefined, "daily-count");
+  const list = put(side, "div", undefined, "item-list intake-req-list");
+  const feedback = put(
+    side,
+    "p",
+    "",
+    "readonly-muted-note daily-intake-feedback",
+  );
+  feedback.setAttribute("role", "status");
   let request = 0;
   let currentPage = 1;
   const pageSize = 20;
@@ -658,37 +731,36 @@ export async function renderIntake(container, ctx, initial = {}) {
     );
     try {
       const raised = { role: "raised", who: ctx.account };
-      const results = fb
-        ? await Promise.allSettled([
-            ctx
-              .call("query_stories", {
-                type: "requirement",
-                unlinked: true,
-                ...raised,
-                limit: 100,
-              })
-              .then(accepted),
-            ctx
-              .call("query_stories", {
-                ...raised,
-                type: "story",
-                status: ["all"],
-                limit: 100,
-              })
-              .then(accepted),
-          ])
-        : [
+      const queries = fb
+        ? [
             {
-              status: "fulfilled",
-              value: accepted(
-                await ctx.call("query_stories", {
-                  ...pendingInput,
-                  page: currentPage,
-                }),
-              ),
+              type: "requirement",
+              unlinked: true,
+              ...raised,
+              limit: 100,
             },
-          ];
+            {
+              ...raised,
+              type: "story",
+              status: ["all"],
+              limit: 100,
+            },
+          ]
+        : [{ ...pendingInput, page: currentPage }];
+      const results = await Promise.allSettled(
+        queries.map(async (input) =>
+          accepted(await ctx.call("query_stories", input)),
+        ),
+      );
       if (!current()) return;
+      // 仅在整个附属清单均不可访问时收起，保留混合结果中的数据与缺口。
+      const unavailable = results.every(
+        (answer) =>
+          answer.status === "rejected" &&
+          ["PERMISSION_DENIED", "NOT_FOUND"].includes(answer.reason?.code),
+      );
+      showList(!unavailable);
+      if (unavailable) return;
       if (!fb && results[0]?.status === "fulfilled") {
         const first = results[0].value;
         const totalItems = first.data.total ?? total(first);
@@ -706,15 +778,16 @@ export async function renderIntake(container, ctx, initial = {}) {
         if (answer.status === "rejected") {
           partial = true;
           const topic = index === 0 ? "诉求" : "需求进展";
+          const message = answer.reason?.message || "查询失败";
           outcome(
             list,
-            `部分数据未读取 · ${topic}：${answer.reason.message || "查询失败"}`,
+            fb ? `部分数据未读取 · ${topic}：${message}` : message,
             load,
           );
           continue;
         }
         const result = answer.value;
-        statusOf(list, result);
+        statusOf(list, result, !fb);
         partial ||= result.completeness === "partial";
         resultCount += total(result);
         for (const item of result.data.items) {
@@ -797,11 +870,7 @@ export async function renderIntake(container, ctx, initial = {}) {
       finishList();
     }
   }
-  if (can(ctx, "query_stories")) {
-    ctx.onSync?.(load);
-    return load();
-  }
-  put(list, "p", "当前职责没有读取此清单的权限。", "empty-inline");
+  return load;
 }
 
 function intakeCard(parent, ctx, item, { fb, requirement, design, prefill }) {
@@ -873,7 +942,12 @@ function storyActions(
   parent,
   ctx,
   item,
-  { board = false, drawer = false, designEmpty = false } = {},
+  {
+    board = false,
+    drawer = false,
+    designEmpty = false,
+    handoffReady = false,
+  } = {},
 ) {
   const { id, category, status, progress: stage } = item;
   const designPermission = ["DM", "DS"].includes(ctx.role.id);
@@ -889,10 +963,13 @@ function storyActions(
         `btn-${style} ${drawer ? "btn-sm" : "btn-xs"}`,
       );
   }
+  if (designPermission && category === "design" && status === "draft" && board)
+    put(parent, "span", "先在禅道激活", "page-sub");
   if (
     designPermission &&
     category === "design" &&
-    (designEmpty || (board && stage?.value === "未就绪"))
+    status === "active" &&
+    designEmpty
   )
     action(
       "decompose_stories",
@@ -902,10 +979,10 @@ function storyActions(
         template: "design",
       },
     );
-  if (category === "design" && status === "active" && stage?.value === "待移交")
+  if (handoffReady)
     action(
       "handoff_story",
-      drawer ? "评审通过 · 移交研发" : "移交研发",
+      "准备移交研发",
       { storyId: id, mode: "from_design" },
       true,
       "success",
@@ -1072,9 +1149,28 @@ function ledger(parent, ctx, items, complete, onClear) {
     );
     const stage = put(put(row, "td"), "div", undefined, "ledger-stage-cell");
     progress(stage, item.progress);
-    if (item.category !== "other") compactStages(stage, item);
+    if (ctx.serverMode) {
+      const next = [
+        stageNames[item.nextStage],
+        item.nextDeadline,
+        item.nextTimeState === "overdue" && "已逾期",
+      ].filter(Boolean);
+      if (next.length)
+        put(
+          stage,
+          "span",
+          next.join(" · "),
+          item.nextTimeState === "overdue" ? "neon-late" : "ledger-sub",
+        );
+    } else if (item.category !== "other") compactStages(stage, item);
     const owners = put(row, "td");
-    put(owners, "div", person(item.currentOwner) || "待核对", "ledger-owner");
+    put(
+      owners,
+      "div",
+      (ctx.serverMode ? "处理人 " : "") +
+        (person(item.currentOwner) || "待核对"),
+      "ledger-owner",
+    );
     put(
       owners,
       "div",
@@ -1232,6 +1328,131 @@ function flowChart(parent, ctx) {
   show(0);
 }
 
+// 交接和评审只按服务端阶段分组。是否满足移交条件由本人打开需求后重新核验。
+export function renderCoordination(container, ctx) {
+  container.replaceChildren();
+  if (!can(ctx, "query_stories") || !can(ctx, "get_story_progress")) return;
+  const page = put(container, "div", undefined, "bzt-page neon-coordination");
+  pageHeading(
+    page,
+    "团队进展",
+    "查看未关闭需求的评审、移交和接收情况，打开需求核对下一步。",
+    "本人可见范围",
+    false,
+  );
+  const groups = [
+    ["评审与传递", ["待评审", "待传递"]],
+    ["设计交接", ["待移交", "已移交"]],
+    ["研发接收", ["待接收"]],
+    ["产品验收", ["待验收"]],
+  ];
+  const panel = put(page, "section", undefined, "neon-card");
+  const head = put(panel, "div", undefined, "neon-card-head");
+  const controls = put(head, "div", undefined, "neon-quick-filters");
+  const tally = put(head, "span", undefined, "neon-pill");
+  const body = put(panel, "div");
+  const limit = 20;
+  let selected = "全部",
+    pageNo = 1,
+    seq = 0;
+  const filters = new Map();
+  for (const name of ["全部", ...groups.map(([name]) => name)]) {
+    filters.set(
+      name,
+      button(
+        controls,
+        name,
+        () => {
+          selected = name;
+          pageNo = 1;
+          return load();
+        },
+        "neon-filter",
+      ),
+    );
+  }
+  async function load() {
+    const version = ++seq;
+    const current = () => version === seq && ctx.current() && body.isConnected;
+    for (const [key, control] of filters)
+      control.setAttribute("aria-pressed", String(key === selected));
+    tally.textContent = "核对中…";
+    body.replaceChildren();
+    try {
+      const progress = groups
+        .filter(([key]) => selected === "全部" || key === selected)
+        .flatMap(([, values]) => values);
+      const result = accepted(
+        await ctx.call("query_stories", {
+          type: "story",
+          status: ["unclosed"],
+          progress,
+          page: pageNo,
+          limit,
+        }),
+      );
+      if (!current()) return;
+      const { items } = result.data;
+      const size = result.data.total ?? total(result);
+      const pages = Math.max(1, Math.ceil(size / limit));
+      if (pageNo > pages && !items.length) {
+        pageNo = pages;
+        return load();
+      }
+      const partial = result.completeness === "partial" || cutOff(result);
+      tally.textContent = (partial ? "≥" : "") + size + " 条";
+      statusOf(body, result, true);
+      if (result.snapshot?.retained)
+        notice(body, "本次同步未完成，当前仅显示上次读取的进展。", "warn");
+      if (!items.length)
+        put(
+          body,
+          "p",
+          partial
+            ? "已读取的范围内暂无匹配需求。"
+            : "暂无需要跟进的交接或评审。",
+          "neon-empty",
+        );
+      for (const story of items) {
+        const transfer =
+          story.progress?.value === "待移交" &&
+          story.progress.level === "recorded" &&
+          can(ctx, "handoff_story");
+        storyRow(body, ctx, {
+          story,
+          transfer,
+          hint:
+            story.progress?.value === "已移交"
+              ? "核对关联研发需求的接收与拆解"
+              : undefined,
+        });
+      }
+      if (pages > 1) {
+        const pager = put(body, "div", undefined, "daily-pager");
+        button(pager, "上一页", () => {
+          pageNo--;
+          return load();
+        }).disabled = pageNo === 1;
+        put(pager, "span", "第 " + pageNo + " / " + pages + " 页");
+        button(pager, "下一页", () => {
+          pageNo++;
+          return load();
+        }).disabled = pageNo === pages;
+      }
+      evidence(body, result);
+    } catch (error) {
+      if (!current()) return;
+      tally.textContent = "待核对";
+      body.replaceChildren();
+      if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error.code)) {
+        put(body, "p", "当前范围无法核对协作进展。", "neon-empty");
+      } else outcome(body, error.message || "协作进展未读到。", load);
+    }
+  }
+  ctx.onSync?.(load);
+  return load();
+}
+
 export async function renderStories(container, ctx, initial = {}) {
   container.replaceChildren();
   const page = put(container, "div", undefined, "bzt-page daily-page");
@@ -1241,8 +1462,8 @@ export async function renderStories(container, ctx, initial = {}) {
   const editable = designEditable || can(ctx, "close_stories");
   const head = pageHeading(
     page,
-    "需求流转与阶段管线",
-    "点击任意需求查看「研发范围卡片」或生成「业务转发进度卡」。",
+    "需求协作",
+    "打开需求查看实现范围、验收条件和阶段进展，核对后办理交接。",
     editable
       ? designEditable
         ? "可操作（设计流转）"
@@ -1282,7 +1503,9 @@ export async function renderStories(container, ctx, initial = {}) {
     ? initial.tab
     : entries.some(([key]) => key === saved.tab)
       ? saved.tab
-      : "design-board";
+      : ctx.serverMode
+        ? "all-stories"
+        : "design-board";
   let filter =
     typeof initial.progress === "string"
       ? initial.progress
@@ -1349,6 +1572,33 @@ export async function renderStories(container, ctx, initial = {}) {
     undefined,
     "panel-card vp-card daily-ledger",
   );
+  const quick = new Map();
+  if (ctx.serverMode && ctx.role.id !== "FB") {
+    const bar = put(ledgerPanel, "div", undefined, "neon-quick-filters");
+    for (const [key, name] of [
+      ["", "全部"],
+      ["maintainer", "我维护的"],
+      ["raised", "我提出的"],
+      ["transfer", "待移交"],
+    ]) {
+      quick.set(
+        key,
+        button(
+          bar,
+          name,
+          () => {
+            filter = select.value = key === "transfer" ? "待移交" : "";
+            roleFilter = roleSelect.value = key === "transfer" ? "" : key;
+            statusFilter = statusSelect.value = "all";
+            ledgerPage = 1;
+            saveState();
+            return load();
+          },
+          "neon-filter",
+        ),
+      );
+    }
+  }
   const toolbar = put(ledgerPanel, "div", undefined, "ledger-toolbar");
   const searchWrap = put(toolbar, "div", undefined, "ledger-search-wrap");
   svg(searchWrap, "Search")?.classList.add("ledger-search-icon");
@@ -1376,7 +1626,14 @@ export async function renderStories(container, ctx, initial = {}) {
   );
   clear.setAttribute("aria-label", "清空搜索");
   clear.hidden = !keyword;
-  const label = put(toolbar, "label", undefined, "ledger-filter-right");
+  const extra = ctx.serverMode
+    ? put(toolbar, "details", undefined, "neon-advanced")
+    : undefined;
+  const summary = extra && put(extra, "summary", "更多筛选");
+  const filterRow = extra
+    ? put(extra, "div", undefined, "neon-advanced-fields")
+    : toolbar;
+  const label = put(filterRow, "label", undefined, "ledger-filter-right");
   put(label, "span", "当前阶段：", "filter-label");
   const select = put(label, "select", undefined, "bzt-select");
   const all = put(select, "option", "全部阶段");
@@ -1384,7 +1641,7 @@ export async function renderStories(container, ctx, initial = {}) {
   const known = new Set([...progressOptions, ...(filter ? [filter] : [])]);
   for (const name of known) put(select, "option", name).value = name;
   select.value = filter;
-  const roleLabel = put(toolbar, "label", undefined, "ledger-filter-right");
+  const roleLabel = put(filterRow, "label", undefined, "ledger-filter-right");
   put(roleLabel, "span", "归属关系：", "filter-label");
   const roleSelect = put(roleLabel, "select", undefined, "bzt-select");
   roleSelect.setAttribute("aria-label", "按归属关系筛选");
@@ -1398,7 +1655,7 @@ export async function renderStories(container, ctx, initial = {}) {
     put(roleSelect, "option", text).value = val;
   }
   roleSelect.value = roleFilter;
-  const statusLabel = put(toolbar, "label", undefined, "ledger-filter-right");
+  const statusLabel = put(filterRow, "label", undefined, "ledger-filter-right");
   put(statusLabel, "span", "原生状态：", "filter-label");
   const statusSelect = put(statusLabel, "select", undefined, "bzt-select");
   statusSelect.setAttribute("aria-label", "按原生状态筛选");
@@ -1486,7 +1743,7 @@ export async function renderStories(container, ctx, initial = {}) {
       tableWrap,
       ctx,
       items,
-      ledgerResult.completeness !== "partial" && !ledgerResult.truncated,
+      ledgerResult.completeness !== "partial" && !cutOff(ledgerResult),
       keyword || filter || roleFilter || statusFilter !== "all"
         ? () => {
             clearTimeout(searchTimer);
@@ -1513,6 +1770,24 @@ export async function renderStories(container, ctx, initial = {}) {
     const current = () =>
       ctx.current() && body.isConnected && request === pending;
     const board = active === "design-board";
+    if (summary) {
+      const criteria = [
+        filter,
+        roleFilter && roleSelect.selectedOptions?.[0]?.textContent,
+        statusFilter !== "all" &&
+          statusSelect.selectedOptions?.[0]?.textContent,
+      ].filter(Boolean);
+      summary.textContent = criteria.length
+        ? "筛选 · " + criteria.join("、")
+        : "更多筛选";
+    }
+    const activeQuick = filter
+      ? filter === "待移交" && !roleFilter
+        ? "transfer"
+        : undefined
+      : roleFilter;
+    for (const [key, control] of quick)
+      control.setAttribute("aria-pressed", String(key === activeQuick));
     if (!current()) return;
     boardBody.hidden = !board;
     ledgerPanel.hidden = active !== "all-stories";
@@ -1593,7 +1868,7 @@ export async function renderStories(container, ctx, initial = {}) {
         }
       }
       status.replaceChildren();
-      statusOf(status, result);
+      statusOf(status, result, !board);
       const { items, countsByProgress } = result.data;
       if (board) {
         if (result.completeness !== "partial")
@@ -1658,7 +1933,9 @@ export async function renderStories(container, ctx, initial = {}) {
       if (current()) {
         if (board) boardGrid.hidden = true;
         status.replaceChildren();
-        outcome(status, error.message || "无法读取需求。", load);
+        if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
+          put(status, "p", "当前范围内没有可显示的需求。", "empty-inline");
+        } else outcome(status, error.message || "无法读取需求。", load);
       }
     } finally {
       finish();
@@ -1823,7 +2100,21 @@ function overview(parent, ctx, data, result) {
   const done = leaves.filter(
     ({ status }) => status === "done" || status === "closed",
   ).length;
-  const complete = result.completeness !== "partial" && !result.truncated;
+  const complete =
+    result.completeness === "complete" &&
+    !result.truncated &&
+    !result.snapshot?.retained &&
+    !result.gaps?.length;
+  const features = new Set(related.features ?? []);
+  const handoffReady =
+    complete &&
+    ["DS", "DM"].includes(ctx.role.id) &&
+    story.category === "design" &&
+    story.status === "active" &&
+    !features.size &&
+    ["待传递", "待移交"].includes(stage?.value) &&
+    stage.level === "recorded" &&
+    stages.some(({ stage, state }) => stage === "review" && state === "done");
   const hero = put(parent, "div", undefined, "drawer-progress-hero");
   const main = put(hero, "div", undefined, "drawer-progress-hero-main");
   ring(
@@ -1840,11 +2131,62 @@ function overview(parent, ctx, data, result) {
     "span",
     complete
       ? leaves.length
-        ? `已完成 ${done} / ${leaves.length} 项叶子任务`
-        : "尚未读到叶子任务"
-      : `当前已读取 ${leaves.length} 项叶子任务`,
+        ? `已完成 ${done} / ${leaves.length} 项任务`
+        : "尚未读到任务"
+      : `当前已读取 ${leaves.length} 项任务`,
   );
   if (stage?.basis) put(text, "div", stage.basis, "drawer-progress-sub");
+  if (complete && story.category === "feature") {
+    const currentStage =
+      stage?.value === "研发中"
+        ? "dev"
+        : stage?.value === "测试中"
+          ? "test"
+          : undefined;
+    const currentTasks =
+      currentStage &&
+      stages
+        .find(
+          (entry) =>
+            entry.stage === currentStage && entry.state === "not_started",
+        )
+        ?.tasks.filter((task) => !task.isParent && task.status !== "cancel");
+    if (
+      currentTasks?.length &&
+      currentTasks.every((task) => task.status === "wait")
+    )
+      put(
+        text,
+        "div",
+        `当前是需求的业务阶段。${currentStage === "dev" ? "研发" : "测试"}任务已建，尚未开始。`,
+        "drawer-progress-sub",
+      );
+  }
+  if (handoffReady)
+    put(
+      text,
+      "div",
+      stage.value === "待传递"
+        ? "评审任务已完成。核对范围和接收人后可移交研发，传递任务请在实际交接后由本人完成。"
+        : "请核对本次实现范围和接收人，再移交研发。",
+      "drawer-progress-sub",
+    );
+  if (features.size)
+    put(
+      text,
+      "div",
+      stage?.value === "待传递"
+        ? "已有相关研发需求，请先核对下游进展。实际交接后记得完成传递任务。"
+        : "打开关联研发需求，查看研发、测试和验收进展。",
+      "drawer-progress-sub",
+    );
+  if (story.category === "design" && story.status === "draft")
+    put(
+      text,
+      "div",
+      "请先在禅道激活设计需求，再拆分设计、评审和传递任务。",
+      "drawer-progress-sub",
+    );
   if (story.version) pill(hero, story.version);
   const peopleRows = [
     [
@@ -1863,11 +2205,7 @@ function overview(parent, ctx, data, result) {
     ownerChip(put(cell, "div"), value, tone);
   }
   const phase = put(parent, "section", undefined, "drawer-section");
-  put(
-    phase,
-    "h4",
-    `阶段进度管线（${items.filter(({ isParent }) => !isParent).length} 条叶子任务）`,
-  );
+  put(phase, "h4", `阶段进度（${leaves.length} 项任务）`);
   if (stages.length) stagePipeline(phase, stages);
   if (items.length) tasks(phase, items);
   else put(phase, "p", "当前可读阶段内暂无关联任务。", "empty-inline");
@@ -1881,10 +2219,13 @@ function overview(parent, ctx, data, result) {
     ),
   ];
   const reqIds = referenceIds(related.requirements ?? [related.requirement]);
-  const pairIds = referenceIds(related.pairs ?? [related.pair]);
+  const pairIds = referenceIds(related.pairs ?? [related.pair]).filter(
+    (id) => !features.has(id),
+  );
   const derivesIds = referenceIds([related.derivesFrom]);
   if (
     reqIds.length ||
+    features.size ||
     pairIds.length ||
     derivesIds.length ||
     related.bugs.length ||
@@ -1894,6 +2235,7 @@ function overview(parent, ctx, data, result) {
     if (reqIds.length)
       put(more, "p", `关联用户需求 ${reqIds.map((id) => `#${id}`).join("、")}`);
     for (const [label, ids] of [
+      ["关联研发需求", referenceIds([...features])],
       ["配对需求", pairIds],
       ["派生来源", derivesIds],
     ]) {
@@ -1931,21 +2273,64 @@ function overview(parent, ctx, data, result) {
     }
   }
   const actions = put(parent, "div", undefined, "drawer-cta-bar");
-  storyActions(
-    actions,
-    ctx,
-    { ...story, progress: stage },
-    {
-      drawer: true,
-      designEmpty: complete && !items.length,
-    },
-  );
+  if (complete)
+    storyActions(
+      actions,
+      ctx,
+      { ...story, progress: stage },
+      {
+        drawer: true,
+        designEmpty: !items.length && stage?.value === "设计中",
+        handoffReady,
+      },
+    );
+  if (handoffReady && ctx.readOnly) {
+    const hint = put(actions, "span", "", "page-sub");
+    hint.setAttribute("role", "status");
+    const prompt = `请用 better-zentao 核查设计需求 #${story.id} 的评审记录、实现范围、已有研发关联和接收人。若可以移交，先给我预览，等我确认再执行。不要替我完成传递任务。`;
+    button(
+      actions,
+      "复制给本地 Agent",
+      async () => {
+        try {
+          await navigator.clipboard.writeText(prompt);
+          hint.textContent = "已复制移交提问，粘贴到本地 Agent 后核对预览。";
+        } catch {
+          hint.textContent = prompt;
+        }
+      },
+      "btn-secondary btn-sm",
+    );
+  }
   if (
+    complete &&
     ctx.role.id === "RM" &&
     story.category === "feature" &&
     story.status === "active" &&
     can(ctx, "decompose_stories")
   ) {
+    if (
+      stage?.value === "待接收" &&
+      stage.level === "recorded" &&
+      ctx.account &&
+      story.currentOwner?.account === ctx.account &&
+      !leaves.length &&
+      stages.some(
+        ({ stage, required, state }) =>
+          stage === "dev" && required && state === "missing",
+      )
+    )
+      button(
+        actions,
+        "拆解任务并接收",
+        () =>
+          ctx.openTool(
+            "decompose_stories",
+            { storyIds: [story.id], template: "feature" },
+            { preview: false },
+          ),
+        "btn-primary btn-sm",
+      );
     const next = stages.find(
       ({ stage, required, state }) =>
         ["test", "acceptance", "delivery"].includes(stage) &&
@@ -1971,6 +2356,15 @@ function overview(parent, ctx, data, result) {
 
 function businessCard(parent, result, current, ctx) {
   const { story, card, people, progress: stage } = result.data;
+  if (
+    result.completeness !== "complete" ||
+    result.gaps?.length ||
+    result.truncated ||
+    result.snapshot?.retained
+  ) {
+    notice(parent, "进度未核实完整，请先同步详情再转发。", "warn");
+    return;
+  }
   if (!card) {
     notice(parent, "当前未读到可转发的进度卡片。", "warn");
     return;
@@ -2076,7 +2470,7 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     ? [["card", "业务进度卡片"]]
     : [
         ["full", "进度概览"],
-        ["dev", "研发看范围"],
+        ["dev", "范围与验收"],
         ["card", "转发给业务"],
       ];
   let active = fb
@@ -2108,6 +2502,16 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
   let request = 0;
   let hasLoaded = false;
 
+  function clearDetails() {
+    requests.clear();
+    hasLoaded = false;
+    label.textContent = `需求 #${id}`;
+    meta.textContent = "";
+    marks.replaceChildren();
+    syncStatus.replaceChildren();
+    content.replaceChildren();
+  }
+
   function get(view, fresh) {
     if (fresh || !requests.has(view)) {
       const input =
@@ -2121,7 +2525,7 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
       )
         .then(accepted)
         .catch((error) => {
-          requests.delete(view);
+          if (requests.get(view) === job) requests.delete(view);
           throw error;
         });
       requests.set(view, job);
@@ -2135,16 +2539,21 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     const current = () =>
       ctx.current() && content.isConnected && pending === request;
     if (!current()) return;
+    // 集中服务每次切换视图重新校验当前身份。同步时也先撤下旧内容和操作。
+    if (ctx.serverMode) clearDetails();
     if (!fresh) syncStatus.replaceChildren();
-    const finish = fresh
-      ? () => {}
-      : beginSkeleton(content, (doc) => drawerSkeleton(doc, panel), {
-          signal: ctx.signal,
-          current,
-        });
+    const finish =
+      fresh && !ctx.serverMode
+        ? () => {}
+        : beginSkeleton(content, (doc) => drawerSkeleton(doc, panel), {
+            signal: ctx.signal,
+            current,
+          });
     try {
       const result = await get(panel === "dev" ? "dev" : "full", fresh);
       if (!current()) return;
+      if (ctx.serverMode && result.snapshot?.retained)
+        throw new Error("未获取到当前详情，请重新读取。");
       syncStatus.replaceChildren();
       content.replaceChildren();
       if (result.snapshot?.retained)
@@ -2183,6 +2592,28 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
       hasLoaded = true;
     } catch (error) {
       if (current()) {
+        if (
+          ctx.serverMode ||
+          ["PERMISSION_DENIED", "AUTH_FAILED", "NOT_FOUND"].includes(
+            error?.code,
+          )
+        )
+          clearDetails();
+        if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
+          // 深链和手动输入的编号都可能已经撤权。此处不暴露对象是否存在。
+          container.replaceChildren();
+          const bar = put(container, "header", undefined, "drawer-head");
+          put(bar, "h3", "需求详情");
+          const close = button(
+            bar,
+            "关闭",
+            () => ctx.close(),
+            "btn-secondary btn-sm",
+          );
+          put(container, "p", "当前范围内没有可显示的需求。", "empty-inline");
+          close.focus?.();
+          return;
+        }
         if (fresh && hasLoaded) {
           syncStatus.replaceChildren();
           const alert = put(

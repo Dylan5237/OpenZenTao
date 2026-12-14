@@ -330,6 +330,15 @@ function loading(output, ctx, load, draw, pending) {
     } catch (error) {
       if (!current()) return;
       output.replaceChildren();
+      if (["PERMISSION_DENIED", "NOT_FOUND"].includes(error?.code)) {
+        add(
+          output,
+          "p",
+          "本次未能核对所选范围，请调整条件或重新读取。",
+          "empty-inline",
+        );
+        return;
+      }
       notice(output, error?.message || "查询失败，请重新查询。", "danger");
       if (error?.details?.candidates?.length) {
         const list = add(output, "ul", undefined, "page-sub");
@@ -353,7 +362,10 @@ function loading(output, ctx, load, draw, pending) {
 function reportTool(ctx, tool) {
   return async (input) => {
     const result = await ctx.call(tool, input);
-    if (!result?.ok) throw new Error(result?.message ?? "查询未返回结果。");
+    if (!result?.ok)
+      throw Object.assign(new Error(result?.message ?? "查询未返回结果。"), {
+        code: result?.code,
+      });
     return result;
   };
 }
@@ -376,6 +388,7 @@ function mountTabs(
   const tabsBar = add(head, "div", undefined, "segmented-tabs");
   tabsBar.setAttribute("aria-label", title);
   tabsBar.setAttribute("role", "group");
+  tabsBar.hidden = Boolean(ctx.flatTeamNavigation || tabs.length === 1);
   if (banner) permissionBanner(page, banner, access);
   const body = add(page, "div", undefined, "management-tab-body");
   const buttons = new Map();
@@ -415,7 +428,9 @@ function mountTabs(
       },
       options,
       {
-        activate,
+        activate: ctx.flatTeamNavigation
+          ? (tab) => ctx.navigate("release-risks", { tab })
+          : activate,
         label: (text) => {
           buttons.get(id).textContent = text;
         },
@@ -436,9 +451,11 @@ function mountTabs(
   }
   const first =
     tabs.find(([id]) => id === initial.tab) ??
-    tabs.find(([id]) => id === savedTab) ??
+    (!ctx.flatTeamNavigation
+      ? tabs.find(([id]) => id === savedTab)
+      : undefined) ??
     tabs[0];
-  activate(first[0], initial);
+  if (first) activate(first[0], initial);
 }
 
 function showDecompose(parent, ctx, selection, close) {
@@ -1206,25 +1223,39 @@ function designTasks(parent, ctx, initial) {
 export function renderSchedule(container, ctx, initial = {}) {
   const self = personalScope(ctx);
   const canWrite = canDecompose(ctx);
+  const designEntry =
+    ["DS", "DM"].includes(ctx.role.id) &&
+    allowed(ctx, "decompose_stories") &&
+    (initial.storyId || initial.tab === "design");
   const tabs = [
     [
       "queue",
-      ctx.readOnly ? "月度研发队列" : "月度待研发与批量拆解",
+      designEntry
+        ? "设计任务"
+        : canWrite
+          ? "月度待研发与批量拆解"
+          : "月度研发队列",
       queue,
       "Layers",
     ],
     ["matrix", self ? "我的月度排期" : "月度排期与人选试算", matrix, "Users"],
-  ];
+  ].filter(([id]) =>
+    id === "queue"
+      ? designEntry || allowed(ctx, "get_monthly_dev_queue")
+      : allowed(ctx, "get_member_schedule"),
+  );
   mountTabs(
     container,
     ctx,
     {
-      title: "拆解与排期",
+      title: ctx.role.id === "DS" && !designEntry ? "团队排期" : "拆解与排期",
       subtitle: self
         ? "查看所选月份的待研发队列、本人负荷与叶子任务"
         : canWrite
           ? "核对接收范围，按适用阶段拆解任务，再看成员当月负荷。"
-          : "先看哪些需求还在等人接收，再按团队排期判断谁有余量。",
+          : ctx.role.id === "DS"
+            ? "查看月度范围内等待研发接收的需求，以及已排入迭代的工作。"
+            : "先看哪些需求还在等人接收，再按团队排期判断谁有余量。",
       access: canWrite ? "可操作（研发主管）" : "只读查看",
       readOnly: !canWrite,
     },
@@ -1361,7 +1392,7 @@ function showGate(output, ctx, report, mount) {
     (id) => releaseStories.has(id) && !waived.has(id) && !cancelled.has(id),
   );
   const exceptions = add(output, "div", undefined, "management-config");
-  if (!ctx.readOnly) {
+  if (canWaive) {
     const waiver = button(
       hero,
       "批准例外放行",
@@ -1371,22 +1402,15 @@ function showGate(output, ctx, report, mount) {
           exceptions.replaceChildren(),
         );
       },
-      canWaive ? "btn-warn" : "btn-secondary",
+      "btn-warn",
     );
-    if (!canWaive) {
-      waiver.textContent = "仅产品管理可批准例外";
-      waiver.setAttribute("aria-label", "批准例外放行（仅产品管理可操作）");
-    }
-    waiver.disabled =
-      !canWaive || actual !== "blocked" || candidates.length === 0;
-    if (waiver.disabled) {
-      waiver.title = !canWaive
-        ? "仅产品管理可批准发布例外"
-        : actual !== "blocked"
+    waiver.disabled = actual !== "blocked" || candidates.length === 0;
+    if (waiver.disabled)
+      waiver.title =
+        actual !== "blocked"
           ? "当前版本门禁未阻断，无需登记例外"
           : "当前证据未定位到可登记例外的需求";
-    }
-    if (canWaive && actual === "blocked" && !candidates.length)
+    if (actual === "blocked" && !candidates.length)
       add(intro, "p", "当前证据未定位到可登记例外的需求。", "page-sub");
   }
 
@@ -1798,7 +1822,18 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
       if (level === "inferred") badge(heading, "推测", "warn");
       if (hit.suggestion) add(main, "div", hit.suggestion, "item-row-sub");
       const actions = add(row, "div", undefined, "row-actions");
-      if (object.type === "story" && allowed(ctx, "get_story_progress"))
+      if (
+        object.type === "task" &&
+        ctx.openDeadlineAdjust &&
+        hit.owner?.account === ctx.account
+      )
+        button(
+          actions,
+          "查看任务",
+          () => ctx.openDeadlineAdjust(object.id),
+          "btn-secondary btn-xs",
+        );
+      else if (object.type === "story" && allowed(ctx, "get_story_progress"))
         storyButton(actions, ctx, object.id, "查看需求");
       else link(actions, `查看${objectNames[object.type]}`, object.url);
       if (
@@ -2400,18 +2435,28 @@ export function renderReleaseRisks(container, ctx, initial = {}) {
     ["release", "版本发布门禁", release],
     ["risks", "风险与卡点", risks],
     ["plans", "L3 计划与承诺", plans],
-  ];
+  ].filter(([id]) =>
+    id === "risks"
+      ? allowed(ctx, "scan_workflow_risks")
+      : allowed(ctx, "get_plan_progress") && (id !== "plans" || canPlan(ctx)),
+  );
   mountTabs(
     container,
     ctx,
     {
-      title: "发布门禁与风险巡检",
-      subtitle:
-        "版本发布红绿灯把关（N12）、16 条规范卡点巡检（R01–R16）与 L3 月度承诺兑现",
+      title: ctx.flatTeamNavigation ? "团队进展" : "发布门禁与风险巡检",
+      subtitle: ctx.flatTeamNavigation
+        ? initial.tab === "risks" || !allowed(ctx, "get_plan_progress")
+          ? "核对影响进度的阻塞项，按建议处理或联系负责人。"
+          : initial.tab === "plans"
+            ? "核对本月计划和交付进展。"
+            : "按版本核对测试、严重问题和验收条件。"
+        : "核对版本发布条件、流程风险和月度计划兑现情况。",
       access,
       readOnly,
       banner:
         readOnly &&
+        (!ctx.flatTeamNavigation || ctx.readOnly) &&
         (ctx.readOnly
           ? "当前为集中只读工作台。登记例外或拆解收尾请按权限联系相应负责人办理。"
           : "当前角色以只读核验为主，版本发布例外由产品管理审批并留痕。"),
