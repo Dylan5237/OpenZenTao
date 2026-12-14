@@ -410,6 +410,16 @@ it("Gate A 禅道外部编辑能发生，确认时重新核对预览目标", asy
   expect(upstream.writes()).toEqual([]);
 });
 
+it("SRV-LIFE-01 今日工作可独立检查更新，未知页面仍然拒绝", async () => {
+  const client = browser(await fixture.start());
+  await login(client);
+  const probe = (section: string) =>
+    client.send("/api/updates", { role: "RM", section });
+  expect((await probe("home")).status).toBe(200);
+  expect((await probe("workbench")).status).toBe(200);
+  expect((await probe("unknown")).status).toBe(400);
+});
+
 it("SRV-LIFE-01 8 小时空闲期限不被后台更新探测延长", async () => {
   const client = browser(await fixture.start());
   await login(client);

@@ -16,7 +16,10 @@ import {
   deadlineChangeRequestId,
   taskDeadlineAdjustReplayInput,
 } from "../../services/task-deadline-adjust.ts";
-import { portalMonthSchema } from "../../services/portal.ts";
+import {
+  portalMonthSchema,
+  portalUpdateRequest,
+} from "../../services/portal.ts";
 import {
   createServerRuntime,
   projectServerError,
@@ -46,17 +49,6 @@ const actionForm = z.strictObject({
   input: z.record(z.string(), z.unknown()),
   readMode: z.enum(["default", "cached", "sync"]).optional(),
   month: portalMonthSchema.optional(),
-});
-
-const updateForm = z.strictObject({
-  role: z.string().min(1).max(16),
-  section: z
-    .enum(["workbench", "intake", "stories", "schedule", "release-risks"])
-    .optional(),
-  acknowledge: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
 });
 
 const emptyForm = z.strictObject({});
@@ -581,7 +573,7 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (path === "/api/updates") {
-      const fields = updateForm.safeParse(body);
+      const fields = portalUpdateRequest.safeParse(body);
       if (!fields.success) {
         return failure(res, 400, "INVALID_INPUT", "同步检查参数不合法。");
       }

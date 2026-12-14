@@ -6,7 +6,10 @@ import {
   type ServerResponse,
 } from "node:http";
 import { z } from "zod";
-import { portalMonthSchema } from "../../services/portal.ts";
+import {
+  portalMonthSchema,
+  portalUpdateRequest,
+} from "../../services/portal.ts";
 import { projectToolError } from "../../services/workbench.ts";
 import type { PortalReadMode } from "../../services/portal-snapshots.ts";
 
@@ -80,16 +83,6 @@ const action = z.strictObject({
   input: z.record(z.string(), z.unknown()),
   readMode: z.enum(["default", "cached", "sync"]).optional(),
   month: portalMonthSchema.optional(),
-});
-const updateRequest = z.strictObject({
-  role: z.string().min(1).max(16),
-  section: z
-    .enum(["workbench", "intake", "stories", "schedule", "release-risks"])
-    .optional(),
-  acknowledge: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
 });
 const empty = z.strictObject({});
 const assets = new Map<string, readonly [string, string]>([
@@ -395,7 +388,7 @@ export async function startPortal({
       const body = await json(req);
       if (session !== active) return ended();
       if (path === "/api/updates") {
-        const fields = updateRequest.safeParse(body);
+        const fields = portalUpdateRequest.safeParse(body);
         if (!fields.success || !active.connection.checkUpdates)
           return failure(res, 400, "INVALID_INPUT", "同步检查参数不合法。");
         return respond(
