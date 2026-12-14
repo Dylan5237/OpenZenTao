@@ -6,9 +6,12 @@ import * as guide from "../../web/review-page.js";
 // @ts-expect-error Native browser module.
 import * as shared from "../../web/notification-admin-shared.js";
 // @ts-expect-error Native browser module.
-import { createMeridianShell } from "../../web/meridian-shell.js";
+import * as shellNavigation from "../../web/meridian-shell.js";
 // @ts-expect-error Native browser module.
 import { sectionsFor } from "../../web/app.js";
+
+const { createMeridianShell, dailyNavigation, notificationNavigation } =
+  shellNavigation;
 
 it("真实工作台在集中模式开放个人待办，本地模式保留原工作台", () => {
   const role = { id: "RD", actions: ["get_my_work"] };
@@ -356,6 +359,7 @@ function setupShell() {
     "account-menu-wrap",
     "brand-sub",
     "nav-heading",
+    "quick-intake",
     "fb-perm-note",
     "as-of",
     "command-button",
@@ -400,6 +404,7 @@ function setupShell() {
   };
   const identity = {
     account: "demo",
+    notificationPreview: true,
     displayName: "示例成员",
     serverMode: true,
     readOnly: true,
@@ -441,8 +446,37 @@ function setupShell() {
   });
 
   shell.drawSidebar(identity, rdRole);
-  return { shell, ids, openRoleTool };
+  return { shell, ids, openRoleTool, identity };
 }
+
+it("有提需职责的只读账号仍可起草，移除职责后隐藏入口", () => {
+  const { shell, ids, identity } = setupShell();
+  const action = ids.get("quick-intake")!;
+  const role = {
+    id: "DS",
+    label: "产品设计",
+    actions: ["get_my_work", "create_story"],
+  };
+  expect(action.hidden).toBe(true);
+  shell.drawSidebar({ ...identity, roles: [role] }, role);
+  expect(action.hidden).toBe(false);
+  expect(action.getAttribute("aria-label")).toBe("起草需求");
+  expect(action.textContent).toContain("起草需求");
+  role.actions = ["get_my_work"];
+  shell.drawSidebar({ ...identity, roles: [role] }, role);
+  expect(action.hidden).toBe(true);
+});
+
+it("普通员工在切换页面时仍能进入本人企微提醒，撤权后清除", () => {
+  const { shell, ids, identity } = setupShell();
+  shell.clear();
+  expect(ids.get("notify-nav-section")!.hidden).toBe(false);
+  expect(ids.get("notify-nav")!.textContent).toContain("我的企微提醒");
+  expect(ids.get("notify-nav")!.textContent).not.toContain("通知管理");
+  identity.notificationPreview = false;
+  shell.clear();
+  expect(ids.get("notify-nav-section")!.hidden).toBe(true);
+});
 
 it("改期等提示能自动消失、手动关闭，退出时立即清除，不能带到下一账号", () => {
   vi.useFakeTimers();
@@ -469,7 +503,7 @@ it("改期等提示能自动消失、手动关闭，退出时立即清除，不�
 
 it("M2 集中模式多职责导航去重并保留独立动作授权与干净外壳文案", async () => {
   const html = await readFile("web/index.html", "utf8");
-  expect(html).toContain("<span>管理配置</span>");
+  expect(html).toContain("<span>企微通知</span>");
   expect(html).not.toContain(">仅管理员<");
   expect(html).toContain("按本人禅道与职责授权显示");
   const { ids, openRoleTool } = setupShell();
@@ -486,7 +520,7 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
 
   // 侧栏全局只读不逐项贴“只读”标签，且个人待办与职责工作区分组清晰
   const roleNav = ids.get("role-nav")!;
-  expect(roleNav.textContent).toContain("个人待办");
+  expect(roleNav.textContent).toContain("今日工作");
   expect(roleNav.textContent).not.toContain("职责工作区");
   expect(roleNav.textContent).not.toContain("只读");
 
@@ -502,4 +536,48 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
     .find((btn) => btn.textContent.includes("业务反馈者"));
   fbQueryItem?.click();
   expect(openRoleTool).toHaveBeenCalledWith("FB", "query_stories");
+});
+
+it("Neon 日常按工作目的合并，同一入口仍携带一份完整路由授权", () => {
+  const input = [
+    { id: "home", roleId: "DS" },
+    { id: "workbench:PM", view: "workbench", roleId: "PM" },
+    { id: "workbench:DS", view: "workbench", roleId: "DS" },
+    { id: "workbench:DM", view: "workbench", roleId: "DM" },
+    { id: "stories", roleId: "DS" },
+    { id: "intake", roleId: "DM" },
+    { id: "agenda", roleId: "DS" },
+    { id: "schedule", roleId: "DM" },
+    { id: "release-risks", roleId: "DM" },
+  ].map((route) => ({ ...route, enabled: true }));
+  const items = dailyNavigation(input);
+  expect(items.map((item: { label: string }) => item.label)).toEqual([
+    "今日工作",
+    "需求协作",
+    "日程排期",
+    "团队进展",
+  ]);
+  expect(items.map((item: { id: string }) => item.id)).toEqual([
+    "home",
+    "stories",
+    "agenda",
+    "workbench:DS",
+  ]);
+  expect(dailyNavigation([{ id: "stories", enabled: false }])).toEqual([]);
+  expect(
+    dailyNavigation([{ id: "workbench", roleId: "FB", enabled: true }])[0]
+      .label,
+  ).toBe("我的反馈");
+});
+
+it("Neon 个人提醒、人员授权与通知管理按独立授权收口", () => {
+  const ids = (identity: object) =>
+    notificationNavigation(identity).map((r: { id: string }) => r.id);
+  expect(ids({})).toEqual([]);
+  expect(ids({ notificationPreview: true })).toEqual(["notifications-preview"]);
+  expect(ids({ peopleAdmin: true })).toEqual(["notify-people"]);
+  expect(ids({ notificationAdmin: true, notificationPreview: true })).toEqual([
+    "notifications-preview",
+    "notify-policy",
+  ]);
 });

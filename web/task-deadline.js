@@ -1,4 +1,5 @@
 import { formatDateTime } from "./notification-admin-shared.js";
+import { icon } from "./meridian-icons.js";
 
 export const deadlineTiming = {
   overdue: "已逾期",
@@ -74,7 +75,20 @@ function newRequestId() {
   ].join("-");
 }
 
-async function showStory(parent, scope, taskId) {
+function button(parent, label, action, style = "btn-secondary") {
+  const node = add(parent, "button", label, style);
+  node.type = "button";
+  node.addEventListener("click", action);
+  return node;
+}
+
+function fact(parent, label, value) {
+  const cell = add(parent, "div");
+  add(cell, "dt", label);
+  return add(cell, "dd", value);
+}
+
+async function showStory(parent, summary, scope, taskId) {
   const note = add(parent, "p", "正在读取关联需求…", "task-deadline-muted");
   try {
     const result = await scope.context(taskId);
@@ -85,45 +99,30 @@ async function showStory(parent, scope, taskId) {
       note.textContent = "此任务未关联需求。";
       return;
     }
-    const summary = (story.spec || story.verify).replace(/\s+/gu, " ").trim();
     parent.replaceChildren();
-    add(parent, "strong", "关联需求 #" + story.id + " " + story.title);
-    if (!summary) {
-      add(
-        parent,
-        "p",
-        "暂无可显示的需求正文或验收标准。",
-        "task-deadline-muted",
+    const label = "#" + story.id + " " + story.title;
+    const link = fact(summary, "关联需求");
+    if (scope.openStory) {
+      button(
+        link,
+        label,
+        () => {
+          if (scope.current()) scope.openStory(story.id);
+        },
+        "task-deadline-link",
       );
-      return;
-    }
-    const characters = [...summary];
-    const excerpt = add(
-      parent,
-      "p",
-      (story.spec ? "" : "验收标准 · ") +
-        characters.slice(0, 88).join("") +
-        (characters.length > 88 ? "…" : ""),
-    );
-    if (
-      characters.length <= 88 &&
-      !(story.spec && story.verify) &&
-      !story.truncated
-    )
-      return;
-    const details = add(parent, "details");
-    const toggle = add(details, "summary", "展开需求内容");
-    details.addEventListener("toggle", () => {
-      excerpt.hidden = details.open;
-      toggle.textContent = details.open ? "收起需求内容" : "展开需求内容";
-    });
-    if (story.spec) add(details, "p", story.spec);
+    } else link.textContent = label;
+    add(parent, "h3").append(icon("BookOpen"), "需求范围");
+    add(parent, "p", story.spec || "暂无需求正文。");
+    add(parent, "h3").append(icon("CircleCheck"), "验收条件");
     if (story.verify) {
-      add(details, "strong", "验收标准");
-      add(details, "p", story.verify);
-    }
+      const checks = add(parent, "ul", undefined, "task-deadline-checks");
+      for (const line of story.verify.split(/\r?\n/u)) {
+        if (line.trim()) add(checks, "li", line);
+      }
+    } else add(parent, "p", "暂无验收条件。");
     if (story.truncated)
-      add(details, "p", "内容较长，已截取部分文字。", "task-deadline-muted");
+      add(parent, "p", "内容较长，已截取部分文字。", "task-deadline-muted");
   } catch (error) {
     if (!scope.current()) return;
     if (
@@ -175,17 +174,32 @@ export async function renderTaskDeadline(
   preferredTaskId,
   options = {},
 ) {
-  const heading = add(root, "div", undefined, "task-deadline-title");
-  add(heading, "h1", "调整任务截止日期", "task-deadline-heading");
+  const heading = add(root, "header", undefined, "task-deadline-header");
+  heading.append(icon("CalendarClock", 18));
+  const title = add(heading, "h1", "任务详情", "task-deadline-heading");
+  title.tabIndex = -1;
   if (options.onClose) {
-    const close = add(heading, "button", "关闭", "btn-secondary");
-    close.type = "button";
-    close.addEventListener("click", options.onClose);
+    const close = button(heading, "×", options.onClose, "btn-ghost");
+    close.setAttribute("aria-label", "关闭弹窗");
   }
   const status = add(root, "p", "正在读取本人任务…", "task-deadline-status");
   status.setAttribute("role", "status");
-  const content = add(root, "div");
+  const body = add(root, "div", undefined, "task-deadline-scroll");
+  const content = add(body, "div");
+  const footer = add(root, "footer", undefined, "task-deadline-actions");
   let submitted;
+
+  function screen(label, panel) {
+    title.textContent = label;
+    body.replaceChildren(panel);
+    body.scrollTop = 0;
+    footer.replaceChildren();
+    title.focus?.();
+  }
+
+  function detailActions() {
+    if (options.onClose) button(footer, "关闭", options.onClose);
+  }
 
   function announce(message, tone = "info") {
     status.textContent = message;
@@ -198,6 +212,7 @@ export async function renderTaskDeadline(
       ...receipt,
       requestId: receipt.requestId ?? requestId,
     });
+    if (receipt.writeState === "confirmed") scope.onDeadlineChanged?.(receipt);
     if (
       receipt.writeState === "confirmed" &&
       receipt.commentState !== "skipped" &&
@@ -211,10 +226,10 @@ export async function renderTaskDeadline(
       return;
     }
     if (submitted?.requestId === requestId) submitted = undefined;
-    await load(requestId).catch(() => {});
+    const refreshed = await refreshData(requestId);
     if (scope.current())
       announce(
-        message,
+        refreshed ? message : message + " 刷新失败，请重新读取任务。",
         receipt.writeState === "failed"
           ? "danger"
           : receipt.commentState !== "skipped" &&
@@ -278,6 +293,8 @@ export async function renderTaskDeadline(
       );
     if (resolved) {
       submitted = undefined;
+      if (resolved.writeState === "confirmed")
+        scope.onDeadlineChanged?.(resolved);
       if (
         resolved.writeState === "confirmed" &&
         resolved.commentState !== "skipped" &&
@@ -313,6 +330,8 @@ export async function renderTaskDeadline(
       Boolean(row?.requestId && replayableIds.has(row.requestId));
 
     content.replaceChildren();
+    screen("任务详情", content);
+    detailActions();
     announce(
       [
         data.completeness === "partial" &&
@@ -322,6 +341,7 @@ export async function renderTaskDeadline(
           "该任务不在当前可调整的本人任务范围内。",
         canOfferCommentReplay(resolved) &&
           "本次截止日期已确认，请在近期改期中点击“补写禅道备注”记录原因。",
+        submitted && deadlineReceiptMessage(submitted),
       ]
         .filter(Boolean)
         .join(" "),
@@ -329,7 +349,7 @@ export async function renderTaskDeadline(
     );
     const formAvailable =
       preferredTask || (preferredTaskId == null && data.tasks.length);
-    if (formAvailable) renderForm(data, preferredTask);
+    if (formAvailable) renderDetails(data, preferredTask);
     else if (preferredTaskId == null)
       add(content, "p", "当前没有可调整的本人任务。", "task-deadline-muted");
 
@@ -381,27 +401,133 @@ export async function renderTaskDeadline(
     }
   }
 
-  function renderForm(data, preferredTask) {
-    const form = add(content, "form", undefined, "task-deadline-form");
-    form.noValidate = true;
+  function renderDetails(data, preferredTask) {
     let picker;
     if (!preferredTask) {
-      picker = add(add(form, "label", "任务"), "select");
+      picker = add(
+        add(content, "label", "任务", "task-deadline-picker"),
+        "select",
+      );
       for (const task of data.tasks) {
         const option = add(picker, "option", "#" + task.id + " " + task.name);
         option.value = String(task.id);
       }
-      if (submitted) picker.value = String(submitted.taskId);
+      picker.value = String(submitted?.taskId ?? data.tasks[0].id);
+      picker.disabled = Boolean(submitted);
+      picker.addEventListener("change", describe);
     }
-    const taskInfo = add(form, "div", undefined, "task-deadline-info");
-    const taskHead = add(taskInfo, "div", undefined, "task-deadline-title");
-    const taskName = add(taskHead, "strong");
-    const timeBadge = add(taskHead, "span", undefined, "task-deadline-badge");
-    const meta = add(taskInfo, "p", undefined, "task-deadline-muted");
-    const dates = add(taskInfo, "p");
-    const routing = add(taskInfo, "p", undefined, "task-deadline-muted");
-    const storyHost = add(taskInfo, "div", undefined, "task-deadline-story");
-    const warning = add(form, "p", undefined, "task-deadline-muted");
+    const panel = add(content, "section", undefined, "task-deadline-info");
+
+    function describe() {
+      const task =
+        preferredTask ??
+        data.tasks.find(({ id }) => id === Number(picker.value));
+      // 每次选中都替换容器，迟到的需求响应只能写入已移除的节点。
+      panel.replaceChildren();
+      screen(task ? "任务 #" + task.id : "任务详情", content);
+      detailActions();
+      if (!task) return;
+      const hero = add(panel, "div", undefined, "task-deadline-hero");
+      add(hero, "h2", task.name);
+      const badge = add(
+        hero,
+        "span",
+        deadlineTiming[task.timeState] ?? task.status,
+        "task-deadline-badge",
+      );
+      badge.dataset.tone = task.timeState;
+      add(hero, "div", taskLocationLabel(task), "task-deadline-muted");
+      const summary = add(panel, "dl", undefined, "task-deadline-summary");
+      if (!task.blockedReason)
+        fact(summary, "任务负责人", scope.ownerName || "本人");
+      fact(summary, "当前截止日期", task.deadline || "未设置").dataset.tone =
+        task.timeState;
+      if (scope.context && !task.blockedReason)
+        void showStory(
+          add(panel, "div", undefined, "task-deadline-story"),
+          summary,
+          scope,
+          task.id,
+        );
+
+      const blockedMessages = {
+        multi_person_blocked: "多人任务请在禅道页面调整。",
+        parent_task_blocked: "父任务请在禅道页面调整。",
+      };
+      const warning =
+        task.blockedMessage ||
+        (task.blockedReason &&
+          (blockedMessages[task.blockedReason] ??
+            "当前任务暂不支持自助改期。")) ||
+        (!data.writeAvailable ? "当前改期写入不可用。" : "");
+      if (warning) add(panel, "p", warning, "task-deadline-muted");
+      else if (submitted) preview(task, submitted, describe);
+      else {
+        add(
+          panel,
+          "p",
+          "改期前请核对需求范围和验收条件，确认提交后将回读禅道核对结果。",
+          "task-deadline-note",
+        );
+        const adjust = button(
+          footer,
+          "调整截止日期",
+          () => edit(task, describe),
+          "btn-primary",
+        );
+        adjust.append(icon("CalendarClock"));
+      }
+      if (warning || !submitted) refreshAction();
+    }
+
+    describe();
+  }
+
+  async function refreshData(announcedId) {
+    content.replaceChildren();
+    screen("任务详情", content);
+    announce("正在刷新本人任务…");
+    try {
+      await load(announcedId);
+      return true;
+    } catch {
+      if (scope.current()) {
+        announce(
+          "刷新失败，请稍后重试。" +
+            (submitted ? " 提交编号 " + submitted.requestId : ""),
+          "danger",
+        );
+        detailActions();
+        refreshAction();
+      }
+      return false;
+    }
+  }
+
+  function refreshAction() {
+    return button(
+      footer,
+      "刷新任务",
+      () => {
+        if (scope.current()) void refreshData();
+      },
+      "btn-ghost task-deadline-refresh",
+    );
+  }
+
+  function edit(task, back, draft) {
+    const form = document.createElement("form");
+    form.className = "task-deadline-form";
+    form.noValidate = true;
+    screen("调整截止日期 · 第 1/2 步", form);
+    const summary = add(form, "div");
+    add(summary, "strong", "#" + task.id + " " + task.name);
+    add(
+      summary,
+      "div",
+      "当前截止日期：" + (task.deadline || "未设置"),
+      "task-deadline-muted",
+    );
     const dateLabel = add(form, "label", "新的截止日期");
     const date = add(dateLabel, "input");
     date.type = "date";
@@ -424,13 +550,22 @@ export async function renderTaskDeadline(
     validation.id = "task-deadline-validation";
     validation.setAttribute("role", "alert");
     validation.hidden = true;
-    const actions = add(form, "div", undefined, "task-deadline-actions");
-    const submit = add(actions, "button", "提交调整", "btn-primary");
-    const refresh = add(actions, "button", "刷新任务", "btn-secondary");
-    refresh.type = "button";
-    const selected = () =>
-      preferredTask ??
-      data.tasks.find(({ id }) => id === Number(picker?.value));
+    date.value = draft?.newDeadline ?? "";
+    date.min = task.estStarted || "";
+    dateHint.textContent = task.estStarted
+      ? "最早可选日期为 " + task.estStarted + "。"
+      : "";
+    dateHint.hidden = !task.estStarted;
+    reason.value = draft?.reason ?? "";
+    reason.placeholder = "请简述调整原因，避免填写敏感信息";
+    add(
+      form,
+      "p",
+      "下一步仅生成预览。确认后将提交改期，原因用于禅道备注及主管知会。",
+      "task-deadline-note",
+    );
+    button(footer, "返回任务", back);
+    button(footer, "生成改期预览", () => form.requestSubmit(), "btn-primary");
 
     function clearError() {
       validation.hidden = true;
@@ -457,127 +592,114 @@ export async function renderTaskDeadline(
       counter.dataset.overLimit = String(length > 500);
     }
 
-    function setControls(busy) {
-      const locked = busy || Boolean(submitted);
-      if (picker) picker.disabled = locked;
-      date.disabled = locked;
-      reason.disabled = locked;
-      refresh.disabled = busy;
-      const task = selected();
-      submit.disabled =
-        busy ||
-        (!submitted && (!task || task.blockedReason || !data.writeAvailable));
-      submit.textContent = submitted && !busy ? "核对本次提交" : "提交调整";
-    }
-
-    function describe() {
-      clearError();
-      const task = selected();
-      setControls(false);
-      // 每次选择都换掉容器，迟到结果只能写入已移除的节点。
-      storyHost.replaceChildren();
-      if (!task) return;
-      if (scope.context && !task.blockedReason)
-        void showStory(add(storyHost, "div"), scope, task.id);
-      taskName.textContent = "#" + task.id + " " + task.name;
-      timeBadge.textContent = deadlineTiming[task.timeState] ?? task.status;
-      timeBadge.dataset.tone = task.timeState;
-      meta.textContent = taskLocationLabel(task);
-      dates.textContent =
-        (task.estStarted ? "预计开始 " + task.estStarted + " · " : "") +
-        "当前截止 " +
-        (task.deadline || "未设置");
-      routing.textContent = deadlineManagerHint(task);
-      routing.hidden = !routing.textContent;
-      const blockedMessages = {
-        multi_person_blocked: "多人任务请在禅道页面调整。",
-        parent_task_blocked: "父任务请在禅道页面调整。",
-      };
-      warning.textContent =
-        task.blockedMessage ||
-        (task.blockedReason &&
-          (blockedMessages[task.blockedReason] ??
-            "当前任务暂不支持自助改期。")) ||
-        (!data.writeAvailable ? "当前改期写入不可用。" : "");
-      warning.hidden = !warning.textContent;
-      date.value = submitted?.newDeadline ?? "";
-      date.min = task.estStarted || "";
-      dateHint.textContent = task.estStarted
-        ? "最早可选日期为 " + task.estStarted + "。"
-        : "";
-      dateHint.hidden = !task.estStarted;
-      if (submitted) reason.value = submitted.reason;
-      countReason();
-    }
-
-    picker?.addEventListener("change", describe);
+    clearError();
+    countReason();
     date.addEventListener("input", clearError);
     reason.addEventListener("input", () => {
       clearError();
       countReason();
     });
-    refresh.addEventListener("click", async () => {
-      setControls(true);
-      storyHost.replaceChildren();
-      try {
-        await load();
-      } catch {
-        if (scope.current()) {
-          announce("刷新失败，请稍后重试。", "danger");
-          setControls(false);
-        }
-      }
-    });
-    describe();
-
-    form.addEventListener("submit", async (event) => {
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (submit.disabled || !scope.current()) return;
-      if (!submitted) {
-        const task = selected();
-        if (!task) return;
-        const newDeadline = date.value;
-        const trimmed = reason.value.trim();
-        const reasonLength = [...trimmed].length;
-        if (!newDeadline) return showError(date, "请选择新的截止日期。");
-        if (newDeadline === task.deadline)
-          return showError(date, "新截止日期须与原日期不同。");
-        if (task.estStarted && newDeadline < task.estStarted)
-          return showError(
-            date,
-            "新截止日期不得早于预计开始日期（" + task.estStarted + "）。",
-          );
-        if (
-          reasonLength < 2 ||
-          reasonLength > 500 ||
-          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(trimmed)
-        )
-          return showError(
-            reason,
-            "请输入 2 到 500 字的调整原因，避免使用控制字符。",
-          );
-        submitted = {
+      if (!scope.current() || submitted) return;
+      clearError();
+      const newDeadline = date.value;
+      const trimmed = reason.value.trim();
+      const reasonLength = [...trimmed].length;
+      if (!newDeadline) return showError(date, "请选择新的截止日期。");
+      if (newDeadline === task.deadline)
+        return showError(date, "新截止日期须与原日期不同。");
+      if (task.estStarted && newDeadline < task.estStarted)
+        return showError(
+          date,
+          "新截止日期不得早于预计开始日期（" + task.estStarted + "）。",
+        );
+      if (
+        reasonLength < 2 ||
+        reasonLength > 500 ||
+        /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(trimmed)
+      )
+        return showError(
+          reason,
+          "请输入 2 到 500 字的调整原因，避免使用控制字符。",
+        );
+      preview(
+        task,
+        {
           taskId: task.id,
           expectedOldDeadline: task.deadline,
           expectedLastEditedDate: task.lastEditedDate,
           newDeadline,
           reason: trimmed,
-          requestId: newRequestId(),
-        };
+        },
+        back,
+      );
+    });
+  }
+
+  function preview(task, draft, back) {
+    const panel = document.createElement("section");
+    screen("核对改期预览 · 第 2/2 步", panel);
+    add(
+      panel,
+      "p",
+      "请核对任务、截止日期和调整原因。主管通知结果以提交后的回执为准。",
+      "task-deadline-note",
+    );
+    const review = add(panel, "dl", undefined, "task-deadline-review");
+    fact(review, "目标任务", "#" + task.id + " " + task.name);
+    const dates = fact(
+      review,
+      "截止日期变化",
+      (draft.expectedOldDeadline || "未设置") + " → ",
+    );
+    add(dates, "strong", draft.newDeadline);
+    fact(review, "调整原因", draft.reason);
+    const routing = deadlineManagerHint(task);
+    if (routing) fact(review, "主管知会", routing);
+    const editButton =
+      !submitted && button(footer, "返回修改", () => edit(task, back, draft));
+    const confirm = button(
+      footer,
+      "确认调整至 " + draft.newDeadline,
+      commit,
+      "btn-primary",
+    );
+    const refresh = refreshAction();
+
+    function setControls(busy) {
+      if (editButton) {
+        editButton.hidden = Boolean(submitted);
+        editButton.disabled = busy || Boolean(submitted);
       }
+      refresh.disabled = busy;
+      confirm.disabled = busy;
+      confirm.textContent = busy
+        ? "正在核对…"
+        : submitted
+          ? "核对本次提交"
+          : "确认调整至 " + draft.newDeadline;
+    }
+    setControls(false);
+
+    async function commit() {
+      if (confirm.disabled || !scope.current()) return;
+      submitted ??= { ...draft, requestId: newRequestId() };
       const { requestId } = submitted;
-      clearError();
       setControls(true);
       announce("正在提交并回读禅道…");
       try {
         const receipt = await scope.submit(submitted);
         if (scope.current()) await showReceipt(receipt, requestId);
       } catch (error) {
-        if (scope.current()) showSubmitError(error, requestId);
+        if (scope.current()) {
+          showSubmitError(error, requestId);
+          if (!submitted && back) edit(task, back, draft);
+        }
       } finally {
         if (scope.current()) setControls(false);
       }
-    });
+    }
   }
 
   await load();

@@ -1,16 +1,256 @@
-.task-deadline-dialog {
-  width: min(620px, calc(100vw - 32px));
+.portal-dialog.task-deadline-dialog {
+  --deadline-x: clamp(16px, 4vw, 24px);
+  width: min(736px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
-  padding: 24px;
+  margin: auto;
+  padding: 0;
   color: var(--ink-primary);
   background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  overflow: auto;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+.portal-dialog.task-deadline-dialog:has(
+    .task-deadline-form,
+    .task-deadline-review
+  ) {
+  width: min(620px, calc(100vw - 32px));
+}
+.task-deadline-body {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.task-deadline-body [hidden] {
+  display: none;
+}
+.task-deadline-header,
+.task-deadline-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 15px var(--deadline-x);
+}
+.task-deadline-header {
+  border-bottom: 1px solid var(--border-hairline);
+}
+.task-deadline-header button {
+  font-size: 22px;
+  width: 32px;
 }
 .task-deadline-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  font-size: 23px;
+  flex: 1;
+  font-size: 16px;
+  font-weight: 660;
+  outline: 0;
+}
+.task-deadline-header > svg {
+  color: var(--accent);
+  padding: 7px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+}
+.task-deadline-actions .btn-primary svg {
+  order: -1;
+}
+.task-deadline-body > .task-deadline-status {
+  margin: 12px var(--deadline-x) 0;
+  max-height: 22dvh;
+  overflow: auto;
+}
+.task-deadline-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px var(--deadline-x) 23px;
+  scrollbar-width: thin;
+}
+.task-deadline-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-hairline);
+  background: color-mix(in srgb, var(--bg-surface), var(--accent) 2%);
+}
+.task-deadline-actions:empty {
+  display: none;
+}
+.task-deadline-actions button {
+  min-height: 36px;
+  height: auto;
+  padding: 7px 16px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.task-deadline-actions .task-deadline-refresh {
+  order: -1;
+  margin-right: auto;
+  padding-inline: 0;
+}
+.task-deadline-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+.task-deadline-hero h2 {
+  font-size: 21px;
+  line-height: 1.4;
+  letter-spacing: -0.25px;
+  margin: 0;
+}
+.task-deadline-hero .task-deadline-muted {
+  width: 100%;
+  font-size: 12.5px;
+}
+.task-deadline-summary {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 16px;
+  margin: 0;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-surface), var(--accent) 4%);
+  border: 1px solid var(--border-hairline);
+}
+.task-deadline-summary:has(> :nth-child(3)) {
+  grid-template-columns: 1fr 1.4fr 2fr;
+}
+.task-deadline-summary > div + div {
+  padding-left: 16px;
+  border-left: 1px solid var(--border-hairline);
+}
+.task-deadline-summary dt {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.task-deadline-summary dd {
+  font-size: 13.5px;
+  margin: 5px 0 0;
+  font-weight: 560;
+}
+.task-deadline-summary [data-tone="overdue"] {
+  color: var(--danger);
+}
+.task-deadline-link {
+  text-align: left;
+  font: inherit;
+  padding: 0;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: transparent;
+  border: none;
+}
+.task-deadline-link::after {
+  content: " ›";
+}
+.task-deadline-link:hover {
+  text-decoration: underline;
+}
+.task-deadline-story h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 17px 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.task-deadline-story h3 svg {
+  color: var(--accent);
+}
+.task-deadline-story p {
+  white-space: pre-wrap;
+  line-height: 1.85;
+  margin: 0;
+}
+.task-deadline-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 5px;
+}
+.task-deadline-checks li {
+  display: flex;
+  gap: 9px;
+  font-size: 13.5px;
+  padding: 2px 0;
+}
+.task-deadline-checks li::before {
+  content: "✓";
+  color: var(--success);
+}
+.task-deadline-note {
+  margin: 18px 0 0;
+  border-radius: 10px;
+  padding: 11px 13px;
+  color: color-mix(in srgb, var(--ink-primary), var(--accent) 56%);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 13px;
+}
+.task-deadline-review {
+  margin: 14px 0 0;
+}
+.task-deadline-review > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.task-deadline-review dt {
+  flex: none;
+  color: var(--ink-secondary);
+}
+.task-deadline-review dd {
+  margin: 0;
+  text-align: right;
+}
+.task-deadline-review strong {
+  color: var(--accent);
+}
+@media (max-width: 580px) {
+  .task-deadline-summary,
+  .task-deadline-summary:has(> :nth-child(3)) {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .task-deadline-summary > div + div {
+    padding: 0;
+    border: 0;
+  }
+  .task-deadline-summary > div {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .task-deadline-summary dt {
+    flex: none;
+  }
+  .task-deadline-summary dd {
+    margin: 0;
+  }
+  .task-deadline-actions {
+    gap: 6px;
+    padding-block: 10px;
+  }
+  .task-deadline-actions button {
+    padding-inline: 9px;
+  }
 }
 .task-deadline-muted {
   color: var(--ink-secondary);
@@ -22,9 +262,15 @@
 }
 .task-deadline-form {
   gap: 14px;
-  margin-top: 16px;
 }
-.task-deadline-form :is(select, input, textarea) {
+.task-deadline-picker {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.task-deadline-picker select,
+.task-deadline-form :is(input, textarea) {
   padding: 9px 12px;
   width: 100%;
   font: inherit;
@@ -33,51 +279,25 @@
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
-.task-deadline-form :is(select, input, textarea, button):focus-visible {
+.task-deadline-body :is(select, input, textarea, button):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .task-deadline-form textarea {
   resize: vertical;
+  min-height: 100px;
+  max-height: 220px;
 }
 .task-deadline-form p {
   margin: 0;
 }
-.task-deadline-title,
-.task-deadline-actions {
+.task-deadline-title {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.task-deadline-title {
   justify-content: space-between;
   overflow-wrap: anywhere;
-}
-.task-deadline-info {
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-}
-.task-deadline-story:not(:has(p, strong)) {
-  display: none;
-}
-.task-deadline-story {
-  border-top: 1px solid var(--border-hairline);
-  padding-top: 8px;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-.task-deadline-story summary {
-  color: var(--accent);
-  cursor: pointer;
-  width: fit-content;
-}
-.task-deadline-story details p {
-  white-space: pre-line;
 }
 .task-deadline-counter {
   justify-self: end;

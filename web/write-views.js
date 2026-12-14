@@ -63,6 +63,13 @@ const intakeHints = {
   backfilled: "工作已开始时补登记。请按实际情况填写研发开始日期。",
 };
 const intakeSteps = ["归属与标题", "范围与验收", "来源与安排"];
+const modalSteps = ["选场景与归属", "范围与验收", "来源与安排", "预览并确认"];
+const scenarioNotes = {
+  standard: ["单模块登记新需求", "1 条草稿"],
+  pair: ["同步创建两端关联需求", "2 条关联草稿"],
+  crossModule: ["请其他后端模块配合实现", "跨模块协作"],
+  backfilled: ["已先行开展的应急补录", "需填实际开始日"],
+};
 function intakeStep(name) {
   if (
     [
@@ -473,6 +480,7 @@ function buildForm(make, tool, role, initial, options) {
   const simple = isIntake && role === "FB" && options.intakePage;
   const intakePage = isIntake && options.intakePage;
   const guided = Boolean(intakePage && !simple);
+  const wizard = guided && options.modal;
   let step = 0;
   const lastStep = intakeSteps.length - 1;
   const choices = intakeModes.filter(
@@ -499,10 +507,28 @@ function buildForm(make, tool, role, initial, options) {
   if (guided) {
     progress.setAttribute("aria-label", "提需步骤");
     progress.tabIndex = -1;
-    intakeSteps.forEach((label, index) =>
-      progress.append(make("li", `${index + 1} · ${label}`)),
-    );
-    form.append(progress);
+    if (wizard) {
+      for (const label of modalSteps) {
+        const item = make("li");
+        item.append(make("span"), make("span", label));
+        progress.append(item);
+      }
+    } else {
+      intakeSteps.forEach((label, index) =>
+        progress.append(make("li", `${index + 1} · ${label}`)),
+      );
+      form.append(progress);
+    }
+  }
+  function updateProgress(index) {
+    if (!guided) return;
+    [...progress.children].forEach((item, i) => {
+      item.setAttribute("aria-current", i === index ? "step" : "false");
+      if (wizard) {
+        item.className = i < index ? "is-done" : "";
+        item.children[0].textContent = i < index ? "✓" : String(i + 1);
+      }
+    });
   }
   const grid = make("div", "", "form-grid");
   const details = make("details");
@@ -560,7 +586,66 @@ function buildForm(make, tool, role, initial, options) {
     options.showBatch?.(batch);
   }
 
-  if (isIntake && !simple) {
+  if (wizard) {
+    const scenarios = make("div", "", "neon-scenarios");
+    scenarios.setAttribute("role", "group");
+    scenarios.setAttribute("aria-label", "选择本次提需场景");
+    scenarios.append(make("strong", "选择本次提需场景"));
+    for (const [mode, name] of choices) {
+      const [note, badge] = scenarioNotes[mode];
+      const card = make("button", "", "neon-scenario");
+      card.type = "button";
+      card.append(
+        make("strong", name),
+        make("span", note),
+        make("small", badge),
+      );
+      card.addEventListener("click", () => {
+        if (locked || mode === intakeMode) return;
+        switchIntakeMode(mode);
+        updateForm();
+      });
+      settings.push(() => {
+        card.setAttribute("aria-pressed", String(mode === intakeMode));
+        card.disabled = locked;
+      });
+      scenarios.append(card);
+    }
+    settings.push(() => {
+      scenarios.hidden = step !== 0;
+    });
+    const context = make("p", "", "neon-intake-context");
+    settings.push(() => {
+      context.hidden = step === 0;
+      const name = choices.find(([mode]) => mode === intakeMode)[1];
+      context.textContent = `当前场景：${name} · ${locate("title").control.value.trim()}`;
+    });
+    fieldset.append(scenarios, context);
+    if (options.renderSources) {
+      const source = make("details", "", "neon-source-picker");
+      const summary = make("summary");
+      source.append(summary);
+      let loaded = false;
+      source.addEventListener("toggle", () => {
+        if (!source.open || loaded || locked) return;
+        loaded = true;
+        return options.renderSources(source, (input) => {
+          if (!prefill(input)) return false;
+          source.open = false;
+          summary.focus?.();
+          return true;
+        });
+      });
+      settings.push(() => {
+        source.hidden = step !== 0;
+        const id = locate("requirementId").control.value.trim();
+        summary.textContent = id
+          ? "关联用户需求 #" + id + " · 更换来源"
+          : "从待关联的用户需求带入（可选）";
+      });
+      fieldset.append(source);
+    }
+  } else if (isIntake && !simple) {
     const entries = options.showBatch
       ? [...choices, ["batchImport", "批量导入草稿"]]
       : choices;
@@ -632,9 +717,21 @@ function buildForm(make, tool, role, initial, options) {
     settings.push((selection) => {
       const [productField, moduleField] = findFields();
       const entry = matchingModule(prefix);
+      const available =
+        !moduleField.control.value && !manualCatalog.has(prefix)
+          ? catalog.find(({ product }) =>
+              [String(product.id), product.name].includes(
+                productField.control.value,
+              ),
+            )
+          : undefined;
+      placeholder.textContent = available
+        ? "请选择" + available.product.name + "的模块"
+        : "请选择" + label;
       const manuallyEntered =
         manualCatalog.has(prefix) ||
-        (!entry &&
+        (!available &&
+          !entry &&
           Boolean(productField.control.value || moduleField.control.value));
       wrapper.hidden =
         (guided && step !== 0) || (when ? !when(selection) : false);
@@ -707,8 +804,11 @@ function buildForm(make, tool, role, initial, options) {
       if (spec.kind === "id") control.inputMode = "numeric";
     }
     if (spec.placeholder) control.placeholder = spec.placeholder;
+    if (wizard && spec.name === "verify")
+      control.placeholder = "怎样验证这条需求已经满足？请按条目换行。";
     if (spec.kind === "textarea")
-      control.rows = simple && !spec.advanced ? 3 : 2;
+      control.rows =
+        wizard && !spec.advanced ? 4 : simple && !spec.advanced ? 3 : 2;
     if (checkbox) {
       control.checked = spec.value === true;
       control.defaultChecked = control.checked;
@@ -814,8 +914,8 @@ function buildForm(make, tool, role, initial, options) {
   addChild.type = "button";
   children.append(childRows, addChild);
   const routing = make("p", "", "form-footer-note");
-  const scenarioHint = guided && make("p", "", "intake-hint");
-  if (guided) fieldset.append(scenarioHint);
+  const scenarioHint = guided && !wizard && make("p", "", "intake-hint");
+  if (scenarioHint) fieldset.append(scenarioHint);
   const routeValues =
     options.routeStrip &&
     ["归属产品", "月度计划", "草稿维护人", "后续移交给"].map((label) => {
@@ -849,18 +949,15 @@ function buildForm(make, tool, role, initial, options) {
     if (isIntake) {
       const entry = matchingModule();
       if (guided) {
-        intakeSteps.forEach((_, index) =>
-          progress.children[index].setAttribute(
-            "aria-current",
-            index === step ? "step" : "false",
-          ),
-        );
+        updateProgress(form.hidden ? lastStep + 1 : step);
         back.hidden = step === 0;
         back.disabled = locked;
         if (options.routeStrip)
           options.routeStrip.hidden = batch || step !== lastStep;
-        scenarioHint.hidden = step !== 0;
-        scenarioHint.textContent = intakeHints[intakeMode];
+        if (scenarioHint) {
+          scenarioHint.hidden = step !== 0;
+          scenarioHint.textContent = intakeHints[intakeMode];
+        }
       }
       routing.textContent = simple
         ? completing
@@ -871,6 +968,10 @@ function buildForm(make, tool, role, initial, options) {
           : "先核对内容和指派对象，确认后才会创建草稿。";
       submitLabel = simple && !completing ? "提交诉求" : "预览并创建";
       if (guided) submitLabel = step === lastStep ? "预览需求" : "下一步";
+      if (wizard) {
+        submitLabel = step === lastStep ? "生成草稿预览" : routing.textContent;
+        routing.hidden = step !== lastStep;
+      }
       if (!locked) updateSubmitLabel(submitLabel);
       if (routeValues) {
         const [product, plan, maintainer, receiver] = routeValues;
@@ -965,6 +1066,16 @@ function buildForm(make, tool, role, initial, options) {
     intakePage ? "form-footer-bar" : "filter-actions",
   );
   if (isIntake) footer.append(routing);
+  if (options.modal && options.closeModal) {
+    const cancel = make("button", "取消", "btn-secondary");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => options.closeModal());
+    settings.push(() => {
+      cancel.hidden = guided && step !== 0;
+      cancel.disabled = locked;
+    });
+    footer.append(cancel);
+  }
   const back = guided && make("button", "上一步", "btn-secondary");
   if (guided) {
     back.type = "button";
@@ -1087,6 +1198,7 @@ function buildForm(make, tool, role, initial, options) {
     step = index;
     details.open = false;
     fieldset.scrollTop = 0;
+    if (wizard) options.scrollToTop();
     updateForm();
     progress.focus?.();
   }
@@ -1136,6 +1248,7 @@ function buildForm(make, tool, role, initial, options) {
   form.addEventListener("input", clearInvalid);
   return {
     form,
+    progress: wizard ? progress : undefined,
     payload,
     prefill,
     resetForm,
@@ -1410,6 +1523,20 @@ const fieldValues = {
   },
 };
 
+function readableSpec(value) {
+  return value
+    .replace(/<\/?(?:h[1-6]|p|ul|ol|li|br)\b[^>]*>/giu, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+}
+
 function appendPreviewValue(make, pill, name, value) {
   if (
     ["spec", "desc"].includes(name) &&
@@ -1417,17 +1544,7 @@ function appendPreviewValue(make, pill, name, value) {
     /<(?:h\d|p|ul|li)\b/iu.test(value)
   ) {
     // 仅转换应用生成的排版标记。保留完整写入原文可供核对，任何内容都不作为 DOM 解析。
-    const readable = value
-      .replace(/<\/?(?:h[1-6]|p|ul|ol|li|br)\b[^>]*>/giu, "\n")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join("\n")
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">")
-      .replaceAll("&quot;", '"')
-      .replaceAll("&#39;", "'")
-      .replaceAll("&amp;", "&");
+    const readable = readableSpec(value);
     const raw = make("details");
     raw.append(make("summary", "核对写入原文"), make("pre", value));
     const block = make("div", "", "preview-spec");
@@ -1459,7 +1576,127 @@ function list(make, tag, entries) {
   return node;
 }
 
-function previewBody(make, output, plan, showHeading, input) {
+// 只在预览摘要里翻译模板生成的来源标签，逐字段展开仍可核对原文。
+function storySummary(spec) {
+  const start = spec.lastIndexOf("<h3>来源</h3>");
+  if (start < 0) return readableSpec(spec);
+  let source = spec
+    .slice(start)
+    .replace("<li>来源：user</li>", "<li>来源：用户反馈</li>");
+  for (const [id, label] of channels)
+    source = source.replace(
+      "<li>渠道：" + id + "</li>",
+      "<li>渠道：" + label + "</li>",
+    );
+  return readableSpec(spec.slice(0, start) + source);
+}
+
+function storyReview(make, output, steps, catalog) {
+  const modules = catalogEntries(catalog);
+  for (const { action, fields } of steps) {
+    if (!action.startsWith("story.create")) continue;
+    const card = make("article", "", "neon-review");
+    const entry = modules.find(
+      ({ key }) => key === fields.product?.value + ":" + fields.module?.value,
+    );
+    if (fields.title) card.append(make("strong", display(fields.title.value)));
+    const labels = [
+      entry
+        ? entry.product.name + " / " + entry.module.path
+        : [
+            fields.product && "产品 #" + fields.product.value,
+            fields.module && "模块 #" + fields.module.value,
+          ]
+            .filter(Boolean)
+            .join(" / "),
+      fieldValues.category[fields.category?.value],
+      fields.assignedTo &&
+        "初始指派 " +
+          fields.assignedTo.value +
+          "（" +
+          origins[fields.assignedTo.origin] +
+          "）",
+      fields.plan && "计划 #" + fields.plan.value,
+    ].filter(Boolean);
+    if (labels.length)
+      card.append(make("p", labels.join(" · "), "neon-review-meta"));
+    if (typeof fields.spec?.value === "string") {
+      // 摘要只省略末尾机器标记，逐字段预览保留完整原文。
+      const text = storySummary(fields.spec.value).replace(
+        /\n?\[bzt:v1 [^\]\r\n]+\]$/u,
+        "",
+      );
+      if (text) card.append(make("p", text));
+    }
+    if (fields.verify)
+      card.append(
+        make("b", "验收条件"),
+        make("p", display(fields.verify.value)),
+      );
+    output.append(card);
+  }
+  const trace = make("div", "", "neon-review-trace");
+  trace.append(
+    make(
+      "span",
+      steps.map((step) => actions[step.action] ?? step.action).join(" → "),
+    ),
+  );
+  for (const { fields } of steps)
+    if (fields.notify)
+      trace.append(
+        make("strong", "企微群提醒 · " + display(fields.notify.value)),
+      );
+  output.append(trace);
+}
+
+function taskReview(make, output, preview) {
+  for (const { action, fields } of preview.steps) {
+    if (action !== "task.create") continue;
+    const card = make("article", "", "neon-review");
+    const account = fields.assignedTo.value;
+    const person =
+      preview.affects.find((entry) => entry.startsWith(account + " ")) ??
+      account;
+    const withOrigin = (field, value = display(field.value)) =>
+      value + "（" + origins[field.origin] + "）";
+    card.append(
+      make("strong", display(fields.name.value)),
+      make(
+        "p",
+        [
+          "需求 #" + fields.story.value,
+          "执行 #" + fields.execution.value,
+          "企微群提醒 · " + display(fields.notify.value),
+        ].join(" · "),
+        "neon-review-meta",
+      ),
+      make(
+        "p",
+        [
+          "负责人 " + withOrigin(fields.assignedTo, person),
+          fields.estStarted && "开始 " + withOrigin(fields.estStarted),
+          fields.deadline && "截止 " + withOrigin(fields.deadline),
+          fields.estimate && "预计工时 " + withOrigin(fields.estimate),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+    output.append(card);
+  }
+}
+
+function previewBody(
+  make,
+  output,
+  plan,
+  showHeading,
+  input,
+  modal,
+  tool,
+  catalog,
+) {
   if (showHeading) output.append(make("h2", "操作预览"));
   const summary = make("div", "", "bzt-alert tone-info");
   const summaryBody = make("div");
@@ -1479,8 +1716,55 @@ function previewBody(make, output, plan, showHeading, input) {
   summary.append(summaryBody);
   adorn(summary, "Info", 16);
   output.append(summary);
+  if (modal && input?.mode === "from_design") {
+    // 新需求创建时先指派维护人，移交接收人以最终的指派步骤为准。
+    const receiver = plan.preview.steps.find(
+      (step) => step.action === "story.assign",
+    )?.fields.assignedTo?.value;
+    const handoff = make("div", "", "neon-handoff");
+    handoff.append(make("span", `原设计需求 #${input.storyId}`));
+    if (receiver) {
+      const named = plan.preview.affects.find((value) =>
+        value.startsWith(receiver + " "),
+      );
+      handoff.append(make("strong", "研发接收人 " + (named ?? receiver)));
+    }
+    output.append(handoff);
+  }
+  let content = output;
+  const reviewStory =
+    modal &&
+    (tool === "create_story" || tool === "handoff_story") &&
+    plan.preview.steps.some(({ action }) => action.startsWith("story.create"));
+  // 子任务和其他操作可能使用不同字段。只有标准接收拆解才收起逐字段预览。
+  const reviewTasks =
+    modal &&
+    tool === "decompose_stories" &&
+    plan.preview.steps.some(({ action }) => action === "task.create") &&
+    plan.preview.steps.every(
+      ({ action, fields }) =>
+        action === "story.linkExecution" ||
+        (action === "task.create" &&
+          fields.story &&
+          fields.execution &&
+          fields.name &&
+          fields.assignedTo &&
+          fields.notify),
+    );
+  if (reviewStory || reviewTasks) {
+    if (reviewStory) storyReview(make, output, plan.preview.steps, catalog);
+    else taskReview(make, output, plan.preview);
+    content = make("details", "", "neon-write-details");
+    content.append(
+      make(
+        "summary",
+        "逐项核对写入内容与字段来源（" + plan.preview.steps.length + " 步）",
+      ),
+    );
+    output.append(content);
+  }
   if (plan.opId && showHeading)
-    output.append(
+    content.append(
       make("p", `${plan.level} · 操作编号 ${plan.opId}`, "invariant-note"),
     );
   const steps = make("ol", "", "preview-steps-list");
@@ -1522,17 +1806,22 @@ function previewBody(make, output, plan, showHeading, input) {
     if (fields.childElementCount !== 0) item.append(fields);
     steps.append(item);
   }
-  if (plan.preview.steps.length) output.append(steps);
+  if (plan.preview.steps.length) content.append(steps);
   if (plan.warnings.length) {
     const warnings = make("div", "", "bzt-alert tone-warn");
     const body = make("div");
+    const notices = new Map();
+    for (const { code, message } of plan.warnings) {
+      const label = /^R\d+$/u.test(code) ? code + " " + message : message;
+      notices.set(label, (notices.get(label) ?? 0) + 1);
+    }
     body.append(
       make("strong", "操作提示"),
       list(
         make,
         "ul",
-        plan.warnings.map(({ code, message }) =>
-          /^R\d+$/u.test(code) ? `${code} ${message}` : message,
+        Array.from(notices, ([label, count]) =>
+          count > 1 ? label + "（" + count + " 条）" : label,
         ),
       ),
     );
@@ -1631,6 +1920,15 @@ export function renderWrite(
   options = {},
 ) {
   if (!Object.hasOwn(forms, tool)) return;
+  const modal = options.modal;
+  if (modal && tool === "create_story")
+    options = {
+      ...options,
+      intakePage: true,
+      scrollToTop: () => {
+        container.scrollTop = 0;
+      },
+    };
   function make(tag, text, className) {
     const node = container.ownerDocument.createElement(tag);
     if (text) node.textContent = text;
@@ -1638,9 +1936,14 @@ export function renderWrite(
     return node;
   }
   const page = options.intakePage || tool === "import_stories";
-  const view = make("div", "", page ? "daily-write-view" : "view-results");
+  const view = make(
+    "div",
+    "",
+    modal ? "neon-write" : page ? "daily-write-view" : "view-results",
+  );
   const {
     form,
+    progress,
     payload,
     prefill,
     resetForm,
@@ -1656,7 +1959,8 @@ export function renderWrite(
   const inline = make("section", "", "daily-write-inline");
   inline.hidden = true;
   const dialog = make("dialog", "", "write-modal daily-write-dialog");
-  const usesDialog = !options.inModal && typeof dialog.showModal === "function";
+  const usesDialog =
+    !modal && !options.inModal && typeof dialog.showModal === "function";
   const title = make("h3");
   const opIdChip = make("span", "", "bzt-badge mono");
   opIdChip.hidden = true;
@@ -1679,7 +1983,9 @@ export function renderWrite(
     if (current() && attempt?.acted && !dialog.open) openDialog("操作回执");
   });
   dialog.append(head, detail, foot);
-  view.append(form, inline);
+  if (progress) view.append(progress);
+  if (modal) view.append(inline, form);
+  else view.append(form, inline);
   if (usesDialog) view.append(reopen, dialog);
   let output = inline;
   container.replaceChildren(view);
@@ -1752,7 +2058,8 @@ export function renderWrite(
     output.setAttribute("aria-label", label);
     output.tabIndex = -1;
     output.focus?.({ preventScroll: true });
-    output.scrollIntoView?.({ block: "start" });
+    if (modal) container.scrollTop = 0;
+    else output.scrollIntoView?.({ block: "start" });
   }
 
   function showError(error, fallback) {
@@ -1804,6 +2111,11 @@ export function renderWrite(
     finishPreview = undefined;
     clearTimeout(timer);
     attempt = undefined;
+    if (modal) {
+      form.hidden = false;
+      if (progress) progress.hidden = false;
+      container.scrollTop = 0;
+    }
     if (output === detail) {
       output = inline;
       detail.replaceChildren();
@@ -1867,6 +2179,7 @@ export function renderWrite(
       return;
     }
     busy = true;
+    if (modal) form.hidden = true;
     setLocked(true);
     if (!usesDialog) {
       inline.hidden = false;
@@ -1894,16 +2207,32 @@ export function renderWrite(
       openDialog("操作前预览确认", plan);
       show();
       output.hidden = false;
-      previewBody(make, output, plan, output === inline, input);
+      previewBody(
+        make,
+        output,
+        plan,
+        output === inline,
+        input,
+        modal,
+        tool,
+        options.intakeCatalog,
+      );
       revealResult("操作预览");
       if (
         !plan.opId ||
         plan.preview.steps.length === 0 ||
         plan.level === "W0" ||
         plan.level === "W3"
-      )
+      ) {
+        if (modal) {
+          const controls = make("div", "", "write-confirm-controls");
+          controls.append(editButton());
+          output.append(controls);
+        }
         return;
+      }
       attempt = {
+        input,
         opId: plan.opId,
         expires: Date.parse(plan.expiresAt),
         ready:
@@ -1934,6 +2263,17 @@ export function renderWrite(
         if (invalidIntakeField) markInvalid(invalidIntakeField);
       }
     }
+  }
+
+  function editButton() {
+    const edit = make("button", "返回修改", "btn-secondary");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      if (!current() || busy || !edit.isConnected || attempt?.acted) return;
+      reset();
+      (progress || form).focus?.({ preventScroll: true });
+    });
+    return edit;
   }
 
   function confirmControls(
@@ -1971,16 +2311,19 @@ export function renderWrite(
       update();
       if (!button.disabled) await onConfirm();
     });
-    controls.append(check, button);
+    controls.append(check);
+    if (modal && !entry.acted) controls.append(editButton());
+    controls.append(button);
     return { controls, update };
   }
 
   function showConfirmation(entry) {
+    if (progress) progress.hidden = false;
     const hold = make("p", "", "invariant-note");
     hold.setAttribute("role", "status");
     const { controls, update } = confirmControls(
       entry,
-      "确认执行",
+      modal && tool === "handoff_story" ? "确认移交" : "确认执行",
       () => execute(entry),
       () => Date.now() >= entry.ready && Date.now() < entry.expires,
     );
@@ -2036,7 +2379,14 @@ export function renderWrite(
       if (resume) renderReceipt(entry, error);
       else {
         showError(error);
-        previewBody(make, output, entry.plan, output === inline);
+        previewBody(
+          make,
+          output,
+          entry.plan,
+          output === inline,
+          entry.input,
+          modal,
+        );
         showConfirmation(entry);
       }
       return;
@@ -2072,7 +2422,14 @@ export function renderWrite(
         if (output === detail && !dialog.open) reset(undefined, error);
         else {
           showError(error, "请重新核对预览并等待确认。");
-          previewBody(make, output, entry.plan, output === inline);
+          previewBody(
+            make,
+            output,
+            entry.plan,
+            output === inline,
+            entry.input,
+            modal,
+          );
           showConfirmation(entry);
         }
       } else {
@@ -2125,6 +2482,11 @@ export function renderWrite(
   }
 
   function receiptHeading(entry) {
+    if (modal) {
+      form.hidden = true;
+      if (progress) progress.hidden = true;
+      container.scrollTop = 0;
+    }
     output.hidden = false;
     if (output === detail) {
       const level = entry.plan?.level;
@@ -2170,6 +2532,18 @@ export function renderWrite(
       if (lookup.isConnected) return lookupReceipt(entry);
     });
     buttons.append(lookup);
+    if (receipt?.status === "confirmed" && options.openCreated) {
+      for (const { type, id } of receipt.created) {
+        if (type !== "story") continue;
+        const open = make("button", "查看需求 #" + id, "btn-secondary btn-sm");
+        open.type = "button";
+        open.addEventListener("click", () => {
+          if (current() && !busy && entry === attempt && forgetOperation(entry))
+            options.openCreated(id);
+        });
+        buttons.append(open);
+      }
+    }
     (output === detail ? foot : output).append(buttons);
 
     revealResult("操作回执");
@@ -2201,12 +2575,13 @@ export function renderWrite(
         if (start.isConnected) startNewOperation(entry);
       });
       buttons.append(start);
-      if (options.onClose) {
+      const closeView = options.onClose ?? options.closeModal;
+      if (closeView) {
         const done = make("button", "完成并关闭", "btn-primary btn-sm");
         done.type = "button";
         done.addEventListener("click", () => {
           if (!done.isConnected) return;
-          if (forgetOperation(entry)) options.onClose();
+          if (forgetOperation(entry)) closeView();
         });
         buttons.append(done);
       }

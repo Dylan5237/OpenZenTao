@@ -1,0 +1,305 @@
+/* 只有外层弹窗正文滚动，避免长文本和补充信息被旧工作台的定高区域截断。 */
+.neon-write {
+  --form-gutter: 24px;
+  flex: none;
+  min-width: 0;
+  padding: 20px var(--form-gutter) 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+.neon-write .write-form,
+.neon-write .write-form .write-fieldset,
+.neon-write .daily-write-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow: visible;
+  margin: 0;
+}
+.neon-write .intake-progress {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 17px;
+  font-size: 12.5px;
+}
+.neon-write .intake-progress li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.neon-write .intake-progress li:not(:last-child) {
+  flex: 1 0 auto;
+}
+.neon-write .intake-progress li:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: var(--border-strong);
+}
+.neon-write .intake-progress li > :first-child {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  font-size: 11px;
+  font-weight: 700;
+}
+.neon-write .intake-progress [aria-current="step"] {
+  color: var(--accent);
+}
+.neon-write .intake-progress [aria-current="step"] > :first-child {
+  background: var(--accent);
+  color: white;
+}
+.neon-write .intake-progress .is-done {
+  color: var(--success);
+}
+.neon-write .intake-progress li.is-done > :first-child,
+.neon-write .intake-progress li.is-done:not(:last-child)::after {
+  background: var(--success);
+  color: white;
+}
+.neon-source-picker {
+  font-size: 13px;
+  min-width: 0;
+}
+.neon-source-picker summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.neon-source-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.neon-source-picker .intake-req-list {
+  height: auto;
+  max-height: min(35vh, 270px);
+  overflow: auto;
+  padding: 0;
+}
+.neon-source-picker .daily-intake-feedback:empty {
+  display: none;
+}
+
+.neon-write .neon-scenarios {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.neon-write .neon-scenarios > strong,
+.neon-write .form-grid > .form-footer-note {
+  grid-column: 1 / -1;
+}
+.neon-write .neon-scenario {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  height: auto;
+  padding: 11px 13px;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.5;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+.neon-write .neon-scenario:hover {
+  background: var(--bg-subtle);
+}
+.neon-write .neon-scenario[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.neon-write .neon-scenario > span {
+  flex: 1;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+}
+.neon-write .neon-scenario small {
+  margin-top: 2px;
+  padding: 2px 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  font-size: 10.5px;
+}
+.neon-write .write-form .form-grid {
+  gap: 15px 14px;
+}
+.neon-write .neon-intake-context {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border-radius: 8px;
+}
+.neon-write
+  :is(
+    .bzt-field,
+    .bzt-input,
+    .seg-tab,
+    .daily-intake-override,
+    details,
+    .preview-field-pill > *
+  ) {
+  min-width: 0;
+  max-width: 100%;
+}
+.neon-write .bzt-field > span {
+  font-size: 13px;
+}
+.neon-write .write-form .bzt-input:is(input, select, textarea) {
+  min-height: 36px;
+  font-size: 13.5px;
+  scroll-margin-block: 12px 100px;
+}
+.neon-write .write-form textarea.bzt-input {
+  min-height: 90px;
+  max-height: 220px;
+  line-height: 1.65;
+}
+.neon-write .write-form .seg-tab {
+  white-space: normal;
+}
+.neon-write .daily-write-inline {
+  gap: 12px;
+}
+.neon-write .daily-write-inline:has(+ form:not([hidden])) {
+  margin-bottom: 14px;
+}
+.neon-write .daily-write-inline h2 {
+  font-size: 16px;
+}
+.neon-write .neon-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-block: 1px solid var(--border-hairline);
+}
+.neon-review {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+.neon-review > strong {
+  font-size: 15px;
+}
+.neon-review p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.neon-review .neon-review-meta,
+.neon-review-trace {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.neon-review-trace {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.neon-write-details {
+  min-width: 0;
+}
+.neon-write-details summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.neon-write-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.neon-write .preview-step-card {
+  background: var(--bg-surface);
+  padding: 12px;
+}
+.neon-write .preview-fields-wrap {
+  gap: 6px 16px;
+}
+.neon-write .preview-field-pill:has(.preview-spec),
+.neon-write .preview-field-pill:has(strong):only-child {
+  flex-basis: 100%;
+}
+.neon-write .preview-field-pill strong {
+  white-space: pre-wrap;
+}
+.neon-write
+  :is(
+    .form-footer-bar,
+    .filter-actions,
+    .write-confirm-controls,
+    .daily-write-inline > .row-actions:last-child
+  ) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  gap: 10px;
+  margin-inline: calc(-1 * var(--form-gutter));
+  padding: 14px var(--form-gutter);
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.neon-write .write-confirm-controls .check-label {
+  margin-right: auto;
+}
+.neon-write :is(.btn-primary, .btn-secondary, .btn-danger) {
+  min-height: 34px;
+}
+@media (max-width: 620px) {
+  .neon-write {
+    --form-gutter: 16px;
+    padding-top: 16px;
+  }
+  .neon-write .write-form .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .neon-write .neon-scenario {
+    padding: 10px 9px;
+    font-size: 12px;
+  }
+  .neon-write .intake-progress {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .neon-write .intake-progress li {
+    flex-direction: column;
+    text-align: center;
+  }
+  .neon-write .intake-progress li::after {
+    display: none;
+  }
+  .neon-write .write-confirm-controls .check-label {
+    flex-basis: 100%;
+  }
+}

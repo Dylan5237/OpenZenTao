@@ -6,8 +6,30 @@ import {
   openConfirmModal,
   openDrawer,
   renderWecomMessagePreview,
+  productNameOf,
   scopeSummaryText,
 } from "./notification-admin-shared.js";
+
+import { createSimulation } from "./notification-admin-overview.js";
+
+const scenes = [
+  [
+    "每日任务汇总",
+    "按生效时间汇总逾期、今日到期和临期任务。人员或项目覆盖规则可能改变汇总安排。",
+  ],
+  [
+    "关键节点提醒",
+    "新获指派、首次逾期、今日到期按各自开关判定。新指派首次扫描只建基线，临期任务仅进入每日汇总。",
+  ],
+  [
+    "主管改期通知",
+    "改期回读成功后，按主管规则与授权核对接收人。改期成功和通知送达分别记录，主管范围不授予业务查看权。",
+  ],
+  [
+    "Bug 受理提醒",
+    "仅当新增 Bug 的原始反馈人唯一匹配且具备最小披露授权时，才可进入候选。历史 Bug 建立基线后静默。",
+  ],
+];
 
 const groups = [
   [
@@ -485,6 +507,13 @@ export async function renderPolicyPage(container, ctx) {
   const scopes = el("section", { class: "na-card" });
   const issues = el("section", { class: "na-card", hidden: true });
   const previews = el("section", { class: "na-card" });
+  let scene = 0;
+  const grants = new Map((ctx.state.grants ?? []).map((g) => [g.account, g]));
+  let account =
+    ctx.initial?.account ??
+    grants.keys().next().value ??
+    ctx.catalog.users?.[0]?.account;
+  const { simulate, simulationResult } = createSimulation(ctx);
   const reset = button("还原为当前生效配置", () => {
     draftPolicy = structuredClone(saved);
     result = { conflicts: savedConflicts };
@@ -506,26 +535,52 @@ export async function renderPolicyPage(container, ctx) {
       preview = result = response;
       blocked = false;
       drawResults();
-      status.textContent = "已更新预览。";
+      status.textContent =
+        scene === 0
+          ? "已更新预览。"
+          : "已校验任务策略，切换至「每日任务汇总」查看成员汇总卡片。";
     }),
   );
   const saveButton = button(
     "保存并启用",
-    () => run(() => save(draftPolicy), true),
+    () =>
+      openConfirmModal({
+        title: draftPolicy.enabled
+          ? "保存并启用任务通知？"
+          : "保存并停用任务通知？",
+        description:
+          "将修改实际生效的任务策略。启用后，服务端会按当前投递模式和接收授权处理通知。",
+        confirmLabel: "确认保存",
+        onConfirm: () => run(() => save(draftPolicy), true),
+      }),
     true,
   );
   const page = el(
     "div",
     { class: "na-page" },
-    el("header", { class: "na-head" }, el("h1", null, "通知策略"), dirtyBadge),
-    el("div", { class: "na-actions" }, reset, previewButton, saveButton),
-    status,
-    errors,
+    el("div", { class: "na-policy-grid" }, globalCard, previews),
+    el(
+      "section",
+      { class: "na-card" },
+      el(
+        "div",
+        { class: "na-head" },
+        dirtyBadge,
+        el("div", { class: "na-actions" }, reset, simulate, saveButton),
+      ),
+      el(
+        "p",
+        { class: "na-muted" },
+        "预览使用当前草稿。安全试跑读取已保存规则，即使停用也可能模拟，不发送企微消息。保存只修改任务策略。",
+      ),
+      status,
+      errors,
+      simulationResult,
+    ),
     issues,
-    globalCard,
     scopes,
-    previews,
   );
+  simulate.className = "btn-secondary";
   container.replaceChildren(page);
 
   function syncActions() {
@@ -555,15 +610,235 @@ export async function renderPolicyPage(container, ctx) {
         edited();
       },
     });
+    const fields = controlsFor(draftPolicy.global, null, edited);
     globalCard.replaceChildren(
-      el(
-        "div",
-        { class: "na-head" },
-        el("h2", null, "全局默认"),
-        el("label", null, enabled, " 启用任务通知"),
-      ),
-      ...controlsFor(draftPolicy.global, null, edited),
+      ...[
+        el(
+          "div",
+          { class: "na-head" },
+          el("h2", null, "1. 提醒场景与时间配置"),
+          el("label", null, enabled, " 启用任务通知"),
+        ),
+        el(
+          "div",
+          { class: "na-scenes" },
+          scenes.map(([label], index) =>
+            el(
+              "button",
+              {
+                type: "button",
+                "aria-pressed": index === scene,
+                onclick: () => {
+                  if (scene === index || !globalCard.reportValidity()) return;
+                  scene = index;
+                  drawGlobal();
+                  drawResults();
+                  globalCard.querySelector('[aria-pressed="true"]')?.focus();
+                },
+              },
+              label,
+            ),
+          ),
+        ),
+        el("p", { class: "na-muted" }, scenes[scene][1]),
+        scene === 2
+          ? button("配置主管规则与模拟命中", () =>
+              ctx.navigatePage("notify-scopes"),
+            )
+          : null,
+        scene === 3
+          ? button("查看 Bug 基线与受理记录", () =>
+              ctx.navigatePage("notify-bugs"),
+            )
+          : null,
+        ...fields.map((field, index) => {
+          field.hidden = index === 2 ? scene > 1 : index !== scene;
+          return field;
+        }),
+      ].filter(Boolean),
     );
+  }
+
+  function memberPreview() {
+    const accounts = new Set([
+      ...grants.keys(),
+      ...(ctx.catalog.users ?? []).map((row) => row.account),
+      ...(preview?.digest ?? []).map((row) => row.account),
+    ]);
+    if (!accounts.has(account)) account = accounts.values().next().value;
+    const select = el(
+      "select",
+      {
+        class: "bzt-input",
+        "aria-label": "预览成员",
+        onchange: (event) => {
+          account = event.target.value;
+          drawResults();
+          previews.querySelector("select")?.focus();
+        },
+      },
+      Array.from(accounts, (key) =>
+        el(
+          "option",
+          { value: key, selected: key === account },
+          grants.get(key)?.principalType === "wecom_only"
+            ? grants.get(key).displayName + "（纯企微）"
+            : nameOf(key),
+        ),
+      ),
+    );
+    if (!account)
+      return {
+        node: el("p", { class: "na-muted" }, "未读取到可预览成员。"),
+        reason: "empty",
+      };
+    const grant = grants.get(account);
+    const pilot = ctx.state.pilotScope;
+    const outside = pilot?.enabled && !pilot.accounts.includes(account);
+    const ids =
+      grant?.allowedProducts === "*"
+        ? pilot?.enabled
+          ? pilot.products
+          : "*"
+        : (grant?.allowedProducts ?? []).filter(
+            (id) => !pilot?.enabled || pilot.products.includes(id),
+          );
+    const scope =
+      ids === "*"
+        ? "全部纳管产品"
+        : ids.map((id) => productNameOf(id, ctx.catalog)).join("、") ||
+          "无交集";
+    const authorized =
+      scene === 3
+        ? grant?.bugNotifyAuthorized && grant.bugMinimalDisclosureApproved
+        : scene === 2
+          ? grant?.managerNotifyAuthorized
+          : grant?.taskNotifyAuthorized;
+    const rules = (ctx.state.managerScopes ?? []).filter(
+      (r) => r.enabled && !r.revokedAt && r.managerAccount === account,
+    );
+    const user = ctx.catalog.users?.find((row) => row.account === account);
+    function rangeWarning() {
+      if (outside) return "不在试点成员范围";
+      if (!grant) return "未读取到接收授权";
+      if (grant.principalType === "wecom_only") {
+        if (scene !== 3) return "纯企微成员仅支持 Bug 提醒";
+      } else {
+        if (!user) return "未读取到在职状态";
+        if (user.deleted || user.enabled === false) return "成员已停用";
+      }
+      if (
+        grant.mappingStatus !== "approved" ||
+        grant.matchState !== "matched" ||
+        !grant.wecomUserId
+      )
+        return "接收映射未确认";
+      if (!authorized) return "未获当前场景授权";
+      if (!ids.length) return "产品范围无交集";
+      if (scene === 2 && !rules.length) return "未匹配启用的主管规则";
+      if (scene < 2) {
+        if (!draftPolicy.enabled) return "草稿已停用任务通知";
+        if (preview?.digest?.find((row) => row.account === account)?.conflicted)
+          return "策略冲突，已隔离";
+      }
+      return null;
+    }
+    const reason = rangeWarning();
+    const keyEvents = draftPolicy.global.keyEvents ?? {};
+    return {
+      reason,
+      node: el(
+        "div",
+        { class: "na-form" },
+        el("label", { class: "na-field" }, "预览成员", select),
+        el(
+          "div",
+          { class: "na-actions" },
+          badge(reason ?? "已通过授权与范围初筛", reason ? "warn" : "success"),
+          badge(pilot?.enabled ? "试点限制已开启" : "未限制试点范围"),
+        ),
+        el("p", null, "授权与试点产品交集 · ", grant ? scope : "未确认"),
+        ctx.catalog.gaps?.length
+          ? el(
+              "p",
+              { class: "na-muted" },
+              "目录存在读取缺口，请在运行概览核对范围。",
+            )
+          : null,
+        scene === 0 && !preview && !reason
+          ? el(
+              "div",
+              { class: "na-wecom-bubble" },
+              el("strong", null, "任务汇总 · 全局规则示例"),
+              el(
+                "p",
+                null,
+                draftPolicy.global.workdaysOnly ? "每个工作日 " : "每天 ",
+                draftPolicy.global.digestRunAt,
+                " 汇总逾期和今日到期任务",
+                draftPolicy.global.dueSoonWorkdays > 0
+                  ? "，并纳入未来 " +
+                      draftPolicy.global.dueSoonWorkdays +
+                      " 个工作日内到期的任务。"
+                  : "。",
+              ),
+              el(
+                "p",
+                null,
+                "静默时段 ",
+                valueText("quietHours", draftPolicy.global.quietHours),
+              ),
+            )
+          : null,
+        scene === 2
+          ? el(
+              "p",
+              null,
+              "主管授权 · ",
+              authorized ? "已授权" : "未授权",
+              " ｜ 生效规则 ",
+              rules.length,
+              " 条",
+            )
+          : null,
+        scene === 1
+          ? el(
+              "p",
+              null,
+              "全局开关 · ",
+              groups[1][1]
+                .slice(0, 3)
+                .map(
+                  ([field, label]) =>
+                    label + (keyEvents[field.split(".")[1]] ? "开启" : "关闭"),
+                )
+                .join("、"),
+            )
+          : null,
+        scene > 0 && !reason
+          ? el(
+              "div",
+              { class: "na-wecom-bubble" },
+              el("strong", null, scenes[scene][0], " · 卡片示例"),
+              el(
+                "p",
+                null,
+                [
+                  "",
+                  "任务状态有更新，请前往工作台核对指派和截止时间。",
+                  "所管理的任务已调整截止日期，请核对改期记录。",
+                  "您反馈的 Bug 已受理，请关注后续处理进度。",
+                ][scene],
+              ),
+            )
+          : null,
+        el(
+          "p",
+          { class: "na-muted" },
+          "仅供核对规则与授权。预览不代表实际投递，仍需核对事件、数据可见性与发送模式。",
+        ),
+      ),
+    };
   }
 
   function editOverride(existing) {
@@ -768,79 +1043,106 @@ export async function renderPolicyPage(container, ctx) {
         .flat()
         .filter(Boolean),
     );
+    const member = memberPreview();
     previews.replaceChildren(
       ...[
-        el("h2", null, "员工生效预览"),
-        !preview
+        el(
+          "div",
+          { class: "na-head" },
+          el("h2", null, "2. 消息卡片预览"),
+          previewButton,
+        ),
+        member.node,
+        scene === 0 && !member.reason
+          ? el("h3", null, "员工生效预览 · 任务汇总模板")
+          : null,
+        scene === 0 && !member.reason && !preview
           ? el(
               "p",
               { class: "na-muted" },
               "点击「预览生效结果」，核对草稿对每位员工的汇总安排。",
             )
           : null,
-        preview && !draftPolicy.enabled
-          ? el("p", null, "草稿当前停用通知，以下为配置与消息模板预览。")
-          : null,
-        preview && !preview.digest?.length
+        scene === 0 &&
+        !member.reason &&
+        preview &&
+        !preview.digest?.some((row) => row.account === account)
           ? el("p", { class: "na-muted" }, "服务端未返回员工预览。")
           : null,
         el(
           "div",
           { class: "na-card-grid" },
-          (preview?.digest ?? []).map((row) => {
-            const counts = row.segments ?? {};
-            return el(
-              "article",
-              { class: "na-card" },
-              el("h3", null, nameOf(row.account)),
-              row.conflicted === true
-                ? el(
-                    "div",
-                    { role: "alert" },
-                    badge("策略冲突 · 该员工通知已隔离", "danger"),
-                    el(
-                      "ul",
-                      null,
-                      (row.conflictReasons ?? []).map((reason) =>
-                        el("li", null, reason),
-                      ),
-                    ),
-                    (row.conflictValues ?? []).map(({ field, values }) =>
-                      conflictValues(field, values),
-                    ),
-                  )
-                : [
-                    el(
-                      "p",
-                      null,
-                      "汇总 ",
-                      row.digestRunAt ?? "—",
-                      " · 静默 ",
-                      valueText("quietHours", row.quietHours),
-                    ),
-                    el(
-                      "p",
-                      { class: "na-chip-list" },
-                      [
-                        ["已逾期", counts.overdue],
-                        ["今日到期", counts.due_today],
-                        ["即将到期", counts.due_soon],
-                      ].map(([label, count]) =>
-                        badge(
-                          label +
-                            " " +
-                            (Array.isArray(count)
-                              ? count.length
-                              : (count ?? "—")),
+          (preview?.digest ?? [])
+            .filter(
+              (row) =>
+                scene === 0 &&
+                row.account === account &&
+                (!member.reason || row.conflicted),
+            )
+            .map((row) => {
+              const counts = row.segments ?? {};
+              return el(
+                "article",
+                { class: "na-card" },
+                el("h3", null, nameOf(row.account)),
+                row.conflicted === true
+                  ? el(
+                      "div",
+                      { role: "alert" },
+                      badge("策略冲突 · 该员工通知已隔离", "danger"),
+                      el(
+                        "ul",
+                        null,
+                        (row.conflictReasons ?? []).map((reason) =>
+                          el("li", null, reason),
                         ),
                       ),
-                    ),
-                    renderWecomMessagePreview(
-                      row.message ?? row.previewMessage,
-                    ),
-                  ],
-            );
-          }),
+                      (row.conflictValues ?? []).map(({ field, values }) =>
+                        conflictValues(field, values),
+                      ),
+                    )
+                  : [
+                      el(
+                        "p",
+                        null,
+                        "汇总 ",
+                        row.digestRunAt ?? "—",
+                        " · 静默 ",
+                        valueText("quietHours", row.quietHours),
+                      ),
+                      el(
+                        "p",
+                        { class: "na-chip-list" },
+                        [
+                          ["已逾期", counts.overdue],
+                          ["今日到期", counts.due_today],
+                          ["即将到期", counts.due_soon],
+                        ].map(([label, count]) =>
+                          badge(
+                            label +
+                              " " +
+                              (Array.isArray(count)
+                                ? count.length
+                                : (count ?? "—")),
+                          ),
+                        ),
+                      ),
+                      row.emptyDigestBehavior === "skip" &&
+                      row.segments &&
+                      Object.values(row.segments).every(
+                        (ids) => Array.isArray(ids) && ids.length === 0,
+                      )
+                        ? el(
+                            "p",
+                            { class: "na-muted" },
+                            "当前没有需汇总的任务，按设置跳过。",
+                          )
+                        : renderWecomMessagePreview(
+                            row.message ?? row.previewMessage,
+                          ),
+                    ],
+              );
+            }),
         ),
       ].filter(Boolean),
     );

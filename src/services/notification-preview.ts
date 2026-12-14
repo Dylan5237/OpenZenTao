@@ -40,6 +40,7 @@ import {
 interface PreviewOptions {
   readonly bug: BugLifecycleNotifyConfig;
   readonly admin: boolean;
+  readonly tasksOnly?: boolean;
   readonly pilotAccount: boolean;
   readonly taskDiscoveryAllowed: boolean;
   readonly grant?: RecipientGrant;
@@ -377,7 +378,7 @@ async function previewPersonalBugs(
     previewMessage: ReturnType<typeof buildBugAcceptedMessage>;
   }[] = [];
   const grantedProducts =
-    bug.mode === "off"
+    options.tasksOnly || bug.mode === "off"
       ? []
       : bug.products.filter(
           (id) =>

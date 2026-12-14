@@ -897,6 +897,17 @@ it("设计组试点个人任务预览与派发同按接收授权的产品范围"
   f.fake.tasks.set(35, { ...deadlineTask(35, 8), assignedTo: "alice" });
   const preview = await f.preview(await f.login("alice"));
   expect(preview.taskDeadline.items.map(({ id }) => id)).toEqual([31]);
+  const policy = await f.admin(await f.login("admin"), "policy/preview", {
+    policy: { enabled: true },
+  });
+  expect(policy).toMatchObject({
+    digest: expect.arrayContaining([
+      expect.objectContaining({
+        account: "alice",
+        segments: { overdue: [], due_today: [31], due_soon: [] },
+      }),
+    ]),
+  });
   await f.tick();
   expect(f.sent).toEqual([
     {

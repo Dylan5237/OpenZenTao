@@ -3,10 +3,11 @@ import {
   createMeridianShell,
   managementSectionsFor,
   notificationAdminSections,
+  workGroup,
 } from "./meridian-shell.js";
 import { beginSkeleton, skeletonBlock } from "./skeleton.js";
 import { querySkeleton, roleOptionsSkeleton } from "./portal-skeleton.js";
-import { renderPersonalHome } from "./personal-home.js";
+import { renderPersonalHome, renderAgenda } from "./personal-home.js";
 import { sectionsFor as prototypeSections } from "./review-page.js";
 
 // 入口来自会话中的一项完整授权。禁止将甲职责的功能与乙职责的产品范围拼接。
@@ -90,6 +91,12 @@ export function accountSections(identity) {
         .map((r) => candidates.find((s) => s.roleId === r))
         .find(Boolean) ?? candidates[0];
     result.push(id === "home" ? { ...section, label: "首页" } : section);
+    if (
+      id === "home" &&
+      section.roleId !== "FB" &&
+      section.role.actions.includes("get_my_work")
+    )
+      result.push({ ...section, id: "agenda", label: "我的日程" });
   }
   return result;
 }
@@ -1093,13 +1100,18 @@ export function createPortalSession(send = fetch) {
       return {
         signal,
         current,
-        notificationAdmin: initial?.notificationAdmin === true,
-        async preview() {
+        notificationAdmin: false,
+        async preview(view = "personal") {
           if (!current()) throw new StalePortalRequest();
-          const result = await requestJson(send, "/api/notifications/preview", {
-            csrfToken: initial.csrfToken,
-            signal,
-          });
+          const result = await requestJson(
+            send,
+            "/api/notifications/preview?view=" +
+              (view === "home" ? "home" : "personal"),
+            {
+              csrfToken: initial.csrfToken,
+              signal,
+            },
+          );
           if (!current()) throw new StalePortalRequest();
           return result;
         },
@@ -1243,8 +1255,10 @@ function mountPortal(
     renderRead,
     renderWrite,
     renderWorkbench,
-    renderIntake,
     renderStories,
+    renderCoordination,
+    renderIntakeSources,
+    renderLocalDraft,
     renderStoryDrawer,
     renderSchedule,
     renderReleaseRisks,
@@ -1357,9 +1371,10 @@ function mountPortal(
     openSection(currentSection, {
       ...filters,
       ...(tab &&
-        !workspace.querySelector(
-          ".management-tab-body, .daily-story-results",
-        ) && { tab }),
+        (currentSection === "release-risks" ||
+          !workspace.querySelector(
+            ".management-tab-body, .daily-story-results",
+          )) && { tab }),
     });
     loadBadges();
   }
@@ -1371,6 +1386,7 @@ function mountPortal(
     if (toolbarDataGroup)
       toolbarDataGroup.hidden =
         notificationSectionIds.has(currentSection) ||
+        currentSection === "notifications-preview" ||
         (reportPeriod.hidden && syncButton.hidden && updateLabel.hidden);
   }
 
@@ -1540,6 +1556,8 @@ function mountPortal(
     viewSavedAt = undefined;
     activity = undefined;
     showDataStatus();
+    byId("section-tabs").replaceChildren();
+    byId("section-tabs").hidden = true;
     workspace.replaceChildren();
   }
 
@@ -1635,7 +1653,10 @@ function mountPortal(
         signedIn && identity.serverMode ? undefined : readSavedSection();
       const restored =
         saved?.id &&
-        (allowedAdminSection(saved.id) ||
+        saved.id !== "intake" &&
+        ((saved.id === "notifications-preview" &&
+          identity.notificationPreview) ||
+          allowedAdminSection(saved.id) ||
           sections.some((s) => s.id === saved.id && s.enabled))
           ? saved
           : sections[0];
@@ -1649,7 +1670,9 @@ function mountPortal(
       openSection(
         allowedAdminSection(requestedAdminSection)
           ? requestedAdminSection
-          : managementSections[0].id,
+          : identity.notificationAdmin
+            ? "notify-policy"
+            : managementSections[0].id,
       );
     } else if (identity.roleSetup) {
       showRoleSetup();
@@ -1685,24 +1708,8 @@ function mountPortal(
   }
 
   function openNotificationPreview() {
-    if (!session.identity?.notificationPreview) return;
-    openOverlay(
-      "我的通知预览",
-      true,
-      async (content, scope) => {
-        content.classList.add("notification-preview-body");
-        const { renderNotificationPreview } =
-          await import("./notification-preview.js");
-        if (scope.current())
-          await renderNotificationPreview(content, {
-            ...scope,
-            openDeadline: session.identity?.taskDeadlineAdjust
-              ? openDeadlineAdjust
-              : undefined,
-          });
-      },
-      { createContext: session.notificationPreviewScope },
-    );
+    if (session.identity?.notificationPreview)
+      openSection("notifications-preview");
   }
 
   let openedDeadlineLocation;
@@ -1756,24 +1763,40 @@ function mountPortal(
     const scope = session.deadlineScope(controller.signal);
     void runView(
       (content, ctx) =>
-        renderTaskDeadline(content, ctx, taskId, {
-          onClose: () => {
-            closeOverlay();
-            finishDeadlineModal();
+        renderTaskDeadline(
+          content,
+          {
+            ...ctx,
+            ownerName: session.identity.displayName || session.identity.account,
+            openStory: session.identity.roles.some((r) =>
+              r.actions.includes("get_story_progress"),
+            )
+              ? (id) => openStory(id)
+              : undefined,
+            onDeadlineChanged: () => {
+              if (ctx.current()) needsSectionRefresh = true;
+            },
           },
-          onAdjusted(receipt) {
-            if (!scope.current()) return;
-            needsSectionRefresh = true;
-            closeOverlay({ readMode: "sync" });
-            finishDeadlineModal();
-            shell.toast(
-              deadlineReceiptMessage(receipt),
-              ["accepted", "simulated"].includes(receipt.notifyState)
-                ? "success"
-                : "warning",
-            );
+          taskId,
+          {
+            onClose: () => {
+              closeOverlay();
+              finishDeadlineModal();
+            },
+            onAdjusted(receipt) {
+              if (!scope.current()) return;
+              needsSectionRefresh = true;
+              closeOverlay({ readMode: "sync" });
+              finishDeadlineModal();
+              shell.toast(
+                deadlineReceiptMessage(receipt),
+                ["accepted", "simulated"].includes(receipt.notifyState)
+                  ? "success"
+                  : "warning",
+              );
+            },
           },
-        }),
+        ),
       body,
       scope,
     );
@@ -2144,12 +2167,11 @@ function mountPortal(
       const shouldRefresh = needsSectionRefresh;
       pendingReturnStory = undefined;
       needsSectionRefresh = false;
-      if (shouldRefresh && session.role) {
-        openSection(currentSection, currentInitial, {
-          readMode,
-          intakeRole:
-            currentSection === "intake" ? currentView?.role?.id : undefined,
-        });
+      if (
+        shouldRefresh &&
+        (session.role || currentSection === "notifications-preview")
+      ) {
+        openSection(currentSection, currentInitial, { readMode });
       }
       if (returnStory && session.role) {
         openStory(returnStory.id, returnStory.tab, returnStory.role);
@@ -2159,7 +2181,7 @@ function mountPortal(
 
   function openOverlay(
     label,
-    drawer,
+    storyDetail,
     render,
     { provideHeader = true, createContext = viewContext } = {},
   ) {
@@ -2168,7 +2190,7 @@ function mountPortal(
     const dialog = make(
       "dialog",
       undefined,
-      drawer ? "bzt-drawer portal-drawer" : "write-modal portal-dialog",
+      storyDetail ? "portal-dialog story-modal" : "write-modal portal-dialog",
     );
     const controller = new AbortController();
     overlay = { dialog, controller };
@@ -2189,28 +2211,16 @@ function mountPortal(
     });
     let content = dialog;
     if (provideHeader) {
-      const head = make(
-        "div",
-        undefined,
-        drawer ? "drawer-head" : "modal-head modal-header",
-      );
+      const head = make("div", undefined, "modal-head modal-header");
       const close = make("button", undefined, "icon-btn-subtle");
       close.setAttribute("aria-label", "关闭");
       close.append(icon("X", 16));
       close.type = "button";
       close.addEventListener("click", closeOverlay);
-      const heading = make(
-        "div",
-        undefined,
-        drawer ? "drawer-head-left" : "modal-head-title",
-      );
+      const heading = make("div", undefined, "modal-head-title");
       heading.append(make("strong", label));
       head.append(heading, close);
-      content = make(
-        "div",
-        undefined,
-        drawer ? "management-drawer-body" : "modal-body",
-      );
+      content = make("div", undefined, "modal-body");
       dialog.append(head, content);
     }
     portal.append(dialog);
@@ -2339,6 +2349,14 @@ function mountPortal(
       },
       month,
       bindHomeSections: shell.bindHomeSections,
+      isCurrentMonth: month === currentMonth(),
+      readNotificationPreview:
+        session.identity.notificationPreview && pageView
+          ? () => session.notificationPreviewScope(signal).preview("home")
+          : undefined,
+      openNotificationPreview: session.identity.notificationPreview
+        ? openNotificationPreview
+        : undefined,
       serverMode: session.identity?.serverMode === true,
       readOnly: Boolean(session.identity?.readOnly),
       account: session.identity.account,
@@ -2451,6 +2469,72 @@ function mountPortal(
     };
   }
 
+  function canReviewHandoffs(entry) {
+    return (
+      session.identity?.serverMode &&
+      (entry.view ?? entry.id) === "workbench" &&
+      ["DS", "DM"].includes(entry.roleId) &&
+      entry.role.actions.includes("query_stories") &&
+      entry.role.actions.includes("get_story_progress")
+    );
+  }
+  function drawSectionTabs(routes, route, initial) {
+    if (!route) return;
+    const group = workGroup(route);
+    if (!["team", "schedule"].includes(group)) return;
+    const related = routes.filter(
+      (entry) => entry.enabled && workGroup(entry) === group,
+    );
+    const design = related.find(canReviewHandoffs);
+    const bar = byId("section-tabs");
+    function addTab(entry, name, tab, active) {
+      const button = make("button", name, "neon-tab");
+      button.type = "button";
+      if (entry.id === route.id && active)
+        button.setAttribute("aria-current", "page");
+      button.onclick = () => openSection(entry.id, tab ? { tab } : {});
+      bar.append(button);
+    }
+    if (design)
+      addTab(design, "交接与评审", "handoffs", initial.tab !== "design-team");
+    for (const entry of related) {
+      if (entry.id === "release-risks") {
+        const hasPlan = entry.role.actions.includes("get_plan_progress");
+        const hasRisks = entry.role.actions.includes("scan_workflow_risks");
+        const risks = initial.tab === "risks" || !hasPlan;
+        const plans =
+          initial.tab === "plans" && ["PM", "PJ"].includes(entry.roleId);
+        if (hasPlan)
+          addTab(
+            entry,
+            ["PM", "PJ"].includes(entry.roleId) ? "版本发布" : "计划与发布",
+            "release",
+            !risks && !plans,
+          );
+        if (hasPlan && ["PM", "PJ"].includes(entry.roleId))
+          addTab(entry, "计划进展", "plans", plans);
+        if (hasRisks) addTab(entry, "阻塞与风险", "risks", risks);
+      } else if (entry === design) {
+        if (entry.roleId === "DM")
+          addTab(
+            entry,
+            "设计分工",
+            "design-team",
+            initial.tab === "design-team",
+          );
+      } else {
+        const name =
+          entry.id === "schedule"
+            ? "团队排期"
+            : entry.id === "workbench"
+              ? (dashboardLabels[entry.roleId] ?? entry.label)
+              : entry.label;
+        addTab(entry, name, undefined, true);
+      }
+    }
+    bar.hidden = bar.childElementCount < 2;
+  }
+
   function openSection(id, initial = {}, { readMode, intakeRole } = {}) {
     if (
       notificationSectionIds.has(id) &&
@@ -2461,13 +2545,16 @@ function mountPortal(
       return;
     }
     const adminPage = notificationSectionIds.has(id);
+    const personalPreview =
+      id === "notifications-preview" &&
+      Boolean(session.identity?.notificationPreview);
     const sections = accountSections(session.identity);
     const route =
       sections.find((section) => section.id === id) ??
       (id === "workbench"
         ? sections.find((section) => section.view === id)
         : undefined);
-    if (!adminPage && !route?.enabled) return;
+    if (!adminPage && !personalPreview && !route?.enabled) return;
     const requested =
       id === "intake" && intakeRole
         ? session.identity.roles.find(
@@ -2475,8 +2562,19 @@ function mountPortal(
           )
         : undefined;
     if (intakeRole && !requested) return;
+    if (id === "intake") {
+      const role = requested ?? route.role;
+      if (session.identity.readOnly) {
+        // 对原有提需职责保留只在本页整理、复制草稿的能力。这里不读取目录或挂载写表单。
+        return openOverlay("起草需求", false, renderLocalDraft, {
+          createContext: (signal) => viewContext(signal, false, role),
+        });
+      }
+      return openTool("create_story", initial, { role });
+    }
     if (route) id = route.id;
-    const changed = currentSection !== id;
+    const changed =
+      currentSection !== id || currentInitial?.tab !== initial.tab;
     discardPage();
     currentSection = id;
     if (changed || (id === "home" && !readMode)) {
@@ -2486,13 +2584,32 @@ function mountPortal(
     currentInitial = initial;
     saveSection(id, initial);
     page = new AbortController();
-    for (const item of nav.querySelectorAll("[data-view]")) {
-      const active = item.dataset.view === id;
-      item.classList.toggle("is-active", active);
-      if (active) item.setAttribute("aria-current", "page");
-      else item.removeAttribute("aria-current");
-    }
     shell.setActiveSection(id);
+    drawSectionTabs(sections, route, initial);
+    if (personalPreview) {
+      showDataStatus();
+      const scope = session.notificationPreviewScope(page.signal);
+      return runView(
+        async (content, context) => {
+          const { renderNotificationPreview } =
+            await import("./notification-preview.js");
+          if (context.current())
+            await renderNotificationPreview(content, {
+              ...context,
+              page: true,
+              openDeadline: session.identity?.taskDeadlineAdjust
+                ? openDeadlineAdjust
+                : undefined,
+              openAdmin: session.identity?.notificationAdmin
+                ? () => openSection("notify-policy")
+                : undefined,
+              reload: openNotificationPreview,
+            });
+        },
+        workspace,
+        scope,
+      );
+    }
     if (adminPage) {
       showDataStatus();
       const adminScope = session.notificationAdminScope(page.signal, {
@@ -2505,6 +2622,9 @@ function mountPortal(
           if (scope.current())
             await renderNotificationAdminPage(content, scope, id, initial, {
               navigatePage: (targetId, opts) => openSection(targetId, opts),
+              openPersonalPreview: session.identity?.notificationPreview
+                ? openNotificationPreview
+                : undefined,
               updateNotifyBadges: (badges) => {
                 if (scope.current()) shell.updateNotifyBadges(badges);
               },
@@ -2519,13 +2639,19 @@ function mountPortal(
     }
     const renderer = {
       home: renderPersonalHome,
-      workbench: (content, ctx) => renderWorkbench(content, ctx, readMode),
-      intake: renderIntake,
+      workbench:
+        canReviewHandoffs(route) &&
+        initial.tab !== "design-team" &&
+        route === sections.find(canReviewHandoffs)
+          ? renderCoordination
+          : (content, ctx) => renderWorkbench(content, ctx, readMode),
+      agenda: renderAgenda,
       stories: renderStories,
       schedule: renderSchedule,
       "release-risks": renderReleaseRisks,
     }[route.view ?? id];
     const ctx = viewContext(page.signal, true, requested ?? route.role);
+    if (id === "release-risks") ctx.flatTeamNavigation = true;
     activityScope = session.scope(page.signal, ctx.role);
     currentView = ctx;
     showDataStatus();
@@ -2548,11 +2674,6 @@ function mountPortal(
       );
       return;
     }
-    // 提需只保留一个带引导的入口，避免从工作入口落入旧版长表单。
-    if (tool === "create_story") {
-      openSection("intake", initial, { intakeRole: targetRole.id });
-      return;
-    }
     const action = reads[tool] ?? writes[tool];
     if (!action) return;
     const fromStory = activeStory;
@@ -2564,23 +2685,87 @@ function mountPortal(
         }
       : {};
     openOverlay(
-      accountNavigation([targetRole]).find((entry) => entry.tool === tool)
-        ?.label ?? action.label,
+      tool === "create_story"
+        ? targetRole.id === "FB"
+          ? "提诉求"
+          : "提需求"
+        : tool === "handoff_story"
+          ? "需求移交"
+          : (accountNavigation([targetRole]).find(
+              (entry) => entry.tool === tool,
+            )?.label ?? action.label),
       false,
-      (body, ctx) => {
-        if (Object.hasOwn(writes, tool))
-          return ctx.renderWrite(body, tool, initial, {
-            ...options,
-            inModal: true,
-            onClose: () => closeOverlay(),
-            onReceipt: (receipt) => {
-              options.onReceipt?.(receipt);
-              if (receipt?.status === "confirmed") {
-                needsSectionRefresh = true;
-                shell.toast?.("操作已完成", "success");
+      async (body, ctx) => {
+        if (Object.hasOwn(writes, tool)) {
+          body.classList.add("neon-write-body");
+          let catalog = ctx.intakeCatalog;
+          const intake = tool === "create_story" || tool === "import_stories";
+          if (intake && ctx.loadIntakeCatalog) {
+            const loading = make(
+              "p",
+              "正在读取可用产品和模块…",
+              "neon-catalog-status",
+            );
+            body.append(loading);
+            try {
+              catalog = await ctx.loadIntakeCatalog();
+              if (!ctx.current()) return;
+              if (catalog.completeness !== "partial") loading.remove();
+              else
+                loading.textContent = "产品目录未读全，可手动填写产品和模块。";
+            } catch (error) {
+              if (!ctx.current() || error.status === 401) return;
+              if (
+                ["PERMISSION_DENIED", "NOT_FOUND"].includes(error.code) ||
+                error.status === 403
+              ) {
+                loading.textContent = "当前没有可用的提需入口。";
+                return;
               }
+              catalog = undefined;
+              loading.textContent = "产品目录读取失败，可手动填写产品和模块。";
+            }
+          }
+          const { mode, rawText, ...fields } = initial;
+          if (tool === "create_story" && rawText && !fields.spec?.background)
+            fields.spec = { ...fields.spec, background: rawText };
+          return ctx.renderWrite(
+            body,
+            tool,
+            tool === "create_story" ? fields : initial,
+            {
+              ...options,
+              modal: true,
+              inModal: true,
+              intakeMode: mode === "backfill" ? "backfilled" : mode,
+              intakeCatalog: catalog,
+              renderSources:
+                tool === "create_story" &&
+                ["DS", "DM"].includes(targetRole.id) &&
+                targetRole.actions.includes("query_stories")
+                  ? (container, prefill) =>
+                      renderIntakeSources(container, ctx, prefill)
+                  : undefined,
+              closeModal: () => closeOverlay(),
+              onClose: () => closeOverlay(),
+              openCreated: ctx.openStory
+                ? (id) => {
+                    pendingReturnStory = undefined;
+                    closeOverlay();
+                    openStory(id, "full", targetRole);
+                  }
+                : undefined,
+              onReceipt: (receipt) => {
+                options.onReceipt?.(receipt);
+                if (receipt?.status === "confirmed") {
+                  if (tool === "handoff_story") pendingReturnStory = undefined;
+                  needsSectionRefresh = true;
+                  shell.toast?.("操作已完成", "success");
+                }
+              },
             },
-          });
+          );
+        }
         renderQuery(body, ctx, tool, initial);
       },
       overlayOptions,

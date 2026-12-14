@@ -10,6 +10,7 @@ import {
   stageLabels,
 } from "./meridian-home-controls.js";
 import { pendingItems } from "./workbench-skeleton.js";
+import { createToday, taskRow } from "./neon-today.js";
 
 // 首屏只取任务相关分组（服务端读“指派给我”的清单，不扫描全部执行与需求）；
 // 需求与测试等区块随后独立补齐。
@@ -550,6 +551,99 @@ function renderNavigationCard(root, ctx) {
   return section;
 }
 
+// 与首页采用同一份完整个人工作口径，团队日程仍由专门的查询权限控制。
+export async function renderAgenda(container, ctx) {
+  container.replaceChildren();
+  const root = add(container, "div", undefined, "bzt-page neon-agenda");
+  const head = add(root, "header", undefined, "page-head");
+  const label = add(head, "div");
+  add(label, "h1", "日程排期", "page-title");
+  add(
+    label,
+    "p",
+    "按截止日期查看本人待办中的叶子任务。点击任务可核对需求和时间安排。",
+    "page-sub",
+  );
+  const body = add(root, "div", undefined, "neon-agenda-body");
+  let run = 0;
+  async function load(mode) {
+    const id = ++run;
+    body.replaceChildren();
+    add(body, "p", "正在核对任务日期…", "neon-empty");
+    try {
+      const input = { homeView: "full", markSeen: false };
+      const report = await (mode
+        ? ctx.call("get_my_work", input, mode)
+        : ctx.call("get_my_work", input));
+      if (!ctx.current() || id !== run) return;
+      body.replaceChildren();
+      const tasks = collectTasks(merge(emptyData(), report.data ?? {}));
+      const incomplete =
+        report.completeness !== "complete" ||
+        report.truncated ||
+        report.gaps?.length;
+      if (incomplete)
+        add(
+          body,
+          "div",
+          [
+            "部分日期尚未核实。",
+            ...(report.gaps ?? []).map((g) => g.reason),
+          ].join(" "),
+          "bzt-alert tone-warn",
+        );
+      if (!tasks.length) {
+        add(
+          body,
+          "p",
+          incomplete ? "请重新读取后核对。" : "当前个人待办中没有已知任务。",
+          "neon-empty",
+        );
+        return;
+      }
+      const groups = new Map();
+      for (const task of tasks) {
+        const key = task.deadline || "未排期";
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(task);
+      }
+      const days = [...groups.keys()].sort();
+      const strip = add(body, "div", undefined, "neon-agenda-strip");
+      strip.setAttribute("aria-label", "按截止日期定位");
+      for (const day of days) {
+        const rows = groups.get(day);
+        const section = add(body, "section", undefined, "neon-card");
+        section.setAttribute("tabindex", "-1");
+        const h = add(section, "div", undefined, "neon-card-head");
+        add(h, "h2", day);
+        add(h, "span", rows.length + " 项", "neon-pill");
+        const tab = button(
+          strip,
+          undefined,
+          () => {
+            section.focus({ preventScroll: true });
+            section.scrollIntoView({ block: "start" });
+          },
+          "neon-day",
+        );
+        add(tab, "span", day === "未排期" ? day : day.slice(5));
+        add(tab, "strong", rows.length + " 项");
+        const timing = timeStateLabel(rows[0]);
+        add(tab, "span", timing.label, "neon-pill " + timing.tone);
+        for (const task of rows)
+          taskRow(section, ctx, task, timeStateLabel(task));
+      }
+    } catch {
+      if (!ctx.current() || id !== run) return;
+      body.replaceChildren();
+      add(body, "p", "日程暂时无法核对，已清除上次结果。", "neon-empty");
+      button(body, "重新读取", () => load("sync"));
+    }
+  }
+  ctx.onSync?.(() => load("sync"));
+  await load();
+}
+
 export async function renderPersonalHome(container, ctx) {
   container.replaceChildren();
   const feedbackOnly = ctx.serverMode && ctx.role?.id === "FB";
@@ -573,25 +667,41 @@ export async function renderPersonalHome(container, ctx) {
   const head = add(root, "header", undefined, "page-head");
   const titleWrap = add(head, "div");
   const titleRow = add(titleWrap, "div", undefined, "page-title-row");
-  add(titleRow, "h1", "首页", "page-title");
+  add(
+    titleRow,
+    "h1",
+    ctx.displayName ? "你好，" + ctx.displayName : "今日工作",
+    "page-title",
+  );
+  const dateBadge = add(titleRow, "span", ctx.month ?? "", "neon-pill primary");
   if (ctx.readOnly) badge(titleRow, "只读视图", "muted");
   const priorityNote = add(titleWrap, "p", undefined, "ph-priority-note");
   priorityNote.setAttribute("aria-live", "polite");
   const headActions = add(head, "div", undefined, "page-head-actions");
-  const reloadBtn = button(
-    headActions,
-    "重新读取",
-    () => {
-      void loadAll("sync");
-    },
-    "btn-secondary btn-sm",
-  );
+  const reloadBtn =
+    staged && ctx.onSync
+      ? undefined
+      : button(
+          headActions,
+          "重新读取",
+          () => {
+            void loadAll("sync");
+          },
+          "btn-secondary btn-sm",
+        );
 
-  const overview = add(root, "nav", undefined, "ph-overview");
-  overview.setAttribute("aria-label", "工作概览");
   const statusHost = add(root, "div", undefined, "ph-status-host");
+  const dashboard = staged
+    ? add(root, "div", undefined, "neon-dashboard")
+    : undefined;
+  const details = staged
+    ? add(root, "details", undefined, "neon-details")
+    : root;
+  if (staged) add(details, "summary", "全部工作明细", "neon-details-summary");
+  const overview = add(details, "nav", undefined, "ph-overview");
+  overview.setAttribute("aria-label", "工作概览");
   const mainGrid = add(
-    root,
+    details,
     "div",
     undefined,
     feedbackOnly ? "ph-feedback-grid" : "ph-main-grid",
@@ -622,6 +732,13 @@ export async function renderPersonalHome(container, ctx) {
     mainGrid.replaceChildren(primaryStack);
   }
   const navigationCard = renderNavigationCard(root, ctx);
+  const today = dashboard
+    ? createToday(dashboard, ctx, {
+        details,
+        navigationCard,
+        timingFor: timeStateLabel,
+      })
+    : undefined;
   const sections = [];
   function section(id, label, target) {
     target.setAttribute("id", id);
@@ -670,7 +787,12 @@ export async function renderPersonalHome(container, ctx) {
         toHandleCard,
       );
   const toolSummary = section("ph-tools", "工作入口", navigationCard);
-  const jump = ctx.bindHomeSections?.(sections, ctx.signal);
+  const jump = staged
+    ? ({ target }) => {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "start" });
+      }
+    : ctx.bindHomeSections?.(sections, ctx.signal);
   const tools = groupNavigation(ctx.navigation);
   const toolCount =
     tools.writes.length + tools.reads.length + (tools.workByRole ? 1 : 0);
@@ -690,6 +812,17 @@ export async function renderPersonalHome(container, ctx) {
   const followUps = new Map();
   let maintenanceHint;
   function rememberEvidence(result) {
+    if (ctx.isCurrentMonth === false) dateBadge.textContent = ctx.month;
+    else if (
+      result?.scope?.asOf &&
+      Number.isFinite(Date.parse(result.scope.asOf))
+    )
+      dateBadge.textContent = new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        month: "long",
+        day: "numeric",
+        weekday: "short",
+      }).format(Date.parse(result.scope.asOf));
     maintenanceHint = undefined;
     for (const { field, level, basis } of result?.inferences ?? []) {
       if (field === "maintained" && !feedbackOnly)
@@ -710,6 +843,24 @@ export async function renderPersonalHome(container, ctx) {
   let followingExpanded = false;
   let risksExpanded = false;
   let runId = 0;
+
+  let noticePending = false;
+  async function refreshNotice(run) {
+    if (!today || !ctx.readNotificationPreview) return;
+    noticePending = true;
+    today.updateNotice(undefined, true);
+    let result;
+    try {
+      result = await ctx.readNotificationPreview();
+    } catch {
+      /* 提醒失败单独显示，不能抹掉本人已核实的待办。 */
+    }
+    if (run !== runId || !isCurrent()) return;
+    noticePending = false;
+    today.updateNotice(result);
+    if (["ready", "partial"].includes(stage2.status))
+      root.setAttribute("data-home-complete", "true");
+  }
 
   const inbox = () => [...data.action.toReceive, ...data.action.toReview];
   const isCurrent = () => (ctx.current ? ctx.current() : true);
@@ -1702,6 +1853,23 @@ export async function renderPersonalHome(container, ctx) {
       designer && ["ready", "partial"].includes(stage2.status)
         ? designWork(data, ctx.account)
         : undefined;
+    if (today) {
+      const first = ["ready", "partial"].includes(stage1.status);
+      const complete = ["ready", "partial"].includes(stage2.status);
+      const { queue, following } = collaboration ?? designWork(data, undefined);
+      today.render({
+        tasks,
+        queue,
+        following: complete ? following : [],
+        followUps,
+        first,
+        complete,
+        partial: stage1.status === "partial" || stage2.status === "partial",
+        failed: stage1.status === "error" || stage2.status === "error",
+        maintenanceHint,
+        risks: data.parentRisks.length,
+      });
+    }
     renderOverview(tasks, collaboration);
     renderPriority(tasks, collaboration);
     if (!feedbackOnly) {
@@ -1753,7 +1921,7 @@ export async function renderPersonalHome(container, ctx) {
         stage1 = { ...stage2, gaps: [] };
         root.setAttribute("data-home-ready", "true");
       }
-      root.setAttribute("data-home-complete", "true");
+      if (!noticePending) root.setAttribute("data-home-complete", "true");
       redrawAll();
     } catch (error) {
       if (!isCurrent() || currentRun !== runId) return;
@@ -1788,6 +1956,7 @@ export async function renderPersonalHome(container, ctx) {
     followUps.clear();
     stage1 = { status: "loading", gaps: [], errorMessage: "" };
     stage2 = { status: "idle", gaps: [], errorMessage: "" };
+    const noticeRead = refreshNotice(currentRun);
     redrawAll();
 
     let first;
@@ -1831,7 +2000,7 @@ export async function renderPersonalHome(container, ctx) {
       inbox().length
     )
       root.setAttribute("data-home-ready", "true");
-    await loadStage2(currentRun, mode);
+    await Promise.all([loadStage2(currentRun, mode), noticeRead]);
   }
 
   // 另一台设备或本地 Agent 可能已经移交、改派或改期。仅用详情判断是否失效，

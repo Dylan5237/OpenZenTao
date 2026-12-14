@@ -220,6 +220,308 @@ afterEach(() => {
 });
 
 describe("CR-002 WEB-04 门户写入", () => {
+  it("移交确认首屏突出范围、验收和接收人，完整原文和步骤可展开，回执可以查看新需求", async () => {
+    const plan = prepared("handoff_story", "W2");
+    const raw =
+      "<h3>本次实现范围</h3><p>保留筛选 &amp; 列顺序</p><h3>来源</h3><ul><li>渠道：meeting</li><li>来源：user</li></ul><p>[bzt:v1 maintainer=ds;receiver=rm]</p>";
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce({
+        ...plan,
+        warnings: [
+          { code: "R06", message: "待挂计划" },
+          { code: "R06", message: "待挂计划" },
+        ],
+        preview: {
+          ...plan.preview,
+          affects: ["rm 周林"],
+          steps: [
+            {
+              ...plan.preview.steps[0],
+              fields: {
+                title: { value: "导出", origin: "derived" },
+                spec: { value: raw, origin: "derived" },
+                verify: { value: "不含隐藏字段", origin: "derived" },
+              },
+            },
+            {
+              action: "story.assign",
+              target: "研发需求",
+              seq: 2,
+              fields: {
+                assignedTo: { value: "rm", origin: "derived" },
+                notify: { value: false, origin: "user" },
+              },
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce(confirmed);
+    const openCreated = vi.fn();
+    const root = view(
+      "handoff_story",
+      call,
+      "DS",
+      "ds",
+      { storyId: 116, mode: "from_design" },
+      { modal: true, openCreated },
+    );
+    await submit(root);
+    const review = root.find((node) => node.className === "neon-review");
+    expect(review.textContent).toContain("保留筛选 & 列顺序");
+    expect(review.textContent).toContain("不含隐藏字段");
+    expect(review.textContent).not.toContain("bzt:v1");
+    expect(review.textContent).toContain("渠道：会议");
+    expect(review.textContent).toContain("来源：用户反馈");
+    expect(root.textContent).toContain("R06 待挂计划（2 条）");
+    expect(root.textContent).toContain("研发接收人 rm 周林");
+    expect(root.textContent).toContain("企微群提醒");
+    const details = root.find(
+      (node) => node.className === "neon-write-details",
+    );
+    expect(details.tagName).toBe("details");
+    expect(details.textContent).toContain(raw);
+    expect(details.textContent).toContain("操作编号");
+    expect(details.textContent).toContain("规则推导");
+    await acknowledge(root);
+    vi.advanceTimersByTime(4000);
+    await button(root, "确认移交").emit("click");
+    await button(root, "查看需求 #72").emit("click");
+    expect(openCreated).toHaveBeenCalledWith(72);
+  });
+
+  it("按需展开待关联清单，带入受权需求时保留已填范围，换步后不重复读取", async () => {
+    const call = vi.fn<Call>();
+    const renderSources = vi.fn(
+      (
+        _host: ElementStub,
+        select: (fields: Record<string, unknown>) => void,
+      ) => {
+        select({
+          requirementId: 120,
+          product: "29",
+          module: "7",
+          title: "导出表头",
+        });
+      },
+    );
+    const root = view(
+      "create_story",
+      call,
+      "DS",
+      "ds",
+      { spec: { scope: "保留此项" } },
+      { modal: true, renderSources },
+    );
+    const picker = root.find(
+      (node) => node.className === "neon-source-picker",
+    ) as ElementStub & { open: boolean };
+    expect(renderSources).not.toHaveBeenCalled();
+    picker.open = true;
+    await picker.emit("toggle");
+    expect(picker.open).toBe(false);
+    expect(control(root, "requirementId").value).toBe("120");
+    expect(control(root, "title").value).toBe("导出表头");
+    expect(control(root, "spec.scope").value).toBe("保留此项");
+    expect(picker.textContent).toContain("#120");
+    await submit(root);
+    expect(picker.hidden).toBe(true);
+    expect(renderSources).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("弹窗提需按职责展示场景，第四步使用真实预览，返回保留输入并作废旧确认", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue(prepared("create_story", "W2"));
+    const root = view("create_story", call, "DS", "ds", {}, { modal: true });
+    const form = root.find((node) => node.tagName === "form");
+    const currentStep = () =>
+      root.find((node) => node.attributes.get("aria-current") === "step")
+        .textContent;
+    const cards = root.findAll((node) => node.className === "neon-scenario");
+    expect(cards).toHaveLength(4);
+    expect(currentStep()).toContain("选场景与归属");
+    expect(button(root, "下一步：范围与验收").disabled).toBe(false);
+    await root
+      .find(
+        (node) =>
+          node.className === "neon-scenario" &&
+          node.textContent.includes("跨模块找后端"),
+      )
+      .emit("click");
+    await fill(root, intakeFields);
+    await submit(root);
+    expect(currentStep()).toContain("范围与验收");
+    expect(root.textContent).toContain("当前场景：跨模块找后端 · 按部门筛选");
+    expect(button(root, "下一步：来源与安排").disabled).toBe(false);
+    await submit(root);
+    expect(currentStep()).toContain("来源与安排");
+    expect(button(root, "生成草稿预览").disabled).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+    await submit(root);
+    expect(call).toHaveBeenCalledWith(
+      "create_story",
+      expect.objectContaining({ crossModule: true }),
+    );
+    expect(currentStep()).toContain("预览并确认");
+    expect(form.hidden).toBe(true);
+    expect(root.textContent).toContain("op-72");
+    await acknowledge(root);
+    vi.advanceTimersByTime(3000);
+    const old = button(root, "确认执行");
+    await button(root, "返回修改").emit("click");
+    expect(form.hidden).toBe(false);
+    expect(currentStep()).toContain("来源与安排");
+    await button(root, "上一步").emit("click");
+    expect(control(root, "verify").value).toBe(intakeFields.verify);
+    await old.emit("click");
+    expect(call).toHaveBeenCalledTimes(1);
+    const rd = view("create_story", call, "RD", "rd", {}, { modal: true });
+    expect(
+      rd.findAll((node) => node.className === "neon-scenario"),
+    ).toHaveLength(3);
+    expect(rd.textContent).not.toContain("双建");
+  });
+
+  it("弹窗移交从指派步骤核对接收人，需等待并确认后才显示回执", async () => {
+    const plan = prepared("handoff_story", "W2");
+    const closeModal = vi.fn();
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce({
+        ...plan,
+        preview: {
+          ...plan.preview,
+          steps: [
+            {
+              action: "story.create",
+              seq: 1,
+              target: "研发需求",
+              fields: { assignedTo: { value: "ds", origin: "derived" } },
+            },
+            {
+              action: "story.assign",
+              seq: 2,
+              target: "研发需求",
+              fields: { assignedTo: { value: "rm2", origin: "derived" } },
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce(confirmed);
+    const root = view(
+      "handoff_story",
+      call,
+      "DS",
+      "ds",
+      { storyId: 72, mode: "from_design" },
+      { modal: true, closeModal },
+    );
+    await submit(root);
+    expect(root.textContent).toContain("原设计需求 #72");
+    expect(root.textContent).toContain("研发接收人 rm2");
+    await acknowledge(root);
+    const confirm = button(root, "确认移交");
+    await confirm.emit("click");
+    expect(call).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(3000);
+    await confirm.emit("click");
+    expect(call).toHaveBeenLastCalledWith("confirm_operation", {
+      opId: "op-72",
+      previewAck: true,
+    });
+    expect(root.textContent).toContain("操作回执");
+    await button(root, "完成并关闭").emit("click");
+    expect(closeModal).toHaveBeenCalledTimes(1);
+    expect(storage.size).toBe(0);
+  });
+
+  it("弹窗收到无可执行步骤的预览仍可以返回修改", async () => {
+    const plan = prepared("handoff_story", "W2");
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue({ ...plan, preview: { ...plan.preview, steps: [] } });
+    const root = view(
+      "handoff_story",
+      call,
+      "DS",
+      "ds",
+      { storyId: 72, mode: "from_design" },
+      { modal: true },
+    );
+    await submit(root);
+    expect(root.findAll((node) => node.name === "previewAck")).toHaveLength(0);
+    await button(root, "返回修改").emit("click");
+    expect(root.find((node) => node.tagName === "form").hidden).toBe(false);
+    expect(control(root, "storyId").value).toBe("72");
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("弹窗预览遭服务端退回需重新确认，失效则回到原表单", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(prepared("create_story", "W2"))
+      .mockRejectedValueOnce({ code: "PREVIEW_TOO_FAST" })
+      .mockRejectedValueOnce({ code: "PLAN_STALE" });
+    const root = view("create_story", call, "DS", "ds", {}, { modal: true });
+    await fill(root, intakeFields);
+    await submit(root);
+    await submit(root);
+    await submit(root);
+    vi.advanceTimersByTime(3000);
+    await acknowledge(root);
+    await button(root, "确认执行").emit("click");
+    expect(
+      root.find((node) => node.className === "intake-progress").hidden,
+    ).toBe(false);
+    expect(control(root, "previewAck").checked).toBe(false);
+    await acknowledge(root);
+    expect(button(root, "确认执行").disabled).toBe(true);
+    vi.advanceTimersByTime(3000);
+    await button(root, "确认执行").emit("click");
+    expect(root.find((node) => node.tagName === "form").hidden).toBe(false);
+    expect(control(root, "verify").value).toBe(intakeFields.verify);
+    expect(root.findAll((node) => node.name === "previewAck")).toHaveLength(0);
+    expect(storage.size).toBe(0);
+  });
+
+  it("弹窗移交断线后只查询原操作，保留未知状态，禁止返回重建", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(prepared("handoff_story", "W2"))
+      .mockRejectedValueOnce(new Error("连接中断"))
+      .mockResolvedValueOnce({
+        data: {
+          ...confirmed,
+          status: "unknown",
+          created: [],
+          steps: [{ seq: 1, action: "story.create", state: "unknown" }],
+        },
+      });
+    const open = () =>
+      view(
+        "handoff_story",
+        call,
+        "DS",
+        "ds",
+        { storyId: 72, mode: "from_design" },
+        { modal: true, preview: true },
+      );
+    const root = open();
+    await vi.advanceTimersByTimeAsync(3000);
+    await acknowledge(root);
+    await button(root, "确认移交").emit("click");
+    root.replaceChildren();
+    const returned = open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call).toHaveBeenLastCalledWith("get_operation", { opId: "op-72" });
+    expect(returned.find((node) => node.tagName === "form").hidden).toBe(true);
+    expect(returned.textContent).not.toMatch(/返回修改|开始新操作|完成并关闭/);
+    await submit(returned);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
   it("CR-020 研发拆解先显示三项常用分工，日期与可选阶段留在补充信息", () => {
     const root = view("decompose_stories", vi.fn<Call>(), "RM", "rm", {
       storyIds: [72],
@@ -657,6 +959,58 @@ describe("CR-002 WEB-04 门户写入", () => {
     expect(standard).not.toHaveProperty("intakeMode");
     for (const [, input] of call.mock.calls)
       expect(allTools.create_story.input.safeParse(input).success).toBe(true);
+  });
+
+  it("主管接收研发需求前先看负责人、日期来源和通知范围，保留完整拆解参数", async () => {
+    const plan = prepared("decompose_stories", "W2");
+    const call = vi.fn<Call>().mockResolvedValue({
+      ...plan,
+      preview: {
+        ...plan.preview,
+        affects: ["rd 程明"],
+        steps: [
+          {
+            seq: 1,
+            action: "task.create",
+            target: "产品 #29",
+            fields: {
+              story: { value: 202, origin: "user" },
+              execution: { value: 7, origin: "user" },
+              name: { value: "【研发】保留筛选", origin: "derived" },
+              assignedTo: { value: "rd", origin: "default" },
+              estStarted: { value: "2026-12-14", origin: "default" },
+              deadline: { value: "2026-12-21", origin: "user" },
+              notify: { value: false, origin: "user" },
+              pri: { value: 3, origin: "default" },
+            },
+          },
+        ],
+      },
+    });
+    const root = view(
+      "decompose_stories",
+      call,
+      "RM",
+      "rm",
+      { storyIds: [202], template: "feature", notify: false },
+      { modal: true },
+    );
+    await submit(root);
+    const review = root.find((node) => node.className === "neon-review");
+    for (const text of [
+      "需求 #202",
+      "执行 #7",
+      "【研发】保留筛选",
+      "rd 程明（默认值）",
+      "2026-12-14（默认值）",
+      "2026-12-21（用户填写）",
+      "企微群提醒 · 否",
+    ])
+      expect(review.textContent).toContain(text);
+    expect(
+      root.find((node) => node.className === "neon-write-details").textContent,
+    ).toContain("优先级");
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it("快捷入口按工具契约预填并生成真实预览，仍需明确确认", async () => {

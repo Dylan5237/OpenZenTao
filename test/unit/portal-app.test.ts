@@ -78,6 +78,10 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
         .filter((item: { id: string }) => item.id === id)
         .map((item: { roleId: string }) => item.roleId);
     expect(match("home")).toEqual(["DS"]);
+    expect(match("agenda")).toEqual(["DS"]);
+    expect(
+      accountSections({ roles: [fb], serverMode: true }),
+    ).not.toContainEqual(expect.objectContaining({ id: "agenda" }));
     expect(match("intake")).toEqual(["DS"]);
     expect(match("stories")).toEqual(["DS"]);
     expect(match("schedule")).toEqual(["RM"]);

@@ -237,9 +237,9 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(
       content.find((node) => node.className === "drawer-meta-card"),
     ).toBeTruthy();
-    expect(button(root, "研发看范围")).toBeTruthy();
+    expect(button(root, "范围与验收")).toBeTruthy();
 
-    const change = button(root, "研发看范围").emit("click");
+    const change = button(root, "范围与验收").emit("click");
     await vi.advanceTimersByTimeAsync(120);
     expect(
       content.find((node) => node.className.includes("daily-spec-card")),
@@ -346,7 +346,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     const ctx = context(call, ["query_stories", "create_story"]);
     const root = new ElementStub("main");
     await renderStories(root, ctx, { tab: "flow" });
-    expect(root.textContent).toContain("需求流转与阶段管线");
+    expect(root.textContent).toContain("需求协作");
     expect(
       root.find((node) => node.className === "flow-grid").children,
     ).toHaveLength(9);
@@ -450,6 +450,117 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     ).toBe(false);
     expect(root.textContent).toContain("部分数据未读取");
     expect(root.textContent).toContain(story.title);
+  });
+
+  it("团队进展展示可见的交接与评审，保留缺口，切换阶段后从服务端重新查询", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(
+        result(
+          {
+            items: [
+              {
+                ...story,
+                progress: { value: "待移交", level: "recorded" },
+                receiver: { account: "rm", realname: "研发主管" },
+              },
+            ],
+            total: 1,
+          },
+          true,
+        ),
+      )
+      .mockResolvedValueOnce(result({ items: [], total: 0 }));
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "handoff_story",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, ctx);
+    expect(call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        status: ["unclosed"],
+        progress: expect.arrayContaining([
+          "待接收",
+          "待评审",
+          "待移交",
+          "待验收",
+        ]),
+      }),
+    );
+    expect(root.textContent).toContain("读取超时");
+    expect(root.textContent).toContain("研发主管");
+    await button(root, "核对移交").emit("click");
+    expect(ctx.openStory).toHaveBeenCalledWith(72);
+    await button(root, "研发接收").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ progress: ["待接收"], page: 1 }),
+    );
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).toContain("暂无");
+  });
+
+  it("需求协作默认按列表查询，常用关系和待移交一键定位，不保留冲突阶段", async () => {
+    const call = vi.fn<Call>().mockResolvedValue({
+      ...result({
+        items: [story],
+        countsByProgress: { 待移交: 21 },
+        total: 21,
+        page: 1,
+        pageSize: 20,
+        hasMore: true,
+      }),
+      truncated: true,
+    });
+    const root = new ElementStub("main");
+    await renderStories(root, {
+      ...context(call, ["query_stories", "get_story_progress"]),
+      serverMode: true,
+    });
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ page: 1 }),
+    );
+    expect(root.textContent).not.toContain("显示前 100 条");
+    expect(root.textContent).toContain("第 1 / 2 页");
+    await button(root, "我维护的").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ role: "maintainer" }),
+    );
+    await button(root, "待移交").emit("click");
+    expect(call.mock.calls.at(-1)?.[1]).toMatchObject({ progress: ["待移交"] });
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty("role");
+  });
+
+  it("弹窗带入复用待关联清单，设计人员仅查询指派给本人的用户需求", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue(
+        result(
+          { items: [story], total: 1, countsByProgress: { 用户诉求: 1 } },
+          true,
+        ),
+      );
+    const root = new ElementStub("main");
+    const ctx = context(call, ["query_stories", "create_story"]);
+    ctx.role.id = "DS";
+    await dailyPages.renderIntakeSources(root, ctx, ctx.prefill);
+    expect(call).toHaveBeenCalledExactlyOnceWith("query_stories", {
+      type: "requirement",
+      role: "assigned",
+      unlinked: true,
+      page: 1,
+      limit: 20,
+    });
+    expect(root.textContent).toContain("读取超时");
+    await button(root, "一键带入并关联").emit("click");
+    expect(ctx.prefill).toHaveBeenCalledWith(
+      expect.objectContaining({ requirementId: 72, title: story.title }),
+    );
   });
 
   it("从真实未关联清单带入当前提需表单并保留读取缺口", async () => {
@@ -684,7 +795,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     const root = new ElementStub("main");
     await renderStoryDrawer(root, ctx, 72);
     expect(root.textContent).toContain("需求尚为草稿");
-    await button(root, "研发看范围").emit("click");
+    await button(root, "范围与验收").emit("click");
     expect(root.textContent).toContain("不做批量导出");
     expect(root.textContent).toContain("业务说明第 4 节");
     expect(call).toHaveBeenLastCalledWith("get_story_progress", {
@@ -891,7 +1002,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(ctx.openTool).toHaveBeenCalledWith(
       "handoff_story",
       { storyId: 72, mode: "from_design" },
-      { preview: false },
+      { preview: true },
     );
     expect(root.textContent).toContain("传递任务");
     expect(call).toHaveBeenCalledTimes(1);

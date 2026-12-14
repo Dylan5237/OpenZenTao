@@ -135,6 +135,10 @@ class DomNodeStub {
     return null;
   }
 
+  reportValidity() {
+    return true;
+  }
+
   showModal() {
     this.open = true;
   }
@@ -410,6 +414,10 @@ describe("M2 统一人员与授权页面", () => {
     );
     expect(request).not.toHaveBeenCalled();
     expect(container.textContent).toContain("非通知管理员 · 只读");
+    expect(container.textContent).not.toContain("规则与卡片预览");
+    findButton(container, "详情").click();
+    expect(body.textContent).not.toContain("带入卡片预览");
+    findButton(body, "关闭").click();
     expect(container.textContent).not.toContain("导入通讯录并匹配");
     expect(container.textContent).toContain("#42");
     expect(container.textContent).toContain("禅道原生范围");
@@ -493,6 +501,7 @@ describe("M2 统一人员与授权页面", () => {
       scope: {},
       state: baseState(),
       catalog: catalogFixture,
+      navigatePage: vi.fn(),
       refresh: vi.fn(),
       request: vi.fn(),
       toast: vi.fn(),
@@ -523,7 +532,7 @@ describe("M2 统一人员与授权页面", () => {
     expect(cells[4]?.textContent).toContain("通知专属产品");
     expect(cells[4]?.textContent).toContain("仅限企微通知");
 
-    // 详情抽屉展开 5 维档案结构
+    // 详情弹窗展开 5 维档案结构
     const detailBtn = aliceRow!.descendants(
       (node) => node.tag === "button" && node.textContent === "详情",
     )[0];
@@ -533,6 +542,10 @@ describe("M2 统一人员与授权页面", () => {
     expect(body.textContent).toContain("4. 通知接收授权与通知产品范围");
     expect(body.textContent).toContain("5. 保存与生效状态");
 
+    findButton(body, "带入卡片预览").click();
+    expect(ctx.navigatePage).toHaveBeenCalledWith("notify-policy", {
+      account: "alice",
+    });
     // 勾选显示目录中未配置成员
     const unconfiguredCheckbox = container.descendants(
       (node) =>
@@ -676,5 +689,131 @@ describe("M2 统一人员与授权页面", () => {
       const code = await readFile(file, "utf8");
       expect(code).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/u);
     }
+  });
+});
+
+describe("Neon 通知管理", () => {
+  async function mount() {
+    const { body } = installDomStub();
+    const container = new DomNodeStub("div");
+    const navigatePage = vi.fn();
+    const state = baseState({
+      policy: {
+        enabled: true,
+        scopedOverrides: [],
+        global: {
+          digestRunAt: "09:30",
+          quietHours: ["22:00", "08:00"],
+          keyEvents: { taskAssigned: true },
+        },
+      },
+      pilotScope: { enabled: true, accounts: ["alice"], products: [99] },
+    });
+    const request = vi.fn(async (action: string) => {
+      if (action === "state") return state;
+      if (action === "catalog") return catalogFixture;
+      if (action === "policy/preview")
+        return {
+          digest: [
+            {
+              account: "alice",
+              message: { type: "text", content: "仅甲可见的汇总" },
+              quietHours: ["22:00", "08:00"],
+            },
+            {
+              account: "bob",
+              message: { type: "text", content: "不应显示的试点外卡片" },
+              quietHours: ["22:00", "08:00"],
+            },
+          ],
+        };
+      if (action === "simulate")
+        return {
+          mode: "dry-run",
+          tasks: 5,
+          recipients: 1,
+          taskGaps: [{ source: "任务" }],
+          details: [
+            {
+              scenario: "task_daily_digest",
+              recipientAccount: "alice",
+              state: "simulated",
+            },
+          ],
+        };
+      throw new Error(action);
+    });
+    await renderNotificationAdminPage(
+      container,
+      { current: () => true, canManageNotifications: true, request },
+      "notify-policy",
+      {},
+      { navigatePage },
+    );
+    expect(container.textContent).toContain("通知管理");
+    return { body, container, request, navigatePage };
+  }
+  it("规则页可跳转人员范围与试跑，切换人员仅显示所选范围和服务端卡片", async () => {
+    const { container, request, navigatePage } = await mount();
+    findButton(container, "人员与产品范围").click();
+    expect(navigatePage).toHaveBeenCalledWith("notify-people", {});
+    findButton(container, "模拟试跑与结果").click();
+    expect(navigatePage).toHaveBeenCalledWith("notify-overview", {});
+    expect(container.textContent).toContain("通知专属产品");
+    findButton(container, "预览生效结果").click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("仅甲可见的汇总"),
+    );
+    const picker = container.descendants(
+      (node) => node.getAttribute("aria-label") === "预览成员",
+    )[0]!;
+    picker.edit("bob");
+    expect(container.textContent).toContain("不在试点成员范围");
+    expect(container.textContent).not.toContain("仅甲可见的汇总");
+    expect(container.textContent).not.toContain("不应显示的试点外卡片");
+    findButton(container, "主管改期通知").click();
+    expect(container.textContent).toContain("主管授权");
+    findButton(container, "Bug 受理提醒").click();
+    expect(container.textContent).toContain("原始反馈人");
+    expect(request.mock.calls.map(([action]) => action)).toEqual([
+      "state",
+      "catalog",
+      "policy/preview",
+    ]);
+  });
+  it("模拟只调用沙箱，展示本轮缺口与投递明细", async () => {
+    const { container, request } = await mount();
+    findButton(container, "执行安全模拟试跑").click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("读取缺口 1 项"),
+    );
+    expect(container.textContent).toContain("任务每日汇总");
+    expect(request.mock.calls.map(([action]) => action)).toEqual([
+      "state",
+      "catalog",
+      "simulate",
+    ]);
+  });
+  it("未确认保存不写入，模拟回执缺失时不显示成功", async () => {
+    const { body, container, request } = await mount();
+    findButton(container, "保存并启用").click();
+    findButton(body, "取消").click();
+    request.mockResolvedValueOnce({
+      mode: "send",
+      tasks: 0,
+      recipients: 0,
+      taskGaps: [],
+      details: [],
+    });
+    findButton(container, "执行安全模拟试跑").click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("未取得沙箱试跑回执"),
+    );
+    expect(container.textContent).not.toContain("真实企微发送 0 条");
+    expect(request.mock.calls.map(([action]) => action)).toEqual([
+      "state",
+      "catalog",
+      "simulate",
+    ]);
   });
 });

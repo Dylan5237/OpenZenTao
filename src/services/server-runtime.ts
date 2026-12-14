@@ -2303,6 +2303,15 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
               ? () => channel.readVisibleDirectory(scope.signal)
               : undefined,
             workbenchUrl: notificationPreviewLink,
+            previewRecipients: (evidence) =>
+              requiresRecipientGrant(instanceId)
+                ? new Map(
+                    collectorRecipients(scope, evidence).map((recipient) => [
+                      recipient.account,
+                      recipient,
+                    ]),
+                  )
+                : undefined,
             readDirectory: async () => {
               const { directory, departments } =
                 await loadNotificationDirectory(adminScanScope(await reader()));
@@ -2901,7 +2910,10 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       );
     },
 
-    async getNotificationPreview(sessionId: string) {
+    async getNotificationPreview(
+      sessionId: string,
+      view?: "personal" | "home",
+    ) {
       const session = getActiveSession(sessionId, false, "portal");
       if (!config.notify.enabled)
         throw new BztError("PERMISSION_DENIED", "管理员尚未启用通知预览。");
@@ -2912,7 +2924,8 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         const scope = deadlineScope(session, team.config);
         if (!scope.isAuthorized())
           throw new BztError("AUTH_FAILED", "本次会话已结束。");
-        const admin = admins.includes(session.account);
+        // 工作台的个人入口一律使用接收人授权，管理员的完整预览仍走原接口。
+        const admin = view === undefined && admins.includes(session.account);
         const initialGrant = stores?.grants.get(
           session.instanceId,
           session.account,
@@ -2944,6 +2957,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
           withTaskCardLinks(previewScope),
           {
             admin,
+            tasksOnly: view === "home",
             pilotAccount: pilotAllowsAccount(
               session.instanceId,
               session.account,

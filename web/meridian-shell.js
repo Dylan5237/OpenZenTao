@@ -10,7 +10,9 @@ const groups = [
   ["mgmt", "管理", "管理侧", ["PM", "PJ"]],
 ];
 const navIcons = {
-  home: "UserCheck",
+  home: "LayoutDashboard",
+  agenda: "CalendarClock",
+  "notifications-preview": "Bell",
   workbench: "LayoutDashboard",
   intake: "CirclePlus",
   stories: "GitPullRequestDraft",
@@ -35,6 +37,54 @@ export function managementSectionsFor(identity) {
   return identity?.peopleAdmin === true
     ? notificationAdminSections.filter(({ id }) => id === "notify-people")
     : [];
+}
+
+// 路由保留原职责与产品边界。这里只合并可见菜单，具体操作继续使用完整授权。
+export function workGroup(route) {
+  const view = route.view ?? route.id;
+  if (view === "schedule" || view === "agenda") return "schedule";
+  if (view === "workbench" || view === "release-risks")
+    return route.roleId === "FB" ? "feedback" : "team";
+  return view;
+}
+
+export function dailyNavigation(routes) {
+  const labels = {
+    home: "今日工作",
+    stories: "需求协作",
+    schedule: "日程排期",
+    team: "团队进展",
+    feedback: "我的反馈",
+  };
+  return Object.entries(labels).flatMap(([group, label]) => {
+    const entries = routes.filter(
+      (route) => route.enabled && workGroup(route) === group,
+    );
+    // 与“团队进展”的首个页签一致，兼任产品管理时先打开设计交接。
+    const match =
+      (group === "team"
+        ? entries.find(
+            ({ roleId, view, id }) =>
+              (view ?? id) === "workbench" && ["DS", "DM"].includes(roleId),
+          )
+        : undefined) ?? entries[0];
+    return match ? [{ ...match, group, label }] : [];
+  });
+}
+
+export function notificationNavigation(identity) {
+  const entries = [];
+  if (identity?.notificationPreview === true)
+    entries.push({
+      id: "notifications-preview",
+      label: "我的企微提醒",
+      icon: "Bell",
+    });
+  if (identity?.notificationAdmin === true)
+    entries.push({ id: "notify-policy", label: "通知管理", icon: "Settings" });
+  else if (identity?.peopleAdmin === true)
+    entries.push({ id: "notify-people", label: "人员与授权", icon: "Users" });
+  return entries;
 }
 
 function el(tag, cls, text) {
@@ -226,13 +276,24 @@ export function createMeridianShell({
         return;
       }
       const line = top + Math.min(110, (bottom - top) / 4);
-      select(
-        entries
-          .filter(({ target }) => target.getBoundingClientRect().top <= line)
-          .at(-1)?.id ?? entries[0].id,
-      );
+      // 双栏中提醒与待办可处于同一高度，按实际纵向位置跟随，保留用户点选的并排区块。
+      let match = entries[0],
+        nearest = -Infinity;
+      for (const entry of entries) {
+        const y = entry.target.getBoundingClientRect().top;
+        if (
+          y <= line &&
+          (y > nearest + 1 ||
+            (Math.abs(nearest - y) <= 1 && entry.id === selected))
+        ) {
+          match = entry;
+          nearest = y;
+        }
+      }
+      select(match.id);
     }
     function jump(entry) {
+      if (entry.target.tagName === "DETAILS") entry.target.open = true;
       entry.target.focus({ preventScroll: true });
       entry.target.scrollIntoView({ block: "start", behavior: "instant" });
       select(entry.id);
@@ -260,12 +321,21 @@ export function createMeridianShell({
   }
   function setActiveSection(id) {
     if (homeMenu) homeMenu.hidden = id !== "home";
+    const routes = session.role ? roleSections(session.role) : [];
+    const activeRoute = routes.find((item) => item.id === id);
+    const group = activeRoute ? workGroup(activeRoute) : undefined;
+    for (const item of nav.querySelectorAll("[data-view]")) {
+      const active = Boolean(group && item.dataset.group === group);
+      item.classList.toggle("is-active", active);
+      if (active) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
     for (const item of notifyNav?.querySelectorAll("[data-view]") ?? []) {
       const active =
-        item.dataset.view === id &&
-        managementSectionsFor(session.identity).some(
-          ({ id: sectionId }) => sectionId === id,
-        );
+        item.dataset.view === id ||
+        (item.dataset.view === "notify-policy" &&
+          isNotificationAdmin() &&
+          notificationAdminSections.some((route) => route.id === id));
       item.classList.toggle("is-active", active);
       if (active) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
@@ -285,8 +355,12 @@ export function createMeridianShell({
         (badges.pendingRemediation ?? 0) + (badges.unknown ?? 0),
     };
     for (const item of notifyNav?.querySelectorAll("[data-view]") ?? []) {
+      if (item.dataset.view !== "notify-policy") continue;
       const tag = item.querySelector(".nav-badge");
-      const count = badges[item.dataset.view] ?? counts[item.dataset.view];
+      const count = Object.values(counts).reduce(
+        (sum, n) => sum + (Number.isSafeInteger(n) && n > 0 ? n : 0),
+        0,
+      );
       const visible = Number.isSafeInteger(count) && count > 0;
       tag.hidden = !visible;
       tag.textContent = visible ? (count > 99 ? "99+" : String(count)) : "";
@@ -298,7 +372,7 @@ export function createMeridianShell({
   }
   function drawNotifySidebar(identity = session.identity) {
     if (!notifySection || !notifyNav) return;
-    const sections = managementSectionsFor(identity);
+    const sections = notificationNavigation(identity);
     notifySection.hidden = sections.length === 0;
     notifyNav.replaceChildren();
     if (notifySection.hidden) {
@@ -317,12 +391,14 @@ export function createMeridianShell({
       control.dataset.view = section.id;
       control.title = section.label;
       const ico = el("span", "nav-item-icon");
-      ico.append(icon(section.icon, 15));
+      ico.append(icon(section.icon, 18));
       control.append(
         ico,
         el("span", "nav-item-label truncate", section.label),
         el("span", "nav-badge tone-danger"),
       );
+      control.setAttribute("aria-label", section.label);
+      control.querySelector(".nav-badge").hidden = true;
       notifyNav.append(control);
     }
     updateNotifyBadges(notifyBadges);
@@ -333,28 +409,37 @@ export function createMeridianShell({
     nav.replaceChildren();
     drawAccount(identity, role);
     byId("nav-heading").hidden = !role;
+    const intake = byId("quick-intake");
+    if (intake) {
+      const route =
+        role && roleSections(role).find((s) => s.id === "intake" && s.enabled);
+      intake.hidden = !route || (!identity.readOnly && route.readOnly);
+      if (!intake.hidden) {
+        const label = identity.readOnly
+          ? "起草需求"
+          : (route.roleId ?? role.id) === "FB"
+            ? "提诉求"
+            : "提需求";
+        intake.title = label;
+        intake.setAttribute("aria-label", label);
+        intake.replaceChildren(icon("Plus", 17), el("span", "", label));
+      }
+      intake.onclick = intake.hidden ? null : () => navigateSection("intake");
+    }
+    byId("command-button").hidden = !role;
     if (!role) return;
     homeMenu = undefined;
-    byId("nav-heading").textContent = "工作导航";
+    byId("nav-heading").textContent = "日常工作";
     byId("fb-perm-note").hidden = role.id !== "FB" || identity.roles.length > 1;
     const asOf = byId("as-of");
     if (asOf) asOf.textContent = "未读取";
-    const sections = roleSections(role);
-    const hasHome = sections.some(({ id }) => id === "home");
-    let insertedRoleGroup = false;
+    const sections = dailyNavigation(roleSections(role));
     for (const [i, section] of sections.entries()) {
-      if (hasHome && section.id !== "home" && !insertedRoleGroup) {
-        insertedRoleGroup = true;
-        nav.append(el("div", "nav-sub-label", "工作区"));
-      }
-      if (section.id === "review-board") nav.append(el("div", "nav-divider"));
-      const control = btn(
-        "bzt-nav-item" + (section.recommended ? " is-recommended" : ""),
-        null,
-        () => navigateSection(section.id),
+      const control = btn("bzt-nav-item", null, () =>
+        navigateSection(section.id),
       );
       control.dataset.view = section.id;
-      control.disabled = !section.enabled;
+      control.dataset.group = section.group;
       control.title =
         section.label +
         " · 快捷键 " +
@@ -362,11 +447,15 @@ export function createMeridianShell({
         (section.readOnly ? " · 只读查看" : "");
       control.setAttribute("aria-label", section.label);
       const ico = el("span", "nav-item-icon");
-      ico.append(icon(navIcons[section.view ?? section.id], 15));
+      ico.append(
+        icon(
+          section.group === "team"
+            ? "Users"
+            : navIcons[section.view ?? section.id],
+          18,
+        ),
+      );
       control.append(ico, el("span", "nav-item-label truncate", section.label));
-      if (section.recommended) control.append(el("span", "rec-dot"));
-      if (section.readOnly && role.id !== "FB" && !identity?.readOnly)
-        control.append(el("span", "nav-ro-tag", "只读"));
       nav.append(control);
       if (section.id === "home") {
         homeMenu = el("div", "home-nav-links");
@@ -456,13 +545,34 @@ export function createMeridianShell({
       },
       { once: true },
     );
+    const routes = roleSections(session.role);
+    const menu = dailyNavigation(routes);
     const collected = [
-      ...roleSections(session.role)
-        .filter((s) => s.enabled)
+      ...menu.map((s) => ({
+        name: s.label,
+        group: "页面",
+        sym: navIcons[s.view ?? s.id],
+        run: () => navigateSection(s.id),
+      })),
+      ...routes
+        .filter(
+          (s) =>
+            s.enabled &&
+            !menu.some((item) => item.id === s.id && item.label === s.label) &&
+            !(s.id === "intake" && s.readOnly),
+        )
         .map((s) => ({
           name: s.label,
           group: "页面",
           sym: navIcons[s.view ?? s.id],
+          run: () => navigateSection(s.id),
+        })),
+      ...notificationNavigation(session.identity)
+        .filter((s) => s.id !== "notify-people")
+        .map((s) => ({
+          name: s.label,
+          group: "企微通知",
+          sym: s.icon,
           run: () => navigateSection(s.id),
         })),
       ...managementSectionsFor(session.identity).map((section) => ({
@@ -638,7 +748,8 @@ export function createMeridianShell({
     dialog.showModal();
   }
   for (const [id, symbol, size] of [
-    ["command-button", "Search", 13],
+    ["command-button", "Search", 16],
+    ["notification-preview-button", "Bell", 18],
     ["key-guide", "Keyboard", 15],
     ["about-close", "X", 16],
     ["role-settings-button", "Users", 14],
@@ -761,7 +872,7 @@ export function createMeridianShell({
     toast,
     clear: () => {
       clearToast();
-      if (!managementSectionsFor(session.identity).length) {
+      if (!notificationNavigation(session.identity).length) {
         notifyAccount = undefined;
         notifyBadges = {};
         if (notifySection) notifySection.hidden = true;

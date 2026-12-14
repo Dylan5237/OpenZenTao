@@ -1,3 +1,4 @@
+import { digestSummary } from "./neon-today.js";
 import {
   badge,
   collectorStateLabel,
@@ -284,7 +285,8 @@ function taskPreview(value, scope) {
       ["排期正常", summary.normal],
       ["未排期", summary.unscheduled],
     ]),
-    digestMessage &&
+    !scope.page &&
+      digestMessage &&
       el(
         "details",
         {},
@@ -320,6 +322,21 @@ function taskPreview(value, scope) {
                   " · 截止 " +
                   (task.deadline || "未设置"),
               ),
+              scope.digest?.ids &&
+                el(
+                  "p",
+                  {
+                    class: scope.digest.ids.has(task.id)
+                      ? "neon-included"
+                      : "task-deadline-muted",
+                  },
+                  scope.digest.ids.has(task.id)
+                    ? "列入汇总 · " +
+                        (deadlineTiming[task.timeState] ?? "当前任务时效")
+                    : scope.digest.partial
+                      ? "本轮未核实"
+                      : "未列入汇总 · 当前不在提醒范围内",
+                ),
               task.canAdjust && value.writeAvailable && scope.openDeadline
                 ? el(
                     "button",
@@ -408,6 +425,136 @@ function bugPreview(value, admin) {
   return card;
 }
 
+function personalPage(container, result, scope) {
+  const value = result.taskDeadline;
+  const digest = digestSummary(result);
+  const action = (text, click) =>
+    click
+      ? el(
+          "button",
+          { type: "button", class: "btn-secondary btn-sm", onClick: click },
+          text,
+        )
+      : null;
+  const content = el("div", { class: "neon-notice-panels" });
+  const entries = [
+    [
+      "任务提醒",
+      () =>
+        el(
+          "div",
+          { class: "neon-grid" },
+          taskPreview(value, { ...scope, digest }),
+          el(
+            "div",
+            { class: "neon-stack" },
+            section(
+              "企微卡片预览",
+              el(
+                "p",
+                muted,
+                digest.ids
+                  ? [digest.note, (digest.number ?? "—") + " 项"].join(" · ")
+                  : digest.note,
+              ),
+              digest.message
+                ? el(
+                    "div",
+                    { class: "neon-wecom" },
+                    el(
+                      "div",
+                      { class: "neon-app-label" },
+                      "禅道 · " +
+                        (value.mode === "dry-run" ? "仅模拟" : "消息预览"),
+                    ),
+                    renderWecomMessagePreview(digest.message),
+                  )
+                : digest.ids && !digest.partial
+                  ? el("p", muted, "本轮没有列入汇总的任务。")
+                  : null,
+              digest.partial && status("部分任务尚未核对，预览可能不完整。"),
+              el(
+                "p",
+                muted,
+                "按本人当前负责的任务核对。卡片可能只展示部分内容，实际发送情况见通知记录。",
+              ),
+            ),
+            section(
+              "下一步怎么做",
+              el(
+                "p",
+                muted,
+                "优先核对已逾期和今天到期的任务。" +
+                  (value.writeAvailable && scope.openDeadline
+                    ? "如需调整时间，打开任务，填写新日期和原因，核对预览后再确认。"
+                    : "进入今日工作，打开对应需求查看详情。"),
+              ),
+            ),
+          ),
+        ),
+    ],
+    ...(result.bugLifecycle?.mode !== "off" && result.bugLifecycle?.items
+      ? [["Bug 受理", () => bugPreview(result.bugLifecycle, false)]]
+      : []),
+    ["通知记录", () => personalSummary(result.personalSummary)],
+    [
+      "接收条件",
+      () =>
+        el(
+          "div",
+          {},
+          effectivePolicy(result.effectivePolicy, value),
+          el("p", muted, result.sessionBoundaryNote),
+        ),
+    ],
+  ];
+  const nav = el("nav", { class: "neon-tabs", "aria-label": "个人提醒内容" });
+  function activate(index) {
+    controls.forEach((control, i) =>
+      control.setAttribute("aria-pressed", String(i === index)),
+    );
+    content.replaceChildren(entries[index][1]());
+  }
+  const controls = entries.map(([label], index) =>
+    el(
+      "button",
+      { type: "button", class: "neon-tab", onClick: () => activate(index) },
+      label,
+    ),
+  );
+  nav.append(...controls);
+  activate(0);
+  const page = el(
+    "div",
+    { class: "bzt-page neon-notification-page" },
+    el(
+      "header",
+      { class: "page-head" },
+      el(
+        "div",
+        {},
+        el("h1", { class: "page-title" }, "我的企微提醒"),
+        el(
+          "p",
+          { class: "page-sub" },
+          "查看哪些工作会提醒你、原因是什么，以及下一步能做什么。",
+        ),
+      ),
+      el(
+        "div",
+        { class: "row-actions" },
+        action("通知管理", scope.openAdmin),
+        action("刷新提醒", scope.reload),
+      ),
+    ),
+    nav,
+    result.effectivePolicy?.conflicted &&
+      status("任务提醒策略冲突，投递已暂停。请联系管理员。", "danger"),
+    content,
+  );
+  container.replaceChildren(page);
+}
+
 export async function renderNotificationPreview(container, scope) {
   const loading = el(
     "p",
@@ -418,6 +565,7 @@ export async function renderNotificationPreview(container, scope) {
   try {
     const result = await scope.preview();
     if (!scope.current()) return;
+    if (scope.page) return personalPage(container, result, scope);
     const admin =
       scope.notificationAdmin === true &&
       Boolean(result.collector && result.taskPolicy);
@@ -452,6 +600,22 @@ export async function renderNotificationPreview(container, scope) {
           ]
         : []),
     );
+  } catch (error) {
+    if (!scope.page) throw error;
+    if (scope.current())
+      container.replaceChildren(
+        el(
+          "div",
+          { class: "bzt-page neon-notification-page" },
+          el("h1", { class: "page-title" }, "我的企微提醒"),
+          status("暂时无法核对提醒，请重新读取。"),
+          el(
+            "button",
+            { type: "button", class: "btn-secondary", onClick: scope.reload },
+            "重新读取",
+          ),
+        ),
+      );
   } finally {
     loading.remove();
   }

@@ -79,6 +79,7 @@ const assets = new Map<string, readonly [string, string]>([
     "meridian-home-controls",
     "plan-members",
     "personal-home",
+    "neon-today",
     "daily-pages",
     "management-pages",
     "workbench-page",
@@ -107,6 +108,8 @@ const assets = new Map<string, readonly [string, string]>([
     "workbench-page",
     "task-deadline",
     "notification-admin",
+    "neon",
+    "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
     [name + ".css", "text/css"],
@@ -229,11 +232,20 @@ export async function startServer(options: StartServerOptions) {
     setSecurityHeaders(res);
     const rawPath = req.url ?? "";
     const contextPath = "/api/tasks/deadline-context";
-    const path = rawPath.startsWith(contextPath + "?")
-      ? contextPath
-      : rawPath.startsWith("/?")
-        ? "/"
-        : rawPath;
+    const previewPath = "/api/notifications/preview";
+    const previewView =
+      rawPath === previewPath + "?view=home"
+        ? "home"
+        : rawPath === previewPath + "?view=personal"
+          ? "personal"
+          : undefined;
+    const path = previewView
+      ? previewPath
+      : rawPath.startsWith(contextPath + "?")
+        ? contextPath
+        : rawPath.startsWith("/?")
+          ? "/"
+          : rawPath;
     const agent = Object.values(agentPaths).some((entry) => entry === path);
     const peopleAction = Object.entries(peopleAdminRoutes).find(
       ([route]) => path === "/api/admin/people/" + route,
@@ -464,11 +476,31 @@ export async function startServer(options: StartServerOptions) {
             await runtime.getDeadlineContext(sessionId, fields.data),
           );
         }
-        const value =
-          path === "/api/notifications/preview"
-            ? await runtime.getNotificationPreview(sessionId)
-            : await runtime.getDeadlineCandidates(sessionId);
-        return reply(res, 200, value);
+        if (path === previewPath) {
+          const preview = await runtime.getNotificationPreview(
+            sessionId,
+            previewView,
+          );
+          if (previewView === "home") {
+            const { taskDeadline, effectivePolicy } = preview;
+            return reply(res, 200, {
+              taskDeadline: {
+                mode: taskDeadline.mode,
+                statusNote: taskDeadline.statusNote,
+                summary: taskDeadline.summary,
+                digest: taskDeadline.digest,
+                completeness: taskDeadline.completeness,
+                gaps: taskDeadline.gaps,
+              },
+              effectivePolicy: {
+                conflicted: effectivePolicy.conflicted,
+                digestRunAt: effectivePolicy.digestRunAt,
+              },
+            });
+          }
+          return reply(res, 200, preview);
+        }
+        return reply(res, 200, await runtime.getDeadlineCandidates(sessionId));
       } catch (error) {
         return businessError(res, runtime.projectError(error));
       }

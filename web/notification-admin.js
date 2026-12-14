@@ -14,6 +14,70 @@ const pages = new Map([
   ["notify-bugs", renderBugsPage],
   ["notify-records", renderRecordsPage],
 ]);
+const groups = [
+  [
+    "规则与卡片预览",
+    ["notify-policy", "任务与事件"],
+    ["notify-bugs", "Bug 通知"],
+  ],
+  [
+    "人员与产品范围",
+    ["notify-people", "人员与授权"],
+    ["notify-scopes", "试点产品与主管范围"],
+  ],
+  [
+    "模拟试跑与结果",
+    ["notify-overview", "试跑与运行概览"],
+    ["notify-records", "通知记录"],
+  ],
+];
+
+function navigation(ctx) {
+  const active =
+    groups.find(([, a, b]) => [a[0], b[0]].includes(ctx.pageId)) ?? groups[0];
+  const link = (id, label, selected) =>
+    el(
+      "button",
+      {
+        type: "button",
+        "aria-current": selected ? "page" : null,
+        onclick: () => {
+          if (id !== ctx.pageId) ctx.navigatePage(id);
+        },
+      },
+      label,
+    );
+  return el(
+    "header",
+    { class: "na-management" },
+    el(
+      "div",
+      { class: "na-head" },
+      el("h1", null, "通知管理"),
+      ctx.helpers.openPersonalPreview
+        ? el(
+            "button",
+            {
+              type: "button",
+              class: "btn-secondary",
+              onclick: () => ctx.helpers.openPersonalPreview(),
+            },
+            "我的企微提醒",
+          )
+        : null,
+    ),
+    el(
+      "nav",
+      { class: "na-groups", "aria-label": "通知管理分组" },
+      groups.map((group) => link(group[1][0], group[0], group === active)),
+    ),
+    el(
+      "nav",
+      { class: "na-subpages", "aria-label": active[0] },
+      active.slice(1).map(([id, label]) => link(id, label, id === ctx.pageId)),
+    ),
+  );
+}
 const mounts = new WeakMap();
 
 function sidebarBadges(state, catalog) {
@@ -134,7 +198,13 @@ export async function renderNotificationAdminPage(
     catalog = nextCatalog;
     if (canManageNotifications)
       helpers?.updateNotifyBadges?.(sidebarBadges(state, catalog));
-    if (redraw && current()) await render(container, ctx);
+    if (redraw && current()) {
+      if (canManageNotifications) {
+        const body = el("div", { class: "na-management-body" });
+        container.replaceChildren(navigation(ctx), body);
+        await render(body, ctx);
+      } else await render(container, ctx);
+    }
     return { state, catalog };
   }
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The packaged portal is a native browser module.
 import { renderWorkbench } from "../../web/workbench-page.js";
 // @ts-expect-error The packaged portal is a native browser module.
-import { renderPersonalHome } from "../../web/personal-home.js";
+import { renderPersonalHome, renderAgenda } from "../../web/personal-home.js";
 
 class ElementStub {
   readonly children: ElementStub[] = [];
@@ -2021,5 +2021,148 @@ describe("WEB-03 原型角色工作台", () => {
     fail = false;
     find(failing.root, "button", "重试").click();
     await vi.waitFor(() => shows(failing.root, "变更中的设计规范"));
+  });
+});
+
+describe("Neon 首屏", () => {
+  it("真实待办优先，设计移交与任务不串号。筛选只改本地显示，预览独立核准", async () => {
+    const root = new ElementStub("div");
+    const openStory = vi.fn(),
+      openDeadlineAdjust = vi.fn(),
+      openNotificationPreview = vi.fn();
+    const call = vi.fn(async () =>
+      data({
+        action: {
+          overdue: [{ ...task, timeState: "overdue" }],
+          dueToday: [{ ...task, id: 14, name: "检查状态" }],
+          dueSoon: [
+            { ...task, id: 16, timeState: "due_soon", name: "下周安排" },
+          ],
+        },
+        raised: [
+          {
+            ...story,
+            id: 11,
+            category: "design",
+            progress: { value: "待移交", level: "recorded" },
+          },
+          {
+            ...story,
+            id: 17,
+            progress: { value: "已移交", level: "recorded" },
+          },
+        ],
+      }),
+    );
+    const readNotificationPreview = vi.fn(async () => ({
+      taskDeadline: {
+        mode: "dry-run",
+        completeness: "complete",
+        digest: { segments: { overdue: [11], due_today: [14], due_soon: [] } },
+      },
+    }));
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DS" },
+      navigation: [],
+      account: "operator",
+      displayName: "林乔",
+      call,
+      openStory,
+      openDeadlineAdjust,
+      openNotificationPreview,
+      readNotificationPreview,
+    });
+    const today = root.descendants((n) => n.className === "neon-dashboard")[0]!;
+    shows(
+      today,
+      "已逾期任务",
+      "今日待处理",
+      "我在跟进",
+      "企微提醒",
+      "待移交",
+      "已移交",
+      "检查状态",
+      "下周安排",
+    );
+    expect(
+      today.descendants((n) => n.className.includes("neon-todo-row")),
+    ).toHaveLength(3);
+    const metrics = today.descendants((n) =>
+      n.className.includes("neon-metric-value"),
+    );
+    expect(metrics.map((n) => n.textContent)).toEqual(["1", "3", "1", "2"]);
+    metrics[0]!.parent!.click();
+    expect(today.textContent).not.toContain("检查状态");
+    find(today, "button", "核对与改期").click();
+    expect(openDeadlineAdjust).toHaveBeenCalledWith(11);
+    find(today, "button", "全部待办").click();
+    find(today, "button", "核对移交").click();
+    expect(openStory).toHaveBeenCalledWith(11);
+    find(today, "button", "展开明细").click();
+    expect(openNotificationPreview).toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(readNotificationPreview).toHaveBeenCalledOnce();
+  });
+  it("提醒读取失败不显示零或旧汇总，任务仍可用", async () => {
+    const root = new ElementStub("div");
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DS" },
+      account: "operator",
+      navigation: [],
+      call: async () => data({ action: { dueToday: [task] } }),
+      readNotificationPreview: async () => {
+        throw Error("private");
+      },
+      openNotificationPreview: vi.fn(),
+    });
+    const today = root.descendants((n) => n.className === "neon-dashboard")[0]!;
+    shows(today, task.name, "提醒暂时无法核对");
+    expect(today.textContent).not.toContain("private");
+    expect(
+      today.descendants((n) => n.className.includes("neon-metric-value")).at(-1)
+        ?.textContent,
+    ).toBe("—");
+  });
+  it("日程按叶子任务去重，显示缺口，拒绝后清空", async () => {
+    let sync!: () => Promise<void>;
+    const root = new ElementStub("div");
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce(
+        data(
+          {
+            action: {
+              dueToday: [
+                task,
+                { ...task, id: 13, name: "父任务", isParent: true },
+              ],
+            },
+            new: [task],
+          },
+          { completeness: "partial", gaps: [{ reason: "范围未核实" }] },
+        ),
+      )
+      .mockRejectedValueOnce({ status: 403 });
+    await renderAgenda(root, {
+      current: () => true,
+      role: { id: "DS" },
+      call,
+      onSync: (f: typeof sync) => {
+        sync = f;
+      },
+    });
+    expect(call).toHaveBeenCalledWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
+    shows(root, task.name, "范围未核实");
+    expect(root.textContent).not.toContain("父任务");
+    expect(
+      root.descendants((n) => n.className.includes("neon-task-row")),
+    ).toHaveLength(1);
+    await sync();
+    expect(root.textContent).not.toContain(task.name);
   });
 });

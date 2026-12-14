@@ -1197,6 +1197,14 @@ function openPersonDetailDrawer(ctx, row, actions) {
       el(
         "div",
         { class: "na-actions" },
+        actions.previewAccount && ctx.navigatePage
+          ? button("带入卡片预览", () => {
+              drawer.close();
+              ctx.navigatePage("notify-policy", {
+                account: actions.previewAccount,
+              });
+            })
+          : null,
         openNotify
           ? button("配置通知授权", () => {
               drawer.close();
@@ -1808,6 +1816,12 @@ export async function renderPeoplePage(container, ctx) {
           button("详情", () =>
             openPersonDetailDrawer(pageCtx, row, {
               canManagePeople,
+              previewAccount: canManageNotifications
+                ? (person.zentaoAccount ??
+                  externalGrants.find(
+                    (grant) => grant.wecomUserId === person.wecomUserId,
+                  )?.account)
+                : undefined,
               configReadOnly,
               openRoles,
               openNotify,
