@@ -337,7 +337,7 @@ class ManagementRead {
     return page;
   }
 
-  async products(ref?: string) {
+  async products(ref?: string, visibleOnly = this.planReport) {
     const { config, client } = this.options;
     const configured = Object.entries(config.products).map(([id, product]) => ({
       id: Number(id),
@@ -349,12 +349,12 @@ class ManagementRead {
     const discover =
       !configured.length ||
       (ref && !configured.some(({ id, name }) => matches(ref, id, name)));
-    if (this.planReport || discover) {
+    if (visibleOnly || discover) {
       const page = await this.page("products", () => listProducts(client));
       const visible = new Set(
         (page?.items ?? []).filter((row) => !row.deleted).map((row) => row.id),
       );
-      if (this.planReport) rows = rows.filter(({ id }) => visible.has(id));
+      if (visibleOnly) rows = rows.filter(({ id }) => visible.has(id));
       if (discover)
         rows = [
           ...rows,
@@ -1965,7 +1965,8 @@ export class ManagementService {
       );
       teamIds = led.length ? led : allTeams;
     }
-    const products = await state.products();
+    // 04 §4.6 的月度队列必须以本人可见产品为界。配置中的其他产品不参与读取。
+    const products = await state.products(undefined, true);
     const [pool, snapshotRows] = await Promise.all([
       monthlyPool(state, products, month),
       Promise.all(products.map(({ id }) => state.snapshot(id, previousMonth))),

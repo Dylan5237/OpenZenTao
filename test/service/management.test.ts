@@ -825,6 +825,23 @@ it("AC-66/67/68 迭代给出指标口径、负责人巡检和已关联的跨产�
   });
 });
 
+it("AC-54 月度队列只读取当前账号可见产品，不用配置中的其他产品补齐目录", async () => {
+  for (const visibleProducts of [[29], []]) {
+    const { service, requests } = setup({ visibleProducts });
+    const result = await service.getMonthlyDevQueue({});
+    const paths = requests.mock.calls.map(
+      ([url]) => new URL(String(url)).pathname,
+    );
+    expect(paths.some((path) => path.endsWith("/v1/products"))).toBe(true);
+    expect(paths.some((path) => path.includes("/products/30/"))).toBe(false);
+    expect(paths.some((path) => path.includes("/products/29/"))).toBe(
+      visibleProducts.length > 0,
+    );
+    expect(result.data.mainPoolIds).toEqual(visibleProducts.length ? [31] : []);
+    expect(result.completeness).toBe("complete");
+  }
+});
+
 it("AC-54 五桶互斥、未就绪单列，月底提示未开始的需求", async () => {
   const { service } = setup({
     stories: [
