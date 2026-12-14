@@ -9,11 +9,6 @@ const groups = [
   ["rd", "产研测", "产研测", ["RM", "RD", "QA"]],
   ["mgmt", "管理", "管理侧", ["PM", "PJ"]],
 ];
-const modes = [
-  ["zentao", "经典表格"],
-  ["hybrid", "融合视图"],
-  ["meridian", "工作台视图"],
-];
 const navIcons = {
   home: "UserCheck",
   workbench: "LayoutDashboard",
@@ -78,40 +73,22 @@ export function createMeridianShell({
   openTool,
   getCurrent,
   showAccount,
-  selectRole,
   toolsFor,
   allToolsFor,
   openRoleTool,
   contextFor,
 }) {
   const sidebar = byId("sidebar"),
-    tabs = byId("role-tabs"),
     nav = byId("role-nav");
-  const sideModes = byId("side-modes");
+  let homeMenu;
   const notifySection = byId("notify-nav-section"),
     notifyNav = byId("notify-nav");
   const isNotificationAdmin = () =>
     session.identity?.notificationAdmin === true;
   let notifyBadges = {};
   let notifyAccount;
-  const modeKey = () =>
-    "bzt.portal.mode/" +
-    encodeURIComponent(session.identity?.account ?? "") +
-    "/" +
-    session.role?.id;
   let activePopup,
     collapsed = false;
-  function mode() {
-    const v = getPreference(modeKey());
-    return modes.some(([id]) => id === v) ? v : "meridian";
-  }
-  function setMode(value) {
-    if (!session.role || !modes.some(([id]) => id === value)) return;
-    setPreference(modeKey(), value);
-    drawModes();
-    if (getCurrent() === "workbench") navigateSection("workbench");
-  }
-  let toastTimer;
   function toast(message, tone = "info") {
     const host = byId("portal-shell");
     if (!host || !message) return;
@@ -148,143 +125,7 @@ export function createMeridianShell({
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => stack.replaceChildren(), 3200);
   }
-  function drawModes() {
-    if (!sideModes) return;
-    sideModes.replaceChildren();
-    for (const [id, label] of modes) {
-      const active = id === mode();
-      const control = btn(
-        "sidebar-mode-btn is-" + id + (active ? " is-active" : ""),
-        label,
-        () => setMode(id),
-      );
-      control.setAttribute("aria-pressed", String(active));
-      sideModes.append(control);
-    }
-  }
-  let closeRoleMenu;
   let baseBrandSub = "禅道协作工作台";
-  function drawRoles(identity, role) {
-    closeRoleMenu?.();
-    closeRoleMenu = undefined;
-    tabs.replaceChildren();
-    const roleList = identity.roles ?? [];
-    if (roleList.length <= 1) {
-      tabs.classList.remove("is-compact");
-      if (role) {
-        const group = groups.find((g) => g[3].includes(role.id));
-        const single = el("span", "role-single-badge");
-        if (group)
-          single.append(el("span", "role-chip grp-" + group[0], group[1]));
-        single.append(el("span", "role-single-label", role.label));
-        tabs.append(single);
-      }
-      return;
-    }
-    const compact = roleList.length > 3;
-    tabs.classList.toggle("is-compact", compact);
-    if (!compact) {
-      for (const [, , , order] of groups) {
-        const entries = order
-          .map((id) => identity.roles.find((r) => r.id === id))
-          .filter(Boolean);
-        if (!entries.length) continue;
-        const cluster = el("div", "role-group-cluster");
-        if (tabs.childElementCount)
-          cluster.append(el("span", "role-group-sep"));
-        for (const entry of entries) {
-          const active = entry.id === role?.id;
-          const control = btn(
-            "role-pill" + (active ? " is-active" : ""),
-            entry.label,
-            () => {
-              if (!active) selectRole(entry.id);
-            },
-          );
-          control.dataset.role = entry.id;
-          control.setAttribute("aria-pressed", String(active));
-          control.title =
-            entry.label + " · " + (identity.displayName || identity.account);
-          cluster.append(control);
-        }
-        tabs.append(cluster);
-      }
-      return;
-    }
-    const trigger = btn("role-dropdown-trigger", null, (e) => {
-      e.stopPropagation();
-      const next = menu.hidden;
-      menu.hidden = !next;
-      trigger.setAttribute("aria-expanded", String(next));
-    });
-    trigger.setAttribute("aria-haspopup", "true");
-    trigger.setAttribute("aria-expanded", "false");
-    trigger.title = "切换已分配的角色视角 (Alt+1–8)";
-    if (identity?.serverMode)
-      trigger.append(el("span", "role-count-hint", "视角："));
-    trigger.append(
-      el("span", null, role?.label || "选择角色"),
-      el("span", "mono sidebar-asof", `${roleList.length} 项职责`),
-      icon("ChevronDown", 14),
-    );
-    const menu = el("div", "role-dropdown-menu");
-    menu.hidden = true;
-    if (identity?.serverMode) {
-      menu.append(
-        el(
-          "div",
-          "role-dropdown-hint",
-          "切换职责工作区视角（个人待办默认聚合全部授权）",
-        ),
-      );
-    }
-    for (const [key, label, , order] of groups) {
-      const entries = order
-        .map((id) => identity.roles.find((r) => r.id === id))
-        .filter(Boolean);
-      if (!entries.length) continue;
-      const section = el("div", "role-dropdown-group");
-      section.append(el("span", "role-dropdown-group-title grp-" + key, label));
-      const list = el("div", "role-dropdown-items");
-      for (const entry of entries) {
-        const active = entry.id === role?.id;
-        const control = btn(
-          "role-pill" + (active ? " is-active grp-" + key : ""),
-          entry.label,
-          () => {
-            menu.hidden = true;
-            trigger.setAttribute("aria-expanded", "false");
-            if (!active) selectRole(entry.id);
-          },
-        );
-        control.dataset.role = entry.id;
-        control.setAttribute("aria-pressed", String(active));
-        list.append(control);
-      }
-      section.append(list);
-      menu.append(section);
-    }
-    const onOutside = (e) => {
-      if (!menu.hidden && !tabs.contains(e.target)) {
-        menu.hidden = true;
-        trigger.setAttribute("aria-expanded", "false");
-      }
-    };
-    const onEsc = (e) => {
-      if (e.key === "Escape" && !menu.hidden) {
-        menu.hidden = true;
-        trigger.setAttribute("aria-expanded", "false");
-        trigger.focus();
-      }
-    };
-    document.addEventListener("click", onOutside);
-    document.addEventListener("keydown", onEsc);
-    closeRoleMenu = () => {
-      document.removeEventListener("click", onOutside);
-      document.removeEventListener("keydown", onEsc);
-    };
-    tabs.append(trigger, menu);
-  }
   function drawAccount(identity, role) {
     const name = identity?.displayName || identity?.account || "";
     const avatar = byId("account-avatar");
@@ -300,13 +141,14 @@ export function createMeridianShell({
     }
     const match = role ? groups.find((g) => g[3].includes(role.id)) : undefined;
     const chip = byId("role-group");
+    const multiRole = (identity?.roles?.length ?? 0) > 1;
     if (chip) {
-      chip.hidden = !role;
+      chip.hidden = !role || multiRole;
       chip.className = match ? "role-chip grp-" + match[0] : "role-chip";
       chip.textContent = role?.label ?? "";
     }
     const focusEl = byId("role-focus");
-    const focusText = role ? roleGuide[role.id]?.focus || "" : "";
+    const focusText = role && !multiRole ? roleGuide[role.id]?.focus || "" : "";
     if (focusEl) {
       focusEl.textContent = focusText;
       focusEl.hidden = !focusText;
@@ -352,7 +194,72 @@ export function createMeridianShell({
         !notificationAdminSections.some((admin) => admin.id === section.id),
     );
   }
+  function bindHomeSections(entries, signal) {
+    if (!homeMenu || !entries.length) return;
+    const menu = homeMenu;
+    const area = byId("work-area");
+    const controls = new Map();
+    let selected;
+    function select(id) {
+      if (selected === id) return;
+      selected = id;
+      for (const [key, control] of controls) {
+        control.classList.toggle("is-active", key === id);
+        if (key === id) control.setAttribute("aria-current", "location");
+        else control.removeAttribute("aria-current");
+      }
+    }
+    function follow() {
+      if (signal.aborted || !area.isConnected) return;
+      const bounds = area.getBoundingClientRect();
+      const top = Math.max(0, bounds.top);
+      const bottom = Math.min(window.innerHeight, bounds.bottom);
+      const last = entries[entries.length - 1];
+      const current = entries.find((entry) => entry.id === selected);
+      // 最后一块可能不够高，滚到底也无法与内容区上沿对齐。
+      if (
+        last.target.getBoundingClientRect().bottom <= bottom + 1 &&
+        area.scrollTop > 0
+      ) {
+        if (!current || current.target.getBoundingClientRect().top < top - 2)
+          select(last.id);
+        return;
+      }
+      const line = top + Math.min(110, (bottom - top) / 4);
+      select(
+        entries
+          .filter(({ target }) => target.getBoundingClientRect().top <= line)
+          .at(-1)?.id ?? entries[0].id,
+      );
+    }
+    function jump(entry) {
+      entry.target.focus({ preventScroll: true });
+      entry.target.scrollIntoView({ block: "start", behavior: "instant" });
+      select(entry.id);
+    }
+    menu.replaceChildren();
+    for (const entry of entries) {
+      const control = btn("home-nav-link", entry.label, () => jump(entry));
+      control.setAttribute("aria-controls", entry.id);
+      menu.append(control);
+      controls.set(entry.id, control);
+    }
+    menu.hidden = false;
+    select(entries[0].id);
+    area.addEventListener("scroll", follow, { passive: true, signal });
+    window.addEventListener("resize", follow, { passive: true, signal });
+    signal.addEventListener(
+      "abort",
+      () => {
+        menu.hidden = true;
+        menu.replaceChildren();
+      },
+      { once: true },
+    );
+    return jump;
+  }
   function setActiveSection(id) {
+    if (homeMenu) homeMenu.hidden = id !== "home";
     for (const item of notifyNav?.querySelectorAll("[data-view]") ?? []) {
       const active =
         item.dataset.view === id &&
@@ -427,30 +334,18 @@ export function createMeridianShell({
     drawAccount(identity, role);
     byId("nav-heading").hidden = !role;
     if (!role) return;
-    const multiRole = (identity?.roles?.length ?? 0) > 1;
-    byId("nav-heading").textContent =
-      role.id === "FB" && !multiRole
-        ? "业务反馈入口"
-        : identity?.serverMode
-          ? "个人与职责工作区"
-          : "工作导航";
-    byId("fb-perm-note").hidden = role.id !== "FB";
+    homeMenu = undefined;
+    byId("nav-heading").textContent = "工作导航";
+    byId("fb-perm-note").hidden = role.id !== "FB" || identity.roles.length > 1;
     const asOf = byId("as-of");
     if (asOf) asOf.textContent = "未读取";
-    drawModes();
     const sections = roleSections(role);
     const hasHome = sections.some(({ id }) => id === "home");
     let insertedRoleGroup = false;
     for (const [i, section] of sections.entries()) {
       if (hasHome && section.id !== "home" && !insertedRoleGroup) {
         insertedRoleGroup = true;
-        nav.append(
-          el(
-            "div",
-            "nav-sub-label",
-            multiRole ? "职责工作区 · " + role.label : "工作区",
-          ),
-        );
+        nav.append(el("div", "nav-sub-label", "工作区"));
       }
       if (section.id === "review-board") nav.append(el("div", "nav-divider"));
       const control = btn(
@@ -467,12 +362,19 @@ export function createMeridianShell({
         (section.readOnly ? " · 只读查看" : "");
       control.setAttribute("aria-label", section.label);
       const ico = el("span", "nav-item-icon");
-      ico.append(icon(navIcons[section.id], 15));
+      ico.append(icon(navIcons[section.view ?? section.id], 15));
       control.append(ico, el("span", "nav-item-label truncate", section.label));
       if (section.recommended) control.append(el("span", "rec-dot"));
       if (section.readOnly && role.id !== "FB" && !identity?.readOnly)
         control.append(el("span", "nav-ro-tag", "只读"));
       nav.append(control);
+      if (section.id === "home") {
+        homeMenu = el("div", "home-nav-links");
+        homeMenu.setAttribute("role", "group");
+        homeMenu.setAttribute("aria-label", "首页分区");
+        homeMenu.hidden = true;
+        nav.append(homeMenu);
+      }
     }
   }
   function date(asOf) {
@@ -560,7 +462,7 @@ export function createMeridianShell({
         .map((s) => ({
           name: s.label,
           group: "页面",
-          sym: navIcons[s.id],
+          sym: navIcons[s.view ?? s.id],
           run: () => navigateSection(s.id),
         })),
       ...managementSectionsFor(session.identity).map((section) => ({
@@ -569,16 +471,18 @@ export function createMeridianShell({
         sym: section.icon,
         run: () => navigateSection(section.id),
       })),
-      ...(session.identity?.serverMode &&
-      typeof allToolsFor === "function" &&
+      ...(typeof allToolsFor === "function" &&
       typeof openRoleTool === "function"
         ? allToolsFor(session.identity)
-            .filter((t) => t.tool !== "create_story")
+            .filter((t) => t.tool !== "create_story" || t.shared)
             .map((t) => ({
-              name: t.label,
+              name:
+                t.tool === "create_story" && t.scopeLabel
+                  ? t.scopeLabel
+                  : t.label,
               roleLabel:
-                t.shared || t.roleId !== session.role?.id
-                  ? t.roleLabel
+                t.shared && t.tool !== "create_story"
+                  ? (t.scopeLabel ?? t.roleLabel)
                   : undefined,
               group: "操作",
               sym: "ArrowRight",
@@ -592,25 +496,6 @@ export function createMeridianShell({
               sym: "ArrowRight",
               run: () => openTool(t.tool),
             }))),
-      ...(session.identity?.roles ?? [])
-        .filter((r) => r.id !== session.role?.id)
-        .map((r) => ({
-          name: "切换角色：" + r.label,
-          group: "视角与偏好",
-          sym: "Users",
-          run: () => selectRole(r.id),
-        })),
-      ...modes
-        .filter(([id]) => id !== mode())
-        .map(([id, label]) => ({
-          name: "工作台模式：" + label,
-          group: "视角与偏好",
-          sym: "LayoutDashboard",
-          run: () => {
-            setMode(id);
-            if (getCurrent() !== "workbench") navigateSection("workbench");
-          },
-        })),
       {
         name: "切换深浅主题",
         group: "视角与偏好",
@@ -656,17 +541,17 @@ export function createMeridianShell({
       focus = 0;
       const q = input.value.trim(),
         rows = collected.filter((i) => i.name.includes(q));
-      if (!q || !session.role.actions.includes("query_stories")) {
+      if (!q || !ctx?.role?.actions.includes("query_stories")) {
         paint(list, rows, { showEmpty: Boolean(q) });
         return;
       }
       const id = /^#?(\d+)$/.exec(q);
       if (id && Number.isSafeInteger(Number(id[1])) && Number(id[1]) > 0) {
         rows.push({
-          name: "查看需求 #" + id[1],
+          name: "按编号查找 #" + id[1],
           group: "需求",
           sym: "Layers",
-          run: () => openStory(Number(id[1])),
+          run: () => openStory(Number(id[1]), undefined, ctx.role),
         });
         paint(list, rows);
         return;
@@ -689,16 +574,20 @@ export function createMeridianShell({
             name: "#" + story.id + " " + story.title,
             group: "需求",
             sym: "Layers",
-            run: () => openStory(story.id),
+            run: () => openStory(story.id, undefined, ctx.role),
           }));
           paint(remote, hits, {
             offset: rows.length,
             showEmpty: rows.length === 0,
             notice: report.completeness === "partial" ? "部分需求未能读取" : "",
           });
-        } catch {
+        } catch (error) {
           if (request === revision && !controller.signal.aborted)
-            paint(remote, [], { notice: "需求检索暂不可用" });
+            paint(remote, [], {
+              notice: ["NOT_FOUND", "PERMISSION_DENIED"].includes(error.code)
+                ? "没有匹配结果"
+                : "需求检索暂不可用",
+            });
         } finally {
           finish();
         }
@@ -736,8 +625,7 @@ export function createMeridianShell({
     const body = el("div", "shortcuts-body");
     for (const [key, title] of [
       ["⌘ / Ctrl + K", "快速检索 / 命令"],
-      ["1 – 6", "进入当前职责的导航页"],
-      ["Alt + 1 – 8", "切换已分配的职责"],
+      ["1 – 9", "进入侧栏对应页面"],
       ["T", "切换深浅主题"],
       ["?", "打开快捷键指南"],
       ["Esc", "关闭弹窗"],
@@ -821,9 +709,8 @@ export function createMeridianShell({
     setTheme("light");
     setPreference("bzt.portal.theme", "light");
     if (session.role) {
-      setPreference(modeKey(), "meridian");
-      drawModes();
-      navigateSection("workbench");
+      const first = roleSections(session.role)[0];
+      if (first) navigateSection(first.id);
     }
     toast("已恢复默认界面偏好", "success");
   };
@@ -849,10 +736,8 @@ export function createMeridianShell({
     )
       return;
     const digit = Number(e.key);
-    if (digit >= 1 && digit <= 8) {
-      const target = e.altKey
-        ? tabs.querySelectorAll("button[data-role]")[digit - 1]
-        : nav.querySelectorAll("button")[digit - 1];
+    if (!e.altKey && digit >= 1 && digit <= 9) {
+      const target = nav.querySelectorAll("[data-view]")[digit - 1];
       if (target && !target.disabled) {
         e.preventDefault();
         target.click();
@@ -866,15 +751,13 @@ export function createMeridianShell({
     }
   });
   return {
-    drawRoles,
+    bindHomeSections,
     drawAccount,
     drawSidebar,
     drawNotifySidebar,
     setActiveSection,
     updateNotifyBadges,
     date,
-    mode,
-    setMode,
     toast,
     clear: () => {
       if (!managementSectionsFor(session.identity).length) {
@@ -883,7 +766,6 @@ export function createMeridianShell({
         if (notifySection) notifySection.hidden = true;
         notifyNav?.replaceChildren();
       }
-      closeRoleMenu?.();
       setPopover(false);
       aboutDialog?.close();
       activePopup?.close();

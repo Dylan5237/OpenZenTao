@@ -73,9 +73,10 @@ it("按原型保留个人待办、五个业务入口与独立的评审入口，�
   }
 });
 
-it("真实入口使用原型角色标签、侧栏与原型样式，加载业务页面", async () => {
+it("FB-007 真实入口只在账号菜单展示职责，保留侧栏与原型样式", async () => {
   const html = await readFile("web/index.html", "utf8");
-  expect(html).toContain('class="role-switcher"');
+  expect(html).not.toContain('id="role-tabs"');
+  expect(html).toContain('id="account-popover"');
   expect(html).toContain('class="bzt-sidebar"');
   expect(html).toContain('class="bzt-main"');
   expect(html).toContain("/meridian.css");
@@ -443,7 +444,6 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
     contextFor: () => ({ call: vi.fn() }),
   });
 
-  shell.drawRoles(identity, rdRole);
   shell.drawSidebar(identity, rdRole);
 
   // 顶栏去重复组标签与重复账号角色徽标
@@ -459,7 +459,7 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
   // 侧栏全局只读不逐项贴“只读”标签，且个人待办与职责工作区分组清晰
   const roleNav = ids.get("role-nav")!;
   expect(roleNav.textContent).toContain("个人待办");
-  expect(roleNav.textContent).toContain("职责工作区 · 研发人员");
+  expect(roleNav.textContent).not.toContain("职责工作区");
   expect(roleNav.textContent).not.toContain("只读");
 
   // ⌘K 命令面板列出共享能力的独立职责授权入口
@@ -468,6 +468,7 @@ it("M2 集中模式多职责导航去重并保留独立动作授权与干净外�
     .get("portal-shell")!
     .descendants((node) => node.classList.contains("cmd-palette"))[0];
   expect(cmdDialog).toBeDefined();
+  expect(cmdDialog!.textContent).not.toMatch(/切换角色|工作台模式|融合视图/u);
   const fbQueryItem = cmdDialog!
     .descendants((node) => node.classList.contains("cmd-item"))
     .find((btn) => btn.textContent.includes("业务反馈者"));

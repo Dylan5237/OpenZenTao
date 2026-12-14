@@ -6,7 +6,9 @@
 
 完整解压 `better-zentao-*-isolated-x64.zip` 到 Windows x64 本机目录。双击「打开隔离体验.cmd」，在 http://127.0.0.1:18481/ 使用 ds 或 rm，演示口令均为 demo123。页面须有「隔离体验」标识。只用合成材料，禁止输入真实凭据。18482 是模拟禅道端口。两端都只监听回环。停止时先关闭演示 Agent 会话，再双击「停止隔离体验.cmd」。重开时使用新数据，旧操作编号随之失效。
 
-- ds 从「我的通知预览」核对 #1182，改期后回个人待办核对当天风险。qa 无权替 ds 改期。演示只预览任务，Bug 通道关闭。
+- 与已有体验包并行时，构建命令加 `--side-by-side`，打开 http://127.0.0.1:18483/ ，模拟禅道使用 18484。查看包内「先读我.txt」确认该包地址。两个包的用户会话和合成记录相互独立。
+- ds 从「我的通知预览」核对 #1182，在改期弹窗核对关联需求 #118，改期后回首页核对当天风险。qa 无权替 ds 改期。演示只预览任务，Bug 通道关闭。
+- lead 是兼任设计主管和产品管理的隔离样例，可查看两个产品并试双建。ds 只看到第一个产品。账号菜单能查看本人职责，无需手动切换。
 - ds 从 #116 生成移交预览，核对评审证据与接收人后确认。rm 接收并拆出研发、测试、验收。ds 重新读取关联需求，核对任务、负责人和实际进展。浏览器与本地 Agent 共用本轮合成记录，不能重复执行同一笔操作。
 - 页面先展示已核实的任务。没有任务时优先核对评审和指派。完整页另行重新取证。遇到缺口、维护人标签尚未核对或范围变化，请按提示重新读取或筛选核对。不能从局部结果推断没有待办。
 
@@ -45,11 +47,11 @@ corepack pnpm lint
 corepack pnpm typecheck
 corepack pnpm test
 node scripts/experience/verify.mjs
-python -B scripts/experience/build.py --version 1.0.4-rc.8 --out D:\BztCandidate
+python -B scripts/experience/build.py --version 1.0.4-rc.9 --out D:\BztCandidate
 node scripts/experience/verify.mjs --kit D:\BztCandidate\experience-kit
 ```
 
-验证时关闭同机演示，分别预留 18591、18592 和 18481、18482。用 `SHA256SUMS.txt` 核对 ZIP 与 Server 归档，用 `experience-kit/integrity.json` 对账提交和解压内容。构建只从提交导出受控文件，不打入本机状态。包内自检不能替代从可信来源核对外层校验值。
+源码联调预留 18591、18592。验证成品包时确保该包使用的两个端口空闲，避免停止其他试用。用 `SHA256SUMS.txt` 核对 ZIP 与 Server 归档，用 `experience-kit/integrity.json` 对账提交和解压内容。构建只从提交导出受控文件，不打入本机状态。包内自检不能替代从可信来源核对外层校验值。
 
 ## 独立服务与回退
 

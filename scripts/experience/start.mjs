@@ -14,18 +14,16 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolate, origin } from "./isolate.mjs";
+import { isolate, origin, kitPorts } from "./isolate.mjs";
 
 const root = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 const temp = realpathSync(tmpdir());
-const web = "18481",
-  up = "18482";
 const system32 = join(process.env.SystemRoot, "System32");
 const [mode, account] = process.argv.slice(2);
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const digest = (file) =>
   createHash("sha256").update(readFileSync(file)).digest("hex");
-const browser = () =>
+const browser = (web) =>
   execFile(
     join(process.env.SystemRoot, "explorer.exe"),
     [origin(web) + "/"],
@@ -67,11 +65,11 @@ function verify() {
     !agent.files.every((f) => manifest.files["agent/" + f.path] === f.sha256)
   )
     throw Error();
-  return manifest.sourceSha;
+  return manifest;
 }
 
 // 仅共享同一轮合成记录。不同演示、账号和真实宿主的会话及写入账本相互隔离。
-async function active(sha) {
+async function active(sha, up) {
   const response = await fetch(origin(up) + "/stats", {
     redirect: "error",
     signal: AbortSignal.timeout(1250),
@@ -94,7 +92,8 @@ async function active(sha) {
 }
 
 async function main() {
-  const sha = verify();
+  const { sourceSha: sha, sideBySide } = verify();
+  const [web, up] = kitPorts(sideBySide);
   if (mode === "--verify") {
     console.log("体验包校验通过 " + sha);
     return;
@@ -118,7 +117,7 @@ async function main() {
       process.argv.length !== 4
     )
       throw Error();
-    const run = await active(sha);
+    const run = await active(sha, up);
     const home = mkdtempSync(join(run, "host-"));
     await isolate(root, up, join(home, "local"));
     Object.assign(process.env, {
@@ -133,13 +132,13 @@ async function main() {
     return;
   }
   if (mode === "--stop") {
-    writeFileSync(join(await active(sha), "stop"), "", { flag: "wx" });
+    writeFileSync(join(await active(sha, up), "stop"), "", { flag: "wx" });
     console.log("已请求停止本机隔离体验。");
     return;
   }
   if (mode !== undefined && mode !== "--serve") throw Error();
-  if (!mode && (await active(sha).catch(() => false))) {
-    browser();
+  if (!mode && (await active(sha, up).catch(() => false))) {
+    browser(web);
     return;
   }
   if (/^[\\/]{2}/u.test(temp)) throw Error();
@@ -219,7 +218,7 @@ async function main() {
     }
   }, 750);
   check.unref();
-  if (!mode) browser();
+  if (!mode) browser(web);
 }
 
 try {

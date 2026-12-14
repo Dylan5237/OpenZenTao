@@ -146,6 +146,33 @@ export interface ServerWorkbenchOptions {
   readonly freshReads?: boolean;
 }
 
+export function configuredIntakeCatalog(
+  config: TeamConfig,
+  visible?: ReadonlySet<number>,
+) {
+  const products = Object.entries(config.products)
+    .filter(
+      ([id, product]) =>
+        product.enabled !== false &&
+        !product.probeOnly &&
+        (!visible || visible.has(Number(id))),
+    )
+    .map(([id, product]) => ({
+      id: Number(id),
+      name: product.name,
+      modules: Object.entries(config.modules)
+        .filter(([key]) => key.startsWith(id + ":"))
+        .map(([key, module]) => ({
+          id: Number(key.split(":")[1]),
+          path: module.name,
+          designLead:
+            module.designLead ?? config.moduleDefaults[id]?.designLead,
+          devLead: module.devLead ?? config.moduleDefaults[id]?.devLead,
+        })),
+    }));
+  return { products };
+}
+
 export function createServerWorkbench(options: ServerWorkbenchOptions) {
   return assembleFromParts({
     ...options,
@@ -402,26 +429,7 @@ function assembleFromParts({
     updateRoles(roles: TeamConfig["roles"]) {
       config.roles = roles;
     },
-    intakeCatalog() {
-      const products = Object.entries(config.products)
-        .filter(
-          ([, product]) => product.enabled !== false && !product.probeOnly,
-        )
-        .map(([id, product]) => ({
-          id: Number(id),
-          name: product.name,
-          modules: Object.entries(config.modules)
-            .filter(([key]) => key.startsWith(id + ":"))
-            .map(([key, module]) => ({
-              id: Number(key.split(":")[1]),
-              path: module.name,
-              designLead:
-                module.designLead ?? config.moduleDefaults[id]?.designLead,
-              devLead: module.devLead ?? config.moduleDefaults[id]?.devLead,
-            })),
-        }));
-      return { products };
-    },
+    intakeCatalog: () => configuredIntakeCatalog(config),
     directory,
     management,
     async decomposeStories(input: unknown) {

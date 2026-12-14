@@ -506,7 +506,8 @@ export async function renderIntake(container, ctx, initial = {}) {
   const page = put(container, "div", undefined, "bzt-page daily-page");
   const fb = ctx.role.id === "FB";
   const mayCreate = can(ctx, "create_story");
-  const design = ["DM", "DS"].includes(ctx.role.id) && mayCreate;
+  const mayQuery = can(ctx, "query_stories");
+  const design = ["DM", "DS"].includes(ctx.role.id) && mayCreate && mayQuery;
   const head = pageHeading(
     page,
     fb ? "极简提诉求" : "提需求",
@@ -514,16 +515,16 @@ export async function renderIntake(container, ctx, initial = {}) {
       ? "先记录问题和期望，再交给负责的同事跟进。"
       : fb
         ? "用自然语言说清业务诉求，提交前核对补充内容。"
-        : "系统按规范匹配本月 L3 计划并在预览中列出状态维护人。",
+        : mayCreate
+          ? "选择提需方式，分步填写，预览确认后才会创建草稿。"
+          : "",
     ctx.readOnly
       ? "只读 · 本页草稿"
-      : fb
+      : fb && mayCreate
         ? "业务反馈入口"
-        : design
-          ? "可提需 + 带入用户需求"
-          : mayCreate
-            ? "可提需求"
-            : "只读查看",
+        : mayCreate
+          ? "可提需求"
+          : "只读查看",
     mayCreate,
   );
   const routeStrip =
@@ -549,7 +550,9 @@ export async function renderIntake(container, ctx, initial = {}) {
       ? "这里仅列出当前职责可查看的记录，不能代替产品内完整查重。"
       : fb
         ? "可打开业务进度卡片并复制转发。"
-        : "带入后根据预览建立追溯关系。",
+        : design
+          ? "带入后根据预览建立追溯关系。"
+          : "查看当前职责可见的用户需求。",
   );
   const count = put(sideHeading, "span", undefined, "daily-count");
   const list = put(side, "div", undefined, "item-list intake-req-list");
@@ -563,13 +566,37 @@ export async function renderIntake(container, ctx, initial = {}) {
     "readonly-muted-note daily-intake-feedback",
   );
   feedback.setAttribute("role", "status");
+  let intakeCatalog = ctx.intakeCatalog;
+  if (mayCreate && !ctx.readOnly && ctx.loadIntakeCatalog) {
+    const message = put(
+      editor,
+      "p",
+      "正在读取可选产品和模块…",
+      "readonly-muted-note",
+    );
+    message.setAttribute("role", "status");
+    try {
+      intakeCatalog = await ctx.loadIntakeCatalog();
+      if (!ctx.current()) return;
+      message.hidden = intakeCatalog.completeness !== "partial";
+    } catch (error) {
+      if (!ctx.current() || error.status === 401) return;
+      if (["PERMISSION_DENIED", "NOT_FOUND"].includes(error.code)) {
+        page.replaceChildren();
+        put(page, "p", "当前没有可用的提需入口。", "empty-inline");
+        return;
+      }
+      intakeCatalog = undefined;
+    }
+    message.textContent = "产品目录未读全，可手动填写产品和模块。";
+  }
   let batch;
   const options = {
     modeBar: head,
     routeStrip,
     intakePage: true,
     intakeMode: mode === "backfill" ? "backfilled" : mode,
-    intakeCatalog: ctx.intakeCatalog,
+    intakeCatalog,
     onReceipt(receipt) {
       if (receipt.status === "confirmed") void load();
     },
@@ -589,14 +616,13 @@ export async function renderIntake(container, ctx, initial = {}) {
         {},
         {
           intakePage: true,
-          intakeCatalog: ctx.intakeCatalog,
+          intakeCatalog,
           onReceipt: options.onReceipt,
         },
       );
     }
     editor.hidden = show;
     if (batch) batch.hidden = !show;
-    if (routeStrip) routeStrip.hidden = show;
   }
   // The editor itself owns the scroll area. The FB heading stays visible above it.
   const form =
@@ -605,27 +631,26 @@ export async function renderIntake(container, ctx, initial = {}) {
       : editor;
   const writer =
     mayCreate && ctx.renderWrite(form, "create_story", fields, options);
+  function showList(visible) {
+    side.hidden = !visible;
+    columns.className = visible
+      ? "intake-split vp-fill"
+      : "intake-split vp-fill is-draft-only";
+  }
+  showList(mayQuery);
   if (ctx.readOnly) {
     renderLocalDraft(editor, ctx);
-    if (!can(ctx, "query_stories")) {
-      side.hidden = true;
-      columns.className += " is-draft-only";
-    }
   } else if (!mayCreate) {
     const box = put(editor, "div", undefined, "empty-state-action");
-    put(
-      box,
-      "p",
-      "当前职责没有提需求权限，可前往「需求流转」查看需求进度或联系设计侧登记。",
-      "empty-inline",
-    );
-    button(
-      box,
-      "前往需求流转",
-      () => ctx.navigate("stories"),
-      "btn-secondary btn-sm",
-      "ArrowRight",
-    );
+    put(box, "p", "当前职责没有提需求权限，可联系设计侧登记。", "empty-inline");
+    if (mayQuery)
+      button(
+        box,
+        "前往需求流转",
+        () => ctx.navigate("stories"),
+        "btn-secondary btn-sm",
+        "ArrowRight",
+      );
   }
   if (mode === "batchImport" && options.showBatch)
     writer?.selectIntakeMode?.(mode);
@@ -661,37 +686,36 @@ export async function renderIntake(container, ctx, initial = {}) {
     );
     try {
       const raised = { role: "raised", who: ctx.account };
-      const results = fb
-        ? await Promise.allSettled([
-            ctx
-              .call("query_stories", {
-                type: "requirement",
-                unlinked: true,
-                ...raised,
-                limit: 100,
-              })
-              .then(accepted),
-            ctx
-              .call("query_stories", {
-                ...raised,
-                type: "story",
-                status: ["all"],
-                limit: 100,
-              })
-              .then(accepted),
-          ])
-        : [
+      const queries = fb
+        ? [
             {
-              status: "fulfilled",
-              value: accepted(
-                await ctx.call("query_stories", {
-                  ...pendingInput,
-                  page: currentPage,
-                }),
-              ),
+              type: "requirement",
+              unlinked: true,
+              ...raised,
+              limit: 100,
             },
-          ];
+            {
+              ...raised,
+              type: "story",
+              status: ["all"],
+              limit: 100,
+            },
+          ]
+        : [{ ...pendingInput, page: currentPage }];
+      const results = await Promise.allSettled(
+        queries.map(async (input) =>
+          accepted(await ctx.call("query_stories", input)),
+        ),
+      );
       if (!current()) return;
+      // 仅在整个附属清单均不可访问时收起，保留混合结果中的数据与缺口。
+      const unavailable = results.every(
+        (answer) =>
+          answer.status === "rejected" &&
+          ["PERMISSION_DENIED", "NOT_FOUND"].includes(answer.reason?.code),
+      );
+      showList(!unavailable);
+      if (unavailable) return;
       if (!fb && results[0]?.status === "fulfilled") {
         const first = results[0].value;
         const totalItems = first.data.total ?? total(first);
@@ -709,9 +733,10 @@ export async function renderIntake(container, ctx, initial = {}) {
         if (answer.status === "rejected") {
           partial = true;
           const topic = index === 0 ? "诉求" : "需求进展";
+          const message = answer.reason?.message || "查询失败";
           outcome(
             list,
-            `部分数据未读取 · ${topic}：${answer.reason.message || "查询失败"}`,
+            fb ? `部分数据未读取 · ${topic}：${message}` : message,
             load,
           );
           continue;
@@ -804,7 +829,6 @@ export async function renderIntake(container, ctx, initial = {}) {
     ctx.onSync?.(load);
     return load();
   }
-  put(list, "p", "当前职责没有读取此清单的权限。", "empty-inline");
 }
 
 function intakeCard(parent, ctx, item, { fb, requirement, design, prefill }) {
@@ -1669,7 +1693,9 @@ export async function renderStories(container, ctx, initial = {}) {
       if (current()) {
         if (board) boardGrid.hidden = true;
         status.replaceChildren();
-        outcome(status, error.message || "无法读取需求。", load);
+        if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
+          put(status, "p", "当前范围内没有可显示的需求。", "empty-inline");
+        } else outcome(status, error.message || "无法读取需求。", load);
       }
     } finally {
       finish();
@@ -2333,6 +2359,21 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
           )
         )
           clearDetails();
+        if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
+          // 深链和手动输入的编号都可能已经撤权。此处不暴露对象是否存在。
+          container.replaceChildren();
+          const bar = put(container, "header", undefined, "drawer-head");
+          put(bar, "h3", "需求详情");
+          const close = button(
+            bar,
+            "关闭",
+            () => ctx.close(),
+            "btn-secondary btn-sm",
+          );
+          put(container, "p", "当前范围内没有可显示的需求。", "empty-inline");
+          close.focus?.();
+          return;
+        }
         if (fresh && hasLoaded) {
           syncStatus.replaceChildren();
           const alert = put(

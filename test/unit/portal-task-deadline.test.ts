@@ -28,6 +28,64 @@ function fill(root: ReturnType<typeof deadlineDocument>) {
   root.find("form").dispatchEvent(new Event("submit"));
 }
 
+it("FB-002 选中后才读，切换清除原文，迟到响应不覆盖，拒绝时隐藏", async () => {
+  const root = deadlineDocument();
+  const pending = Promise.withResolvers<unknown>();
+  const story = {
+    id: 101,
+    title: "筛选部门",
+    spec: "按部门筛选".repeat(40),
+    verify: "导出只含已选部门",
+    untrusted: true,
+  };
+  const context = vi
+    .fn()
+    .mockResolvedValueOnce({ taskId: 31, story })
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce({ status: 403 });
+  const data = await candidates();
+  await renderTaskDeadline(root, {
+    current,
+    candidates: async () => ({
+      ...data,
+      tasks: [...data.tasks, { id: 32, name: "工作项" }],
+    }),
+    context,
+  });
+  const picker = root.find("select");
+  function pick(id: number) {
+    picker.value = String(id);
+    picker.dispatchEvent(new Event("change"));
+  }
+  if (!context.mock.calls.length) pick(31);
+  await vi.waitFor(() => expect(root.text).toContain("关联需求 #101"));
+  expect(context.mock.calls).toEqual([[31]]);
+  expect(root.text).toContain("筛选部门");
+  expect(root.find("details").text).toContain(story.verify);
+  expect(root.find("details").text).toContain(story.spec);
+  pick(32);
+  expect(root.text).not.toContain("筛选部门");
+  pick(31);
+  pending.resolve({ taskId: 32, story: { ...story, title: "迟到标题" } });
+  await pending.promise;
+  expect(root.text).not.toMatch(/筛选部门|迟到标题|关联需求/);
+  expect(root.find("button", "提交调整").disabled).toBe(false);
+});
+
+it.each([
+  [null, "未关联需求"],
+  [new Error("网络异常"), "暂时无法读取"],
+])("FB-002 缺少资料或失败时仍可改期 %s", async (result, hint) => {
+  const root = deadlineDocument();
+  const context = async () => {
+    if (result instanceof Error) throw result;
+    return { taskId: 31, story: result };
+  };
+  await renderTaskDeadline(root, { current, candidates, context }, 31);
+  await vi.waitFor(() => expect(root.text).toContain(hint));
+  expect(root.find("button", "提交调整").disabled).toBe(false);
+});
+
 it("设置预计开始日期下限，失败后相同内容生成新提交编号", async () => {
   const root = deadlineDocument();
   const submit = vi.fn<

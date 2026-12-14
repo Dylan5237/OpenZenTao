@@ -123,7 +123,7 @@ try {
         "/\n  填 ds 体验设计交接，填 rm 拆解研发任务。演示口令 demo123。",
     );
     console.log(
-      "  其他体验角色   qa  rd  dm  pm  fb  pj\n  仅限合成数据。重启重置，不要输入真实口令。\n",
+      "  兼任设计主管与产品管理填 lead。其他体验账号   qa  rd  dm  pm  fb  pj\n  仅限合成数据。重启重置，不要输入真实口令。\n",
     );
     console.log("  保留窗口即可使用。回到此窗口按回车停止。\n");
     process.stdin.once("data", stop);

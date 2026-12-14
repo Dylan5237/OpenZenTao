@@ -74,6 +74,69 @@ function newRequestId() {
   ].join("-");
 }
 
+async function showStory(parent, scope, taskId) {
+  const note = add(parent, "p", "正在读取关联需求…", "task-deadline-muted");
+  try {
+    const result = await scope.context(taskId);
+    if (!scope.current()) return;
+    if (result.taskId !== taskId) throw new Error();
+    const { story } = result;
+    if (story === null) {
+      note.textContent = "此任务未关联需求。";
+      return;
+    }
+    const summary = (story.spec || story.verify).replace(/\s+/gu, " ").trim();
+    parent.replaceChildren();
+    add(parent, "strong", "关联需求 #" + story.id + " " + story.title);
+    if (!summary) {
+      add(
+        parent,
+        "p",
+        "暂无可显示的需求正文或验收标准。",
+        "task-deadline-muted",
+      );
+      return;
+    }
+    const characters = [...summary];
+    const excerpt = add(
+      parent,
+      "p",
+      (story.spec ? "" : "验收标准 · ") +
+        characters.slice(0, 88).join("") +
+        (characters.length > 88 ? "…" : ""),
+    );
+    if (
+      characters.length <= 88 &&
+      !(story.spec && story.verify) &&
+      !story.truncated
+    )
+      return;
+    const details = add(parent, "details");
+    const toggle = add(details, "summary", "展开需求内容");
+    details.addEventListener("toggle", () => {
+      excerpt.hidden = details.open;
+      toggle.textContent = details.open ? "收起需求内容" : "展开需求内容";
+    });
+    if (story.spec) add(details, "p", story.spec);
+    if (story.verify) {
+      add(details, "strong", "验收标准");
+      add(details, "p", story.verify);
+    }
+    if (story.truncated)
+      add(details, "p", "内容较长，已截取部分文字。", "task-deadline-muted");
+  } catch (error) {
+    if (!scope.current()) return;
+    if (
+      [401, 403, 404].includes(error.status) ||
+      ["PERMISSION_DENIED", "NOT_FOUND", "AUTH_FAILED"].includes(error.code)
+    ) {
+      parent.replaceChildren();
+      return;
+    }
+    note.textContent = "暂时无法读取关联需求，可刷新任务后重试。";
+  }
+}
+
 export function deadlineReceiptMessage(receipt) {
   if (receipt.writeState === "failed") return "禅道拒绝了本次修改。";
   if (receipt.writeState !== "confirmed")
@@ -337,6 +400,7 @@ export async function renderTaskDeadline(
     const meta = add(taskInfo, "p", undefined, "task-deadline-muted");
     const dates = add(taskInfo, "p");
     const routing = add(taskInfo, "p", undefined, "task-deadline-muted");
+    const storyHost = add(taskInfo, "div", undefined, "task-deadline-story");
     const warning = add(form, "p", undefined, "task-deadline-muted");
     const dateLabel = add(form, "label", "新的截止日期");
     const date = add(dateLabel, "input");
@@ -410,7 +474,11 @@ export async function renderTaskDeadline(
       clearError();
       const task = selected();
       setControls(false);
+      // 每次选择都换掉容器，迟到结果只能写入已移除的节点。
+      storyHost.replaceChildren();
       if (!task) return;
+      if (scope.context && !task.blockedReason)
+        void showStory(add(storyHost, "div"), scope, task.id);
       taskName.textContent = "#" + task.id + " " + task.name;
       timeBadge.textContent = deadlineTiming[task.timeState] ?? task.status;
       timeBadge.dataset.tone = task.timeState;
@@ -450,6 +518,7 @@ export async function renderTaskDeadline(
     });
     refresh.addEventListener("click", async () => {
       setControls(true);
+      storyHost.replaceChildren();
       try {
         await load();
       } catch {

@@ -28,7 +28,7 @@ export function applyFixtureWrite(
   if (!body || typeof body !== "object" || Array.isArray(body))
     return reject(400);
   const when = timestamp();
-  const canManage = ["pm", "rm", "dm", "ds"].includes(account);
+  const canManage = ["pm", "rm", "dm", "ds", "lead"].includes(account);
   const canAssign = (who) => data.users.some((u) => u.account === who);
   const action = (row, verb, comment = "", history = []) => {
     data.actionId = (data.actionId ?? 5000) + 1;
@@ -82,7 +82,13 @@ export function applyFixtureWrite(
     task.deadline = body.deadline;
     return send({ id: task.id });
   }
-  if (!canManage) return reject(403);
+  // 补录和反馈的演示账号仅能提交本人可见产品的草稿。关联、改派和拆解仍需管理权限。
+  const draftOnly =
+    ["rd", "fb"].includes(account) &&
+    post &&
+    path === "v2/stories" &&
+    body.status === "draft";
+  if (!canManage && !draftOnly) return reject(403);
   if (post && path === "v2/stories") {
     const {
       product,

@@ -62,6 +62,23 @@
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
 }
+.task-deadline-story:not(:has(p, strong)) {
+  display: none;
+}
+.task-deadline-story {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.task-deadline-story summary {
+  color: var(--accent);
+  cursor: pointer;
+  width: fit-content;
+}
+.task-deadline-story details p {
+  white-space: pre-line;
+}
 .task-deadline-counter {
   justify-self: end;
   color: var(--ink-secondary);

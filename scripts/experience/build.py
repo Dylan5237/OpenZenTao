@@ -80,7 +80,8 @@ def launcher(path, action):
     path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
 
 
-def assemble(out, version):
+def assemble(out, version, side_by_side=False):
+    web, upstream = (18483, 18484) if side_by_side else (18481, 18482)
     if os.name != "nt" or not re.fullmatch(r"\d+\.\d+\.\d+-rc\.\d+", version):
         raise SystemExit("只支持 Windows 隔离候选，版本格式示例 1.0.4-rc.4。")
     if git("status", "--porcelain") or REPO in out.parents or str(out).startswith("\\\\"):
@@ -111,17 +112,19 @@ def assemble(out, version):
         team.write_bytes(subprocess.check_output([exe, "--input-type=module", "-e", data], cwd=src))
         subprocess.run([exe, "scripts/build-agent-bundle.ts", "--version", version, "--source-sha", sha,
                         "--out", kit / "agent", "--team-config", team,
-                        "--instance-url", "http://127.0.0.1:18482/"], cwd=src, check=True)
+                        "--instance-url", f"http://127.0.0.1:{upstream}/"], cwd=src, check=True)
         experience = kit / "experience"
         experience.mkdir()
         for file in ["start", "demo", "data", "mock", "writes", "isolate"]:
             shutil.copyfile(src / f"scripts/experience/{file}.mjs", experience / f"{file}.mjs")
         guide = (src / "docs/tiangong-quickstart.md").read_text(encoding="utf-8")
+        guide = guide.replace("127.0.0.1:18481/", f"127.0.0.1:{web}/")
         (kit / "先读我.txt").write_bytes(guide.encode("utf-8-sig"))
     launcher(kit / "打开隔离体验.cmd", "")
     launcher(kit / "停止隔离体验.cmd", " --stop")
     files = {p.relative_to(kit).as_posix(): digest(p) for p in sorted(kit.rglob("*")) if p.is_file()}
-    write_json(kit / "integrity.json", dict(version=version, sourceSha=sha, node=NODE, files=files))
+    write_json(kit / "integrity.json", dict(version=version, sourceSha=sha, node=NODE,
+                                            sideBySide=side_by_side, files=files))
     subprocess.run([exe, kit / "experience/start.mjs", "--verify"], check=True)
     package = out / f"better-zentao-{version}-isolated-x64.zip"
     with zipfile.ZipFile(package, "x") as archive:
@@ -137,5 +140,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--side-by-side", action="store_true", help="使用隔离的第二组回环端口，保留在用的试用记录")
     args = parser.parse_args()
-    assemble(args.out.resolve(), args.version)
+    assemble(args.out.resolve(), args.version, args.side_by_side)

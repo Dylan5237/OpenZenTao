@@ -330,6 +330,10 @@ function loading(output, ctx, load, draw, pending) {
     } catch (error) {
       if (!current()) return;
       output.replaceChildren();
+      if (["PERMISSION_DENIED", "NOT_FOUND"].includes(error?.code)) {
+        add(output, "p", "当前范围内没有可显示的结果。", "empty-inline");
+        return;
+      }
       notice(output, error?.message || "查询失败，请重新查询。", "danger");
       if (error?.details?.candidates?.length) {
         const list = add(output, "ul", undefined, "page-sub");
@@ -353,7 +357,10 @@ function loading(output, ctx, load, draw, pending) {
 function reportTool(ctx, tool) {
   return async (input) => {
     const result = await ctx.call(tool, input);
-    if (!result?.ok) throw new Error(result?.message ?? "查询未返回结果。");
+    if (!result?.ok)
+      throw Object.assign(new Error(result?.message ?? "查询未返回结果。"), {
+        code: result?.code,
+      });
     return result;
   };
 }
@@ -438,7 +445,7 @@ function mountTabs(
     tabs.find(([id]) => id === initial.tab) ??
     tabs.find(([id]) => id === savedTab) ??
     tabs[0];
-  activate(first[0], initial);
+  if (first) activate(first[0], initial);
 }
 
 function showDecompose(parent, ctx, selection, close) {
@@ -1206,15 +1213,27 @@ function designTasks(parent, ctx, initial) {
 export function renderSchedule(container, ctx, initial = {}) {
   const self = personalScope(ctx);
   const canWrite = canDecompose(ctx);
+  const designEntry =
+    ["DS", "DM"].includes(ctx.role.id) &&
+    allowed(ctx, "decompose_stories") &&
+    (initial.storyId || initial.tab === "design");
   const tabs = [
     [
       "queue",
-      ctx.readOnly ? "月度研发队列" : "月度待研发与批量拆解",
+      designEntry
+        ? "设计任务"
+        : canWrite
+          ? "月度待研发与批量拆解"
+          : "月度研发队列",
       queue,
       "Layers",
     ],
     ["matrix", self ? "我的月度排期" : "月度排期与人选试算", matrix, "Users"],
-  ];
+  ].filter(([id]) =>
+    id === "queue"
+      ? designEntry || allowed(ctx, "get_monthly_dev_queue")
+      : allowed(ctx, "get_member_schedule"),
+  );
   mountTabs(
     container,
     ctx,
@@ -1361,7 +1380,7 @@ function showGate(output, ctx, report, mount) {
     (id) => releaseStories.has(id) && !waived.has(id) && !cancelled.has(id),
   );
   const exceptions = add(output, "div", undefined, "management-config");
-  if (!ctx.readOnly) {
+  if (canWaive) {
     const waiver = button(
       hero,
       "批准例外放行",
@@ -1371,22 +1390,15 @@ function showGate(output, ctx, report, mount) {
           exceptions.replaceChildren(),
         );
       },
-      canWaive ? "btn-warn" : "btn-secondary",
+      "btn-warn",
     );
-    if (!canWaive) {
-      waiver.textContent = "仅产品管理可批准例外";
-      waiver.setAttribute("aria-label", "批准例外放行（仅产品管理可操作）");
-    }
-    waiver.disabled =
-      !canWaive || actual !== "blocked" || candidates.length === 0;
-    if (waiver.disabled) {
-      waiver.title = !canWaive
-        ? "仅产品管理可批准发布例外"
-        : actual !== "blocked"
+    waiver.disabled = actual !== "blocked" || candidates.length === 0;
+    if (waiver.disabled)
+      waiver.title =
+        actual !== "blocked"
           ? "当前版本门禁未阻断，无需登记例外"
           : "当前证据未定位到可登记例外的需求";
-    }
-    if (canWaive && actual === "blocked" && !candidates.length)
+    if (actual === "blocked" && !candidates.length)
       add(intro, "p", "当前证据未定位到可登记例外的需求。", "page-sub");
   }
 
@@ -2400,7 +2412,11 @@ export function renderReleaseRisks(container, ctx, initial = {}) {
     ["release", "版本发布门禁", release],
     ["risks", "风险与卡点", risks],
     ["plans", "L3 计划与承诺", plans],
-  ];
+  ].filter(([id]) =>
+    id === "risks"
+      ? allowed(ctx, "scan_workflow_risks")
+      : allowed(ctx, "get_plan_progress") && (id !== "plans" || canPlan(ctx)),
+  );
   mountTabs(
     container,
     ctx,

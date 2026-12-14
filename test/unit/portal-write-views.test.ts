@@ -429,6 +429,194 @@ describe("CR-002 WEB-04 门户写入", () => {
     expect(root.textContent).toContain("操作预览");
   });
 
+  it("FB-005 四种提需共用归属、范围、来源三步，只校验和提交当前场景", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue(prepared("create_story", "W2"));
+    const root = view(
+      "create_story",
+      call,
+      "DS",
+      "ds",
+      {},
+      { intakePage: true },
+    );
+    const hidden = (name: string) => control(root, name).parent?.hidden;
+    expect(hidden("title")).toBe(false);
+    expect(hidden("spec.scope")).toBe(true);
+    expect(hidden("feedbackBy")).toBe(true);
+    expect(button(root, "上一步").hidden).toBe(true);
+    expect(root.textContent).toContain("在一个模块登记一条需求");
+    expect(root.textContent).not.toMatch(/N01|N02|derivesFrom/);
+    await fill(root, { product: "4", module: "权限管理", title: "按部门筛选" });
+    await submit(root);
+    expect(hidden("title")).toBe(true);
+    expect(hidden("spec.scope")).toBe(false);
+    await submit(root);
+    expect(control(root, "spec.scope").attributes.get("aria-invalid")).toBe(
+      "true",
+    );
+    await fill(root, {
+      "spec.scope": "增加部门筛选",
+      verify: "筛选正确",
+      "spec.designRef.doc": "设计",
+    });
+    await submit(root);
+    expect(
+      control(root, "spec.designRef.section").attributes.get("aria-invalid"),
+    ).toBe("true");
+    await fill(root, { "spec.designRef.section": "第二章" });
+    await submit(root);
+    expect(hidden("feedbackBy")).toBe(false);
+    await fill(root, { feedbackBy: "运营", "intake.channel": "meeting" });
+    await button(root, "上一步").emit("click");
+    expect(control(root, "spec.scope").value).toBe("增加部门筛选");
+    await button(root, "上一步").emit("click");
+    expect(control(root, "title").value).toBe("按部门筛选");
+    expect(call).not.toHaveBeenCalled();
+    for (const [label, fields, expected] of [
+      [
+        "设计态+运行态双建",
+        { "pair.product": "42", "pair.module": "82" },
+        { pair: { product: "42", module: "82" } },
+      ],
+      [
+        "跨模块找后端",
+        { derivesFrom: "81" },
+        { crossModule: true, derivesFrom: 81 },
+      ],
+      [
+        "急事先做后补录",
+        { "backfilled.actualStartedAt": "2026-11-24" },
+        { backfilled: { actualStartedAt: "2026-11-24" } },
+      ],
+      ["常规提需", {}, {}],
+    ] as const) {
+      await button(root, label).emit("click");
+      expect(hidden("title")).toBe(false);
+      for (const name of Object.keys(fields)) expect(hidden(name)).toBe(false);
+      if (label === "急事先做后补录") {
+        await submit(root);
+        expect(hidden("title")).toBe(false);
+        expect(control(root, "backfilled.actualStartedAt").value).toBe("");
+      }
+      await fill(root, fields);
+      const before = call.mock.calls.length;
+      await submit(root);
+      await submit(root);
+      expect(call).toHaveBeenCalledTimes(before);
+      expect(button(root, "预览需求")).toBeTruthy();
+      await submit(root);
+      const input = call.mock.calls.at(-1)?.[1];
+      if (label === "急事先做后补录") {
+        expect(root.textContent).toContain(
+          "补录的研发实际开始日期为 2026-11-24",
+        );
+      } else {
+        expect(root.textContent).not.toContain("补录的研发实际开始日期");
+      }
+      expect(call).toHaveBeenCalledTimes(before + 1);
+      expect(allTools.create_story.input.safeParse(input).success).toBe(true);
+      expect(input).toEqual({
+        product: "4",
+        module: "权限管理",
+        title: "按部门筛选",
+        feedbackBy: "运营",
+        intake: { channel: "meeting", rawText: "按部门筛选" },
+        spec: {
+          background: "",
+          scope: "增加部门筛选",
+          designRef: { doc: "设计", section: "第二章" },
+        },
+        verify: "筛选正确",
+        ...expected,
+      });
+    }
+    await acknowledge(root);
+    await vi.advanceTimersByTimeAsync(3000);
+    call.mockResolvedValueOnce(confirmed);
+    await button(root, "确认执行").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "confirm_operation",
+      expect.objectContaining({ previewAck: true }),
+    );
+    expect(root.textContent).toContain("已确认");
+  });
+
+  it("FB-005 预览返回字段问题时定位到对应步骤，修改后重试保留其他输入", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockRejectedValueOnce(
+        Object.assign(new Error("请核对范围"), {
+          details: { fields: ["spec.scope"] },
+        }),
+      )
+      .mockResolvedValueOnce(prepared());
+    const root = view(
+      "create_story",
+      call,
+      "DM",
+      "dm",
+      {},
+      { intakePage: true },
+    );
+    await fill(root, intakeFields);
+    await submit(root);
+    await submit(root);
+    await fill(root, { feedbackBy: "运营" });
+    await submit(root);
+    expect(root.textContent).toContain("请核对范围");
+    expect(control(root, "spec.scope").parent?.hidden).toBe(false);
+    expect(control(root, "spec.scope").attributes.get("aria-invalid")).toBe(
+      "true",
+    );
+    await fill(root, { "spec.scope": "仅按一级部门筛选" });
+    await submit(root);
+    await submit(root);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenLastCalledWith(
+      "create_story",
+      expect.objectContaining({
+        feedbackBy: "运营",
+        spec: expect.objectContaining({ scope: "仅按一级部门筛选" }),
+      }),
+    );
+  });
+
+  it("FB-005 RD 默认补录，目录漏选时定位选择器，隐藏双建和未授权导入", async () => {
+    const root = view(
+      "create_story",
+      vi.fn<Call>(),
+      "RD",
+      "rd",
+      {},
+      {
+        intakePage: true,
+        intakeCatalog: {
+          products: [
+            { id: 4, name: "平台", modules: [{ id: 7, path: "权限" }] },
+          ],
+        },
+      },
+    );
+    expect(root.textContent).not.toMatch(/双建|批量导入/);
+    expect(control(root, "backfilled.actualStartedAt").parent?.hidden).toBe(
+      false,
+    );
+    await submit(root);
+    expect(control(root, "catalog").attributes.get("aria-invalid")).toBe(
+      "true",
+    );
+    await fill(root, {
+      catalog: "4:7",
+      title: "筛选",
+      "backfilled.actualStartedAt": "2026-11-24",
+    });
+    await submit(root);
+    expect(control(root, "catalog").parent?.hidden).toBe(true);
+    expect(control(root, "spec.scope").parent?.hidden).toBe(false);
+  });
+
   it("用四种提需模式提交真实契约，切换时忽略其他模式的字段", async () => {
     const call = vi.fn<Call>().mockResolvedValue(prepared());
     const root = view("create_story", call, "DS");

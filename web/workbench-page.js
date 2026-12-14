@@ -128,17 +128,6 @@ const profiles = {
   },
 };
 
-const modes = [
-  ["zentao", "经典表格", "经典表格视图", "高密度表格台账与多维条件检索"],
-  [
-    "hybrid",
-    "融合视图",
-    "工作台+禅道融合视图",
-    "工作台卡片、可视化进度与多维筛选",
-  ],
-  ["meridian", "工作台视图", "1.0 封装工作台视图", "业务分组与可视化进度卡片"],
-];
-
 const percent = new Intl.NumberFormat("zh-CN", {
   style: "percent",
   maximumFractionDigits: 1,
@@ -2219,36 +2208,21 @@ export async function renderWorkbench(container, ctx, initialReadMode) {
   if (!ctx.current()) return;
   if (!Object.hasOwn(profiles, ctx.role.id)) return;
   const profile = profiles[ctx.role.id];
-  const [mode] = modes.find(([key]) => key === ctx.mode) ?? modes[2];
+  const mode = ctx.mode ?? "meridian";
   container.replaceChildren();
   const root = add(container, "div", undefined, "bzt-page workbench-home");
   const head = add(root, "div", undefined, "page-head");
   const title = add(head, "div");
   const titleRow = add(title, "div", undefined, "page-title-row");
-  add(titleRow, "h1", `${ctx.role.label}工作台`, "page-title");
-  const identity = ctx.displayName || ctx.account;
   add(
     titleRow,
-    "span",
-    identity ? `${identity}（${ctx.role.label}）` : ctx.role.label,
-    "role-chip grp-" + profile.group,
+    "h1",
+    ctx.dashboardLabel ?? `${ctx.role.label}工作台`,
+    "page-title",
   );
   add(title, "p", profile.headline, "page-sub");
 
   const actions = add(head, "div", undefined, "page-head-actions");
-  const switcher = add(actions, "div", undefined, "mode-tier-bar");
-  switcher.setAttribute("role", "group");
-  switcher.setAttribute("aria-label", "三档交互模式切换");
-  for (const [key, text, label, hint] of modes) {
-    const choice = button(
-      switcher,
-      text,
-      () => ctx.setMode?.(key),
-      "mode-tier-btn is-" + key + (mode === key ? " is-active" : ""),
-    );
-    choice.setAttribute("aria-pressed", String(mode === key));
-    choice.title = label + "：" + hint;
-  }
   if (allowed(ctx, "create_story")) {
     const developer = ctx.role.id === "RD";
     button(

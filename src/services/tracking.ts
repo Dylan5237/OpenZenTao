@@ -2097,6 +2097,61 @@ const partialDetails = z.object({
   gaps: z.array(z.object({ source: z.string(), reason: z.string() })),
 });
 
+// 改期只读取所选任务的关联需求，沿用详情页的产品核验及反馈者范围。
+export async function deadlineStoryContext(
+  options: TrackingOptions,
+  id: number,
+  viewer: Awaited<ReturnType<typeof getCurrentUser>>,
+  raisedByMe: boolean,
+) {
+  // 详情汇总会把产品目录故障合并为不可见。这里须保留原生拒绝和暂时失败的区别。
+  const story = await getStoryDetail(options.client, id);
+  if (story.id !== id || story.type !== "story" || story.deleted)
+    throw new BztError("NOT_FOUND", "未找到关联需求。");
+  const products = await listProducts(options.client);
+  if (!products.items.some((row) => !row.deleted && row.id === story.product)) {
+    if (products.truncated)
+      throw new BztError(
+        "ZENTAO_UNAVAILABLE",
+        "产品目录不完整，无法核实需求归属。",
+      );
+    throw new BztError("PERMISSION_DENIED", "无法核实需求归属。");
+  }
+  if (raisedByMe && story.openedBy !== viewer.account) {
+    const state = new TrackingRead({ ...options, fresh: true });
+    const roles = await state.roles(story);
+    if (state.gaps.length)
+      throw new BztError("ZENTAO_UNAVAILABLE", "无法核实本人反馈范围。", {
+        completeness: "partial",
+        gaps: state.gaps,
+      });
+    if (!feedbackMatches(story, roles, viewer.account, viewer.realname))
+      throw new BztError("NOT_FOUND", "没有找到本人提出或反馈的相关需求。");
+  }
+  const text = (value?: string | null) =>
+    evidenceText(value ?? "")
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/^## /u, "").trim())
+      .filter((line) => line && !/^\[bzt:v1\s/u.test(line))
+      .join("\n");
+  const spec = text(story.spec);
+  const verify = text(story.verify);
+  const limit = 4000;
+  return {
+    product: story.product,
+    story: {
+      id,
+      title: bounded(story.title),
+      spec: spec.slice(0, limit),
+      verify: verify.slice(0, limit),
+      ...((spec.length > limit || verify.length > limit) && {
+        truncated: true,
+      }),
+      untrusted: true,
+    },
+  };
+}
+
 export class TrackingService {
   private readonly directory: DirectoryService;
 

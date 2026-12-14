@@ -405,17 +405,89 @@
   display: grid;
   gap: 2px;
 }
-.ph-main-grid {
+.ph-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
 }
+.ph-overview-link {
+  min-width: 0;
+  padding: 15px 17px;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  color: var(--ink-primary);
+  border-radius: var(--radius-lg);
+}
+.ph-overview-link:hover {
+  background: var(--bg-subtle);
+}
+.ph-overview-item {
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ph-overview-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ph-overview-heading::after {
+  content: "";
+  margin-inline-start: auto;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border-top: 1.5px solid var(--ink-muted);
+  border-right: 1.5px solid var(--ink-muted);
+}
+.ph-overview-count {
+  color: var(--accent);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ph-overview-detail {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.ph-overview-link[data-priority="urgent"] .ph-overview-detail {
+  color: var(--danger);
+}
+.ph-main-grid,
 .ph-primary-stack,
 .ph-side-stack {
   display: grid;
   gap: 14px;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ph-coverage-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ph-coverage-note .panel-sub {
+  flex: 1 1 300px;
+  margin: 0;
+}
+.ph-page section[id] {
+  scroll-margin-block-start: 14px;
+}
+.ph-page section[id]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .ph-task-row {
   align-items: flex-start;
@@ -546,11 +618,6 @@
   font-size: 12px;
   color: var(--ink-muted);
 }
-@media (max-width: 1140px) {
-  .ph-main-grid {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 720px) {
   .ph-nav-tile {
     flex-direction: column;
@@ -561,7 +628,7 @@
   }
 }
 
-/* 个人工作以行动与交接分栏，淡化辅助说明，时间与下一步不用展开即可读。 */
+/* 纵向顺序与首页分区一致，首屏直接展示时间和下一步。 */
 .ph-page .page-head {
   align-items: center;
 }
@@ -580,8 +647,8 @@
 }
 .ph-page .panel-card {
   box-shadow: none;
-  padding: 19px 20px;
-  gap: 14px;
+  padding: 16px 20px;
+  gap: 11px;
 }
 .ph-page .panel-title {
   font-size: 16px;
@@ -591,7 +658,7 @@
   gap: 0;
 }
 .ph-page .item-row {
-  padding: 15px 0;
+  padding: 11px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -710,16 +777,8 @@
   border-top: 1px solid var(--border-hairline);
   padding-top: 10px;
 }
-.ph-page .ph-jump,
 .ph-page .ph-risks[hidden] {
   display: none;
-}
-.ph-page .ph-handoff {
-  scroll-margin-block-start: 16px;
-}
-.ph-page .ph-handoff:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .ph-collaboration {
   list-style: none;
@@ -759,34 +818,32 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-@media (min-width: 1100px) {
-  .ph-main-grid {
-    grid-template-columns: minmax(0, 1.75fr) minmax(305px, 1fr);
-    gap: 18px;
+@media (max-width: 1080px) {
+  .ph-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ph-overview-link {
+    padding: 12px 14px;
   }
 }
-@media (max-width: 1020px) {
-  .ph-page .ph-jump {
-    display: inline-flex;
+@media (max-width: 760px) {
+  .bzt-main:has(.ph-page) {
+    overflow: visible;
   }
-  .ph-main-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .ph-overview-link {
+    padding: 10px 11px;
+    gap: 2px;
   }
-  .ph-primary-stack,
-  .ph-side-stack {
-    display: contents;
+  .ph-overview-heading {
+    gap: 5px;
+    font-size: 13px;
+    flex-wrap: wrap;
   }
-  .ph-tasks-card {
-    grid-row: 1;
+  .ph-overview-count {
+    font-size: 13px;
   }
-  .ph-handoff {
-    grid-row: 2;
-  }
-  .ph-risks {
-    grid-row: 3;
-  }
-  .ph-stories-card {
-    grid-row: 4;
+  .ph-overview-detail {
+    font-size: 12px;
   }
 }
 @media (max-width: 620px) {

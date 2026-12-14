@@ -7,14 +7,20 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { origin, ports } from "./isolate.mjs";
+import { origin, ports, kitPorts } from "./isolate.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { dataset, designAgentTeam } from "./data.mjs";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const kit = process.argv[2] === "--kit" ? resolve(process.argv[3]) : undefined;
+assert.deepEqual(kitPorts(), ["18481", "18482"]);
+assert.deepEqual(kitPorts(true), ["18483", "18484"]);
+assert.throws(() => kitPorts("18485"));
 const [web = "18591", up = "18592"] = kit
-  ? ["18481", "18482"]
+  ? kitPorts(
+      JSON.parse(await readFile(join(kit, "integrity.json"), "utf8"))
+        .sideBySide,
+    )
   : process.argv.slice(2);
 ports(web, up);
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -66,6 +72,7 @@ async function user(account) {
   assert.ok(response.ok);
   const cookie = response.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie && result.csrfToken);
+  assert.ok(!("intakeCatalog" in result));
   const call = async (tool, input = {}) =>
     (
       await post(
@@ -79,6 +86,15 @@ async function user(account) {
       cookie,
       "X-Bzt-Csrf": result.csrfToken,
     });
+  call.read = async (path) => {
+    const response = await fetch(base + "/api/" + path, {
+      headers: { cookie, "X-Bzt-Csrf": result.csrfToken },
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
   call.notifications = async () => {
     const response = await fetch(base + "/api/notifications/preview", {
       headers: { cookie },
@@ -125,6 +141,21 @@ try {
     qa = await user("qa");
   const home = await ds("get_my_work", { markSeen: false, homeView: "full" });
   assert.equal(home.completeness, "complete");
+  const intakeCatalog = await ds.read("intake/catalog");
+  assert.deepEqual(
+    intakeCatalog.products.map((p) => p.id),
+    [29],
+  );
+  const lead = await user("lead");
+  const leadRoles = (await lead.read("session")).roles.map((r) => r.id).sort();
+  assert.deepEqual(leadRoles, ["DM", "PM"]);
+  assert.deepEqual(
+    (await lead.read("intake/catalog")).products.map((p) => p.id),
+    [29, 30],
+  );
+  const { story } = await ds.read("tasks/deadline-context?role=DS&taskId=1182");
+  assert.equal(story.id, 118);
+  assert.ok(story.spec && story.verify && story.untrusted);
   const notices = await ds.notifications();
   const upcoming = notices.taskDeadline;
   assert.equal(upcoming.mode, "dry-run");
@@ -228,6 +259,41 @@ try {
     ["not_started", "not_started", "not_started"],
   );
   assert.equal((await ds("get_story_progress", { storyId: 201 })).ok, false);
+  const drafts = [];
+  for (const account of ["rd", "fb"]) {
+    const actor = await user(account);
+    const title = account === "rd" ? "补录收藏排序" : "反馈收藏排序";
+    const input = {
+      product: "29",
+      module: "4",
+      title,
+      feedbackBy: account,
+      intake: { channel: "meeting", rawText: title },
+      spec: { background: "", scope: "个人收藏顺序" },
+      verify: "刷新后顺序不变",
+      ...(account === "rd" && {
+        backfilled: { actualStartedAt: adjustment.newDeadline },
+      }),
+    };
+    const plan = await actor("create_story", input);
+    assert.ok(plan.opId, plan.code);
+    assert.equal((await actor("handoff_story", request)).ok, false);
+    drafts.push({ actor, plan, title });
+  }
+  await delay(3100);
+  for (const { actor, plan, title } of drafts) {
+    const written = await actor("confirm_operation", {
+      opId: plan.opId,
+      previewAck: true,
+    });
+    assert.equal(written.status, "confirmed", title);
+    assert.equal(written.created.length, 1);
+    const detail = await actor("get_story_progress", {
+      storyId: written.created[0].id,
+    });
+    assert.ok(detail.ok, title);
+    assert.ok(JSON.stringify(detail.data).includes(title));
+  }
   const team = designAgentTeam(dataset());
   assert.deepEqual(Object.keys(team.products), ["29"]);
   assert.deepEqual(Object.keys(team.modules), ["29:4", "29:5"]);

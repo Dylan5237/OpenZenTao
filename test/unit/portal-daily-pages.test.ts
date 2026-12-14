@@ -355,6 +355,103 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("FB-006 提需目录不可用时不回退到未过滤的产品，读取失败明确提示可手填", async () => {
+    const root = new ElementStub("main");
+    const ctx = context(vi.fn<Call>(), ["create_story"]);
+    const loadIntakeCatalog = vi
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error("未授权"), { code: "PERMISSION_DENIED" }),
+      )
+      .mockRejectedValueOnce(new Error("目录超时"));
+    const page = {
+      ...ctx,
+      loadIntakeCatalog,
+      intakeCatalog: { products: [{ id: 30 }] },
+    };
+    await renderIntake(root, page);
+    expect(ctx.renderWrite).not.toHaveBeenCalled();
+    expect(root.textContent).not.toMatch(/未授权|报错|没有权限/);
+    await renderIntake(root, page);
+    expect(root.textContent).toContain("可手动填写产品和模块");
+    expect(ctx.renderWrite).toHaveBeenCalledWith(
+      expect.anything(),
+      "create_story",
+      expect.anything(),
+      expect.objectContaining({ intakeCatalog: undefined }),
+    );
+  });
+
+  it("FB-005 提需页只提供当前职责可用的清单和操作", async () => {
+    const call = vi.fn<Call>();
+    const root = new ElementStub("main");
+    const ctx = context(call, ["create_story"]);
+    await renderIntake(root, ctx);
+    expect(
+      root.find((node) => node.className.includes("intake-req-panel")).hidden,
+    ).toBe(true);
+    expect(root.textContent).not.toContain("可提需 + 带入用户需求");
+    expect(call).not.toHaveBeenCalled();
+    await renderIntake(root, context(call));
+    expect(root.textContent).not.toContain("前往需求流转");
+  });
+
+  it.each(["PERMISSION_DENIED", "NOT_FOUND"])(
+    "FB-005 自动加载清单遇到 %s 时仅收起附属区域，刷新恢复后可继续带入",
+    async (code) => {
+      const denied = { ok: false, code, message: "对象不存在或没有查看权限。" };
+      const call = vi
+        .fn<Call>()
+        .mockResolvedValueOnce(denied)
+        .mockResolvedValueOnce(
+          result({ items: [story], countsByProgress: { 未就绪: 1 } }),
+        );
+      const root = new ElementStub("main");
+      const onSync = vi.fn<(load: () => Promise<void>) => void>();
+      const ctx = context(call, ["create_story", "query_stories"]);
+      await renderIntake(root, { ...ctx, onSync });
+      const panel = root.find((node) =>
+        node.className.includes("intake-req-panel"),
+      );
+      expect(panel.hidden).toBe(true);
+      expect(root.textContent).not.toContain(denied.message);
+      expect(ctx.renderWrite).toHaveBeenCalledOnce();
+      await onSync.mock.calls[0]?.[0]();
+      expect(panel.hidden).toBe(false);
+      expect(button(root, "一键带入并关联")).toBeTruthy();
+    },
+  );
+
+  it("FB-005 清单加载保留网络和条件错误，业务反馈部分成功时仍展示数据与缺口", async () => {
+    const root = new ElementStub("main");
+    const call = vi
+      .fn<Call>()
+      .mockRejectedValueOnce(new Error("请求超时"))
+      .mockResolvedValueOnce({
+        ok: false,
+        code: "MISSING_REQUIRED",
+        message: "需要补齐条件",
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("清单不可读"), { code: "PERMISSION_DENIED" }),
+      )
+      .mockResolvedValueOnce(
+        result({ items: [story], countsByProgress: { 未就绪: 1 } }),
+      );
+    const ctx = context(call, ["create_story", "query_stories"]);
+    await renderIntake(root, ctx);
+    expect(root.textContent).toContain("请求超时");
+    await button(root, "重新读取").emit("click");
+    expect(root.textContent).toContain("需要补齐条件");
+    ctx.role.id = "FB";
+    await renderIntake(root, ctx);
+    expect(
+      root.find((node) => node.className.includes("intake-req-panel")).hidden,
+    ).toBe(false);
+    expect(root.textContent).toContain("部分数据未读取");
+    expect(root.textContent).toContain(story.title);
+  });
+
   it("从真实未关联清单带入当前提需表单并保留读取缺口", async () => {
     const requirement = { ...story, feedbackBy: "业务同事" };
     const call = vi
@@ -748,10 +845,41 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     await button(root, "同步详情").emit("click");
     expect(root.textContent).not.toContain(story.title);
     expect(root.textContent).not.toContain("待传递");
-    expect(root.textContent).toContain("无法核实当前权限");
-    await button(root, "转发给业务").emit("click");
+    expect(root.textContent).not.toMatch(
+      /无法核实当前权限|转发给业务|重新读取/u,
+    );
+    expect(root.textContent).toContain("当前范围内没有可显示的需求");
     expect(root.textContent).not.toContain(designDetail.card);
-    expect(call).toHaveBeenCalledTimes(3);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("FB-006 未授权详情不出现红色报错、编号或刷新按钮，连接失败仍可重试", async () => {
+    for (const code of ["NOT_FOUND", "NETWORK_ERROR"]) {
+      const denied = code === "NOT_FOUND";
+      const call = vi
+        .fn<Call>()
+        .mockRejectedValue(
+          Object.assign(
+            new Error(denied ? "对象不存在或没有查看权限。" : "连接中断"),
+            { code },
+          ),
+        );
+      const root = new ElementStub("main");
+      await renderStoryDrawer(
+        root,
+        { ...context(call, ["get_story_progress"]), serverMode: true },
+        201,
+      );
+      if (denied) {
+        expect(root.textContent).not.toMatch(
+          /查看权限|#201|转发给业务|重新读取/u,
+        );
+        expect(root.textContent).toContain("当前范围内没有可显示的需求");
+      } else {
+        expect(root.textContent).toContain("连接中断");
+        expect(root.textContent).toContain("重新读取");
+      }
+    }
   });
 
   it("CR-020 评审已完成可准备移交并核对接收人，不能自动确认传递", async () => {

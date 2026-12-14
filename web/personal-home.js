@@ -80,7 +80,8 @@ const toolSummaries = {
   set_story_meta: "登记发布门禁例外说明与审批依据",
 };
 
-const taskListLimit = 8;
+const taskListLimit = 4;
+const storyListLimit = 4;
 
 function storyOf(item) {
   return typeof item?.title === "string";
@@ -281,7 +282,7 @@ function groupNavigation(items = []) {
         tool: item.tool,
         label: item.label || item.tool,
         kind: item.kind || "read",
-        summary: toolSummaries[item.tool] || "",
+        summary: item.summary || toolSummaries[item.tool] || "",
         entries: [],
       };
       map.set(item.tool, group);
@@ -462,11 +463,10 @@ function renderNavigationCard(root, ctx) {
   const head = add(section, "div", undefined, "panel-head");
   const copy = add(head, "div", undefined, "workbench-panel-heading");
   add(copy, "h2", "工作入口", "panel-title");
-  add(copy, "p", "选择要做的事，再按需要选择职责。", "panel-sub");
 
   if (!reads.length && !writes.length && !workByRole?.entries.length) {
     add(section, "p", "当前账号暂无额外可用工作入口。", "empty-inline");
-    return;
+    return section;
   }
 
   function renderGroup(title, groups) {
@@ -477,7 +477,8 @@ function renderNavigationCard(root, ctx) {
     for (const group of groups) {
       const tile = add(grid, "div", undefined, "ph-nav-tile");
       const info = add(tile, "div", undefined, "ph-nav-tile-info");
-      add(info, "strong", group.label, "ph-nav-tile-title");
+      if (group.entries.length > 1)
+        add(info, "strong", group.label, "ph-nav-tile-title");
       if (group.summary) {
         add(info, "p", group.summary, "ph-nav-tile-sub");
       }
@@ -487,33 +488,32 @@ function renderNavigationCard(root, ctx) {
         const control = button(
           actions,
           group.label,
-          () => ctx.openRoleTool?.(entry.roleId, entry.tool),
+          () =>
+            entry.tool === "create_story" && ctx.navigate
+              ? ctx.navigate("intake")
+              : ctx.openRoleTool?.(entry.roleId, entry.tool),
           group.kind === "write"
             ? "btn-primary btn-sm"
             : "btn-secondary btn-sm",
         );
         if (control) {
-          control.title = "以「" + entry.roleLabel + "」授权打开";
-          control.setAttribute(
-            "aria-label",
-            group.label + "（" + entry.roleLabel + "）",
-          );
+          control.title = group.summary || group.label;
+          control.setAttribute("aria-label", group.label);
         }
-        add(info, "span", "授权：" + entry.roleLabel, "ph-nav-role-note");
       } else {
         for (const entry of group.entries) {
           const control = button(
             actions,
-            entry.roleLabel,
+            entry.scopeLabel ?? entry.roleLabel,
             () => ctx.openRoleTool?.(entry.roleId, entry.tool),
             "btn-secondary btn-sm",
           );
           if (control) {
             control.title =
-              "仅本次操作使用「" + entry.roleLabel + "」授权，不切换当前页面";
+              group.label + " · " + (entry.scopeLabel ?? entry.roleLabel);
             control.setAttribute(
               "aria-label",
-              group.label + "（" + entry.roleLabel + "）",
+              group.label + "（" + (entry.scopeLabel ?? entry.roleLabel) + "）",
             );
           }
         }
@@ -521,34 +521,33 @@ function renderNavigationCard(root, ctx) {
     }
   }
 
-  renderGroup("查询与协作工作台", reads);
-  renderGroup("受控写入操作", writes);
+  renderGroup("查询进展", reads);
+  renderGroup("办理事项", writes);
 
   if (workByRole?.entries.length) {
     const secondary = add(section, "div", undefined, "ph-nav-secondary");
-    add(
-      secondary,
-      "span",
-      "按单一职责查看工作明细：",
-      "ph-nav-secondary-label",
-    );
+    add(secondary, "span", "工作明细", "ph-nav-secondary-label");
     const list = add(secondary, "div", undefined, "ph-nav-roles");
     for (const entry of workByRole.entries) {
       const control = button(
         list,
-        entry.roleLabel,
+        entry.scopeLabel ?? entry.roleLabel,
         () => ctx.openRoleTool?.(entry.roleId, entry.tool),
         "btn-ghost btn-sm",
       );
       if (control) {
-        control.title = "查看「" + entry.roleLabel + "」职责下的工作明细";
+        control.title = "查看" + (entry.scopeLabel ?? entry.roleLabel);
         control.setAttribute(
           "aria-label",
-          workByRole.label + "（" + entry.roleLabel + "）",
+          workByRole.label +
+            "（" +
+            (entry.scopeLabel ?? entry.roleLabel) +
+            "）",
         );
       }
     }
   }
+  return section;
 }
 
 export async function renderPersonalHome(container, ctx) {
@@ -563,25 +562,22 @@ export async function renderPersonalHome(container, ctx) {
     "bzt-page workbench-home ph-page",
   );
 
+  if (
+    ctx.serverMode &&
+    ctx.role?.actions &&
+    !ctx.role.actions.includes("get_my_work")
+  ) {
+    renderNavigationCard(root, ctx);
+    return;
+  }
   const head = add(root, "header", undefined, "page-head");
   const titleWrap = add(head, "div");
   const titleRow = add(titleWrap, "div", undefined, "page-title-row");
-  add(titleRow, "h1", "个人待办", "page-title");
+  add(titleRow, "h1", "首页", "page-title");
   if (ctx.readOnly) badge(titleRow, "只读视图", "muted");
   const priorityNote = add(titleWrap, "p", undefined, "ph-priority-note");
   priorityNote.setAttribute("aria-live", "polite");
   const headActions = add(head, "div", undefined, "page-head-actions");
-  const jump = designer
-    ? button(
-        headActions,
-        "交接与跟进",
-        () => {
-          toHandleCard.focus({ preventScroll: true });
-          toHandleCard.scrollIntoView({ block: "start" });
-        },
-        "btn-secondary btn-sm ph-jump",
-      )
-    : undefined;
   const reloadBtn = button(
     headActions,
     "重新读取",
@@ -591,6 +587,8 @@ export async function renderPersonalHome(container, ctx) {
     "btn-secondary btn-sm",
   );
 
+  const overview = add(root, "nav", undefined, "ph-overview");
+  overview.setAttribute("aria-label", "工作概览");
   const statusHost = add(root, "div", undefined, "ph-status-host");
   const mainGrid = add(
     root,
@@ -619,15 +617,74 @@ export async function renderPersonalHome(container, ctx) {
     "panel-card ph-handoff",
   );
   const risksCard = add(sideStack, "section", undefined, "panel-card ph-risks");
-  if (designer) {
-    toHandleCard.setAttribute("tabindex", "-1");
-    toHandleCard.setAttribute("aria-label", "设计交接与跟进");
-  }
   if (feedbackOnly) {
     primaryStack.replaceChildren(storiesCard);
     mainGrid.replaceChildren(primaryStack);
   }
-  renderNavigationCard(root, ctx);
+  const navigationCard = renderNavigationCard(root, ctx);
+  const sections = [];
+  function section(id, label, target) {
+    target.setAttribute("id", id);
+    target.setAttribute("tabindex", "-1");
+    target.setAttribute("aria-label", label);
+    const entry = { id, label, target };
+    const link = button(
+      overview,
+      undefined,
+      () => jump?.(entry),
+      "ph-overview-link",
+    );
+    link.setAttribute("aria-controls", id);
+    const line = add(link, "span", undefined, "ph-overview-heading");
+    add(line, "span", label);
+    const value = add(line, "strong", undefined, "ph-overview-count");
+    const detail = add(link, "span", undefined, "ph-overview-detail");
+    const example = add(link, "span", undefined, "ph-overview-item");
+    sections.push(entry);
+    return (total, hint, urgent = false, first) => {
+      value.textContent = total;
+      detail.textContent = hint;
+      example.hidden = !first;
+      example.textContent = first
+        ? typeof first === "string"
+          ? first
+          : "#" + first.id + " " + titleOf(first)
+        : "";
+      example.title = example.textContent;
+      link.setAttribute("data-priority", urgent ? "urgent" : "normal");
+    };
+  }
+  const taskSummary = feedbackOnly
+    ? undefined
+    : section("ph-tasks", "个人待办", tasksCard);
+  const storySummary = section(
+    "ph-stories",
+    feedbackOnly ? "我提出的需求" : "我的需求",
+    storiesCard,
+  );
+  const handoffSummary = feedbackOnly
+    ? undefined
+    : section(
+        "ph-handoff",
+        designer ? "设计交接" : "待接收与评审",
+        toHandleCard,
+      );
+  const toolSummary = section("ph-tools", "工作入口", navigationCard);
+  const jump = ctx.bindHomeSections?.(sections, ctx.signal);
+  const tools = groupNavigation(ctx.navigation);
+  const toolCount =
+    tools.writes.length + tools.reads.length + (tools.workByRole ? 1 : 0);
+  const labels = (groups) =>
+    groups
+      .slice(0, 2)
+      .map((item) => item.label)
+      .join(" · ");
+  toolSummary(
+    toolCount ? toolCount + " 项" : "",
+    labels(tools.writes) || labels(tools.reads) || "查看可用操作",
+    false,
+    tools.writes.length ? labels(tools.reads) : "",
+  );
 
   let data = emptyData();
   const followUps = new Map();
@@ -821,6 +878,11 @@ export async function renderPersonalHome(container, ctx) {
       summary.push("跟进尚未就绪的需求");
     if (!summary.length && (data.maintained.length || data.raised.length))
       summary.push("查看你维护或提出的需求进展");
+    if (!summary.length && maintenanceHint && !limited) {
+      priorityNote.textContent =
+        "已核实范围内暂无待办，还有需求待核对维护人。请在「我的需求」查看。";
+      return;
+    }
     priorityNote.textContent = summary.length
       ? (limited ? "已核实范围内，" : "") + summary.join("，") + "。"
       : limited
@@ -1428,9 +1490,32 @@ export async function renderPersonalHome(container, ctx) {
       completeness:
         stage2.status === "partial" || maintenanceHint ? "partial" : "complete",
     };
-    badge(titleRow, count(s2Source, rows.length, " 条"), "primary");
+    const total = count(s2Source, rows.length, " 条");
+    badge(titleRow, total, "primary");
+    const statuses = new Map();
+    for (const { story } of rows) {
+      const state = story.progress?.value;
+      if (state) statuses.set(state, (statuses.get(state) ?? 0) + 1);
+    }
+    const hints = [...statuses]
+      .sort(([a], [b]) => Number(b === "待验收") - Number(a === "待验收"))
+      .slice(0, 2)
+      .map(([state, n]) => state + " " + n);
+    const firstStory =
+      rows.find(({ story }) => story.progress?.value === "待验收") ?? rows[0];
+    storySummary(
+      total,
+      hints.join(" · ") ||
+        (s2Source.completeness === "partial"
+          ? "部分待核对"
+          : rows.length
+            ? "查看跟进进展"
+            : "暂无需求"),
+      false,
+      firstStory?.story,
+    );
     if (maintenanceHint) {
-      const note = add(storiesCard, "div", undefined, "empty-state-action");
+      const note = add(storiesCard, "div", undefined, "ph-coverage-note");
       add(note, "p", maintenanceHint, "panel-sub");
       if (
         ctx.openRoleTool &&
@@ -1467,7 +1552,9 @@ export async function renderPersonalHome(container, ctx) {
     }
 
     const ul = add(storiesCard, "ul", undefined, "item-list");
-    for (const { story, tags } of storiesExpanded ? rows : rows.slice(0, 6)) {
+    for (const { story, tags } of storiesExpanded
+      ? rows
+      : rows.slice(0, storyListLimit)) {
       const li = add(ul, "li", undefined, "item-row");
       const main = add(li, "div", undefined, "item-row-main");
       const rowTitle = add(main, "div", undefined, "item-row-title");
@@ -1527,10 +1614,80 @@ export async function renderPersonalHome(container, ctx) {
       if (subParts.length)
         add(main, "span", subParts.join(" · "), "item-row-sub");
     }
-    expandList(storiesCard, rows.length - 6, storiesExpanded, " 条需求", () => {
-      storiesExpanded = !storiesExpanded;
-      renderStories(tasks);
-    });
+    expandList(
+      storiesCard,
+      rows.length - storyListLimit,
+      storiesExpanded,
+      " 条需求",
+      () => {
+        storiesExpanded = !storiesExpanded;
+        renderStories(tasks);
+      },
+    );
+  }
+
+  function renderOverview(tasks, collaboration) {
+    const error = stage1.status === "error" || stage2.status === "error";
+    const first = stage1.status === "ready" || stage1.status === "partial";
+    const ready =
+      first && stage2.status === "ready" && stage1.status === "ready";
+    const pending = error ? "待重新读取" : "正在核对…";
+    storySummary("—", pending);
+    if (feedbackOnly) return;
+    if (!first) {
+      taskSummary("—", pending);
+      handoffSummary("—", pending);
+      return;
+    }
+    const source = { data, completeness: ready ? "complete" : "partial" };
+    const urgent = tasks.filter((t) => t.timeState === "overdue").length;
+    const due = tasks.filter((t) => t.timeState === "due_today").length;
+    const dueSoon = tasks.filter((t) => t.timeState === "due_soon").length;
+    const hints = [
+      urgent && "逾期 " + urgent,
+      due && "今日到期 " + due,
+      dueSoon && "临近截止 " + dueSoon,
+    ].filter(Boolean);
+    const more = ready
+      ? "暂无待办"
+      : error
+        ? "待重新读取"
+        : stage2.status === "loading"
+          ? pending
+          : "部分待核对";
+    taskSummary(
+      count(source, tasks.length, " 项"),
+      hints.join(" · ") || (tasks.length ? "查看任务安排" : more),
+      urgent > 0,
+      tasks[0],
+    );
+    const receive = new Set(data.action.toReceive.map((s) => s.id));
+    const review = new Set(data.action.toReview.map((s) => s.id));
+    const queue =
+      collaboration?.queue ??
+      uniqueById([...inbox(), ...data.waiting_ready]).map((story) => ({
+        story,
+        label: receive.has(story.id)
+          ? "待接收"
+          : review.has(story.id)
+            ? "待评审"
+            : "未就绪",
+      }));
+    const groups = new Map();
+    for (const { label } of queue)
+      groups.set(label, (groups.get(label) ?? 0) + 1);
+    const summary = [...groups].map(([label, n]) => label + " " + n);
+    if (collaboration?.following.length)
+      summary.push("跟进 " + collaboration.following.length);
+    if (data.parentRisks.length)
+      summary.push("父任务风险 " + data.parentRisks.length);
+    const following = collaboration?.following ?? [];
+    handoffSummary(
+      count(source, queue.length + following.length, " 条"),
+      summary.join(" · ") || more,
+      false,
+      (queue[0] ?? following[0])?.story,
+    );
   }
 
   function redrawAll() {
@@ -1545,7 +1702,7 @@ export async function renderPersonalHome(container, ctx) {
       designer && ["ready", "partial"].includes(stage2.status)
         ? designWork(data, ctx.account)
         : undefined;
-    if (jump) jump.disabled = !collaboration && !inbox().length;
+    renderOverview(tasks, collaboration);
     renderPriority(tasks, collaboration);
     if (!feedbackOnly) {
       renderTasks(tasks, newTaskIds);

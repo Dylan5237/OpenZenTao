@@ -228,7 +228,12 @@ export async function startServer(options: StartServerOptions) {
   ): Promise<void> {
     setSecurityHeaders(res);
     const rawPath = req.url ?? "";
-    const path = rawPath.startsWith("/?") ? "/" : rawPath;
+    const contextPath = "/api/tasks/deadline-context";
+    const path = rawPath.startsWith(contextPath + "?")
+      ? contextPath
+      : rawPath.startsWith("/?")
+        ? "/"
+        : rawPath;
     const agent = Object.values(agentPaths).some((entry) => entry === path);
     const peopleAction = Object.entries(peopleAdminRoutes).find(
       ([route]) => path === "/api/admin/people/" + route,
@@ -291,7 +296,9 @@ export async function startServer(options: StartServerOptions) {
         "/api/call",
         "/api/updates",
         "/api/roles",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-adjust",
         "/api/tasks/deadline-notifications",
         "/api/tasks/deadline-notifications/remediate",
@@ -306,7 +313,9 @@ export async function startServer(options: StartServerOptions) {
       [
         "/api/session",
         "/api/startup",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-notifications",
         "/api/notifications/preview",
       ].includes(path)
@@ -420,12 +429,41 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (
+      path === "/api/intake/catalog" ||
+      path === contextPath ||
       path === "/api/tasks/deadline-candidates" ||
       path === "/api/notifications/preview"
     ) {
       try {
         const csrf = readHeader(req.headers["x-bzt-csrf"]);
         if (csrf !== undefined) runtime.verifyCsrf(sessionId, csrf);
+        if (path === "/api/intake/catalog")
+          return reply(res, 200, await runtime.getIntakeCatalog(sessionId));
+        if (path === contextPath) {
+          const params = new URLSearchParams(rawPath.slice(path.length + 1));
+          const fields = z
+            .strictObject({
+              taskId: z
+                .string()
+                .regex(/^[1-9]\d*$/u)
+                .transform(Number)
+                .pipe(z.int()),
+              role: z.string().min(1),
+            })
+            .safeParse(Object.fromEntries(params));
+          if (params.size !== 2 || !fields.success)
+            return failure(
+              res,
+              400,
+              "INVALID_INPUT",
+              "请核对任务编号和当前职责。",
+            );
+          return reply(
+            res,
+            200,
+            await runtime.getDeadlineContext(sessionId, fields.data),
+          );
+        }
         const value =
           path === "/api/notifications/preview"
             ? await runtime.getNotificationPreview(sessionId)

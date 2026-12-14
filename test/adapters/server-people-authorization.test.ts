@@ -23,6 +23,38 @@ const fixture = useServerFixture();
 const people = "/api/admin/people/";
 const options = { readOnly: false, peopleAdminAccounts: ["bob"] };
 
+it("FB-006 提需按需读取本人可见产品，登录不泄露其他产品和模块，撤权立即生效", async () => {
+  const config = {
+    products: {
+      29: { name: "协作", state: "design", projects: [107] },
+      30: { name: "不可见产品", state: "runtime", projects: [108] },
+    },
+    modules: { "29:5": { name: "检索" }, "30:6": { name: "不可见模块" } },
+    roles: { DS: ["alice"] },
+  };
+  const path = fixture.teamPath("instanceA");
+  await writeFile(path, JSON.stringify(config));
+  const alice = browser(await fixture.start(options));
+  const catalog = "/api/intake/catalog";
+  expect((await alice.send(catalog)).status).toBe(401);
+  const identity = await login(alice);
+  expect(JSON.stringify(identity.body)).not.toContain("不可见");
+  const result = await alice.send(catalog);
+  expect(result.status).toBe(200);
+  expect(result.body).toEqual({
+    products: [{ id: 29, name: "协作", modules: [{ id: 5, path: "检索" }] }],
+  });
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...config,
+      roleProductScopes: [{ account: "alice", role: "DS", productIds: [29] }],
+    }),
+  );
+  expect((await alice.send(catalog)).status).toBe(403);
+  expect(fixture.upstream().writes()).toHaveLength(0);
+});
+
 async function aliceStore() {
   for (const file of await filesBelow(fixture.root())) {
     if (!file.endsWith("state.db")) continue;

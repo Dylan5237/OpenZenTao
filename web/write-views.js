@@ -56,6 +56,28 @@ const intakeModes = [
   ["crossModule", "跨模块找后端"],
   ["backfilled", "急事先做后补录"],
 ];
+const intakeHints = {
+  standard: "在一个模块登记一条需求。先选模块，再写清要解决的问题。",
+  pair: "分别选择设计态和运行态模块，将同时生成两条关联草稿。",
+  crossModule: "选择需要配合的后端模块，有来源需求时填入它的编号。",
+  backfilled: "工作已开始时补登记。请按实际情况填写研发开始日期。",
+};
+const intakeSteps = ["归属与标题", "范围与验收", "来源与安排"];
+function intakeStep(name) {
+  if (
+    [
+      "product",
+      "module",
+      "title",
+      "derivesFrom",
+      "backfilled.actualStartedAt",
+    ].includes(name) ||
+    name.startsWith("pair.")
+  )
+    return 0;
+  if (name.startsWith("spec.") || name === "verify") return 1;
+  return 2;
+}
 const channels = [
   ["wecom", "企微"],
   ["meeting", "会议"],
@@ -136,7 +158,7 @@ const forms = {
   create_story: [
     field("product", "产品名称或编号", "text", required),
     field("module", "模块路径或编号", "text", required),
-    field("category", "需要先走设计吗？（N02）", "segments", {
+    field("category", "需要先走设计吗？", "segments", {
       choices: [
         ["", "按规范推荐"],
         ["design", "先走设计（设计类）"],
@@ -144,10 +166,10 @@ const forms = {
       ],
       full: true,
     }),
-    field("plan", "本月 L3 计划（N04）", "text", {
+    field("plan", "本月计划", "text", {
       placeholder: "自动匹配本月计划",
     }),
-    field("version", "目标版本标签（N04）", "text", {
+    field("version", "目标版本标签", "text", {
       placeholder: "暂不绑定版本",
     }),
     field("title", "需求标题", "text", {
@@ -155,8 +177,8 @@ const forms = {
       full: true,
       placeholder: "用清晰的结果描述诉求…",
     }),
-    field("feedbackBy", "谁提出的（来源必登记 · N01）"),
-    field("intake.channel", "来源渠道（N01）", "select", {
+    field("feedbackBy", "谁提出的"),
+    field("intake.channel", "来源渠道", "select", {
       choices: [["", "选择渠道"], ...channels],
     }),
     field("requirementId", "关联用户需求编号（可选）", "id", {
@@ -171,7 +193,7 @@ const forms = {
       ...required,
       when: paired,
     }),
-    field("derivesFrom", "触发源需求（derivesFrom）", "id", {
+    field("derivesFrom", "来源需求编号（可选）", "id", {
       when: crossModule,
     }),
     field("backfilled.actualStartedAt", "研发实际开始日期", "date", {
@@ -192,10 +214,10 @@ const forms = {
       full: true,
       placeholder: "可选：明确本期排除边界，减少返工",
     }),
-    field("spec.designRef.doc", "设计文档（可选 · R05）", "text", {
+    field("spec.designRef.doc", "设计文档（可选）", "text", {
       placeholder: "如：《权限系统架构详设》",
     }),
-    field("spec.designRef.section", "设计文档章节（R05）", "text", {
+    field("spec.designRef.section", "设计文档章节", "text", {
       placeholder: "章节（如 §3.2）",
     }),
     field("spec.designRef.version", "设计文档版本", "text", { advanced: true }),
@@ -450,6 +472,9 @@ function buildForm(make, tool, role, initial, options) {
   const isIntake = tool === "create_story";
   const simple = isIntake && role === "FB" && options.intakePage;
   const intakePage = isIntake && options.intakePage;
+  const guided = Boolean(intakePage && !simple);
+  let step = 0;
+  const lastStep = intakeSteps.length - 1;
   const choices = intakeModes.filter(
     ([mode]) => role !== "RD" || mode !== "pair",
   );
@@ -470,6 +495,15 @@ function buildForm(make, tool, role, initial, options) {
   form.noValidate = true;
   const fieldset = make("fieldset", "", "write-fieldset");
   if (intakePage) fieldset.className += " intake-form-body";
+  const progress = guided && make("ol", "", "intake-progress");
+  if (guided) {
+    progress.setAttribute("aria-label", "提需步骤");
+    progress.tabIndex = -1;
+    intakeSteps.forEach((label, index) =>
+      progress.append(make("li", `${index + 1} · ${label}`)),
+    );
+    form.append(progress);
+  }
   const grid = make("div", "", "form-grid");
   const details = make("details");
   details.append(make("summary", simple ? "提交所需补充内容" : "补充信息"));
@@ -478,6 +512,7 @@ function buildForm(make, tool, role, initial, options) {
   const fields = [];
   const settings = [];
   const manualCatalog = new Set();
+  const catalogPickers = new Map();
   const manualOverrides = new Set();
   const catalog = catalogEntries(options.intakeCatalog);
 
@@ -515,7 +550,13 @@ function buildForm(make, tool, role, initial, options) {
   function switchIntakeMode(mode) {
     if (mode === "batchImport" && !options.showBatch) return;
     batch = mode === "batchImport";
-    if (!batch && choices.some(([value]) => value === mode)) intakeMode = mode;
+    if (!batch && choices.some(([value]) => value === mode)) {
+      if (guided && intakeMode !== mode) {
+        step = 0;
+        details.open = false;
+      }
+      intakeMode = mode;
+    }
     options.showBatch?.(batch);
   }
 
@@ -550,9 +591,14 @@ function buildForm(make, tool, role, initial, options) {
     const wrapper = make(
       "label",
       "",
-      prefix ? "bzt-field is-full" : "bzt-field",
+      guided
+        ? "bzt-field is-full is-required"
+        : prefix
+          ? "bzt-field is-full"
+          : "bzt-field",
     );
     const picker = make("select", "", "bzt-input");
+    catalogPickers.set(prefix, { wrapper, control: picker });
     picker.name = `${prefix}catalog`;
     const placeholder = make("option", `请选择${label}`);
     placeholder.value = "";
@@ -590,7 +636,8 @@ function buildForm(make, tool, role, initial, options) {
         manualCatalog.has(prefix) ||
         (!entry &&
           Boolean(productField.control.value || moduleField.control.value));
-      wrapper.hidden = when ? !when(selection) : false;
+      wrapper.hidden =
+        (guided && step !== 0) || (when ? !when(selection) : false);
       picker.value = manuallyEntered ? "manual" : (entry?.key ?? "");
       if (!manuallyEntered) {
         productField.wrapper.hidden = true;
@@ -628,7 +675,7 @@ function buildForm(make, tool, role, initial, options) {
         control,
         segments(
           spec.label,
-          spec.name === "category"
+          spec.name === "category" && !guided
             ? spec.choices.filter(([value]) => value)
             : spec.choices,
           () => control.value,
@@ -690,7 +737,7 @@ function buildForm(make, tool, role, initial, options) {
     picker.append(defaultChoice, manualChoice);
     label.append(make("span", spec.label), picker);
     group.append(label);
-    grid.append(group);
+    extra.append(group);
     appendField(
       {
         ...spec,
@@ -714,7 +761,8 @@ function buildForm(make, tool, role, initial, options) {
       const show =
         manualOverrides.has(spec.name) || Boolean(control.value.trim());
       picker.value = show ? "manual" : "";
-      wrapper.hidden = !show;
+      group.hidden = step !== lastStep;
+      wrapper.hidden = group.hidden || !show;
     });
   }
 
@@ -722,7 +770,7 @@ function buildForm(make, tool, role, initial, options) {
   const alongsideCatalog = isIntake && catalog.length > 0;
   if (alongsideCatalog) {
     appendCatalog("", simple ? "涉及平台与功能模块" : "产品与模块");
-    if (!simple)
+    if (!simple && !guided)
       appendField({
         ...specs.find(({ name }) => name === "category"),
         full: false,
@@ -739,14 +787,23 @@ function buildForm(make, tool, role, initial, options) {
       );
       continue;
     }
-    if (alongsideCatalog && spec.name === "category") continue;
+    if (alongsideCatalog && !guided && spec.name === "category") continue;
     if (intakePage && ["plan", "version"].includes(spec.name)) {
       appendOverride(spec);
       continue;
     }
     if (spec.name === "pair.product")
       appendCatalog("pair.", "配对产品与模块", paired);
-    appendField(spec);
+    if (
+      guided &&
+      [
+        "spec.notInScope",
+        "spec.designRef.doc",
+        "spec.designRef.section",
+      ].includes(spec.name)
+    )
+      appendField({ ...spec, advanced: true });
+    else appendField(spec);
   }
 
   const modeField = locate("mode")?.control;
@@ -757,29 +814,11 @@ function buildForm(make, tool, role, initial, options) {
   addChild.type = "button";
   children.append(childRows, addChild);
   const routing = make("p", "", "form-footer-note");
-  const missingScope = make("p", "请写清本次实现范围。", "field-warn is-full");
-  const missingSection = make(
-    "p",
-    "R05 提醒：填写了设计文档名但未注明章节，请补充章节编号或标题。",
-    "field-warn is-full",
-  );
-  const pairedNote = make(
-    "div",
-    "将为所选产品与配对产品生成草稿，关联方式以预览为准。",
-    "bzt-alert tone-info",
-  );
-  if (intakePage && !simple) {
-    locate("spec.scope").wrapper.append(missingScope);
-    grid.insertBefore?.(missingSection, locate("verify").wrapper);
-  }
+  const scenarioHint = guided && make("p", "", "intake-hint");
+  if (guided) fieldset.append(scenarioHint);
   const routeValues =
     options.routeStrip &&
-    [
-      "归属产品",
-      "L3 月度计划",
-      "草稿默认指派给（状态维护人 · N05）",
-      "后续移交研发主管（接收人 · N10）",
-    ].map((label) => {
+    ["归属产品", "月度计划", "草稿维护人", "后续移交给"].map((label) => {
       const cell = make("div", "", "routing-cell");
       const value = make("strong");
       cell.append(make("span", label), value);
@@ -798,7 +837,8 @@ function buildForm(make, tool, role, initial, options) {
       const visible =
         !(simple && spec.advanced && !completing) &&
         (!spec.when || spec.when(selection));
-      wrapper.hidden = !visible;
+      // 切换步骤只收起控件，跨场景的字段才从最终预览中排除。
+      wrapper.hidden = !visible || (guided && intakeStep(spec.name) !== step);
       control.disabled = !visible;
       control.required = visible && spec.required === true;
     }
@@ -808,12 +848,29 @@ function buildForm(make, tool, role, initial, options) {
     );
     if (isIntake) {
       const entry = matchingModule();
+      if (guided) {
+        intakeSteps.forEach((_, index) =>
+          progress.children[index].setAttribute(
+            "aria-current",
+            index === step ? "step" : "false",
+          ),
+        );
+        back.hidden = step === 0;
+        back.disabled = locked;
+        if (options.routeStrip)
+          options.routeStrip.hidden = batch || step !== lastStep;
+        scenarioHint.hidden = step !== 0;
+        scenarioHint.textContent = intakeHints[intakeMode];
+      }
       routing.textContent = simple
         ? completing
           ? "补齐实际信息后，核对预览并提交草稿。"
           : "提交时先核对诉求内容。"
-        : "预览会展示字段来源、计划、状态维护人与指派对象。";
+        : guided && step !== lastStep
+          ? `下一步：${intakeSteps[step + 1]}`
+          : "先核对内容和指派对象，确认后才会创建草稿。";
       submitLabel = simple && !completing ? "提交诉求" : "预览并创建";
+      if (guided) submitLabel = step === lastStep ? "预览需求" : "下一步";
       if (!locked) updateSubmitLabel(submitLabel);
       if (routeValues) {
         const [product, plan, maintainer, receiver] = routeValues;
@@ -829,15 +886,6 @@ function buildForm(make, tool, role, initial, options) {
               ? entry.module.designLead
               : "按规范指派 · 见预览";
         receiver.textContent = entry?.module.devLead ?? "按模块配置 · 见预览";
-      }
-      if (!simple) {
-        missingScope.hidden = Boolean(
-          locate("spec.scope").control.value.trim(),
-        );
-        missingSection.hidden =
-          !locate("spec.designRef.doc").control.value.trim() ||
-          Boolean(locate("spec.designRef.section").control.value.trim());
-        pairedNote.hidden = intakeMode !== "pair";
       }
     }
   }
@@ -899,7 +947,15 @@ function buildForm(make, tool, role, initial, options) {
   const submit = make("button", "", "btn-primary");
   function updateSubmitLabel(label) {
     submit.textContent = label;
-    if (intakePage) adorn(submit, simple && !completing ? "Send" : "Sparkles");
+    if (intakePage)
+      adorn(
+        submit,
+        guided && step !== lastStep
+          ? "ArrowRight"
+          : simple && !completing
+            ? "Send"
+            : "Sparkles",
+      );
   }
   updateSubmitLabel(submitLabel);
   submit.type = "submit";
@@ -909,8 +965,17 @@ function buildForm(make, tool, role, initial, options) {
     intakePage ? "form-footer-bar" : "filter-actions",
   );
   if (isIntake) footer.append(routing);
+  const back = guided && make("button", "上一步", "btn-secondary");
+  if (guided) {
+    back.type = "button";
+    back.addEventListener("click", () => {
+      if (locked || !step) return;
+      clearInvalid();
+      moveTo(step - 1);
+    });
+    footer.append(back);
+  }
   footer.append(submit);
-  if (intakePage && !simple) fieldset.append(pairedNote);
   if (simple)
     details.addEventListener("toggle", () => {
       if (completing) return;
@@ -918,12 +983,6 @@ function buildForm(make, tool, role, initial, options) {
       if (completing) sync();
     });
   form.append(fieldset, footer);
-  for (const name of [
-    "spec.scope",
-    "spec.designRef.doc",
-    "spec.designRef.section",
-  ])
-    locate(name)?.control.addEventListener("input", sync);
   form.addEventListener("change", sync);
 
   function apply(input) {
@@ -946,12 +1005,12 @@ function buildForm(make, tool, role, initial, options) {
       advanced ||= spec.advanced === true;
     }
     sync();
-    if (advanced) details.open = true;
+    if (advanced && !guided) details.open = true;
   }
 
   apply(initial);
 
-  function payload() {
+  function payload(currentStep) {
     const input = {};
     if (
       options.writeNotification === false &&
@@ -959,7 +1018,11 @@ function buildForm(make, tool, role, initial, options) {
     )
       input.notify = false;
     for (const { spec, control } of fields) {
-      if (control.disabled) continue;
+      if (
+        control.disabled ||
+        (currentStep !== undefined && intakeStep(spec.name) !== currentStep)
+      )
+        continue;
       const value = valueOf(spec, control);
       if (value !== undefined) setValue(input, spec.name, value);
     }
@@ -976,10 +1039,13 @@ function buildForm(make, tool, role, initial, options) {
       input.cleanup.scope ??= {};
     }
     if (input.intake && (!input.intake.channel || !input.intake.rawText))
-      throw new Error("请同时填写反馈渠道和反馈原话。");
+      throw fieldError("请同时填写反馈渠道和反馈原话。", "intake.channel");
     const ref = input.spec?.designRef ?? input.feature?.designRef;
     if (ref && (!ref.doc || !ref.section))
-      throw new Error("请同时填写设计文档和章节。");
+      throw fieldError(
+        "请同时填写设计文档和章节。",
+        guided ? `spec.designRef.${ref.doc ? "section" : "doc"}` : undefined,
+      );
     if (tool === "set_story_meta") input.waiver.rule = "R13";
     return input;
   }
@@ -993,6 +1059,7 @@ function buildForm(make, tool, role, initial, options) {
 
   function prefill(input) {
     if (locked) return false;
+    if (guided) step = 0;
     const mode = selectedIntakeMode(input);
     if (choices.some(([value]) => value === mode)) intakeMode = mode;
     if (batch) {
@@ -1009,15 +1076,27 @@ function buildForm(make, tool, role, initial, options) {
     manualCatalog.clear();
     manualOverrides.clear();
     intakeMode = defaultIntakeMode;
+    step = 0;
     if (isIntake && !simple) locate("category").control.value = "";
-    if (simple) {
-      completing = false;
-      details.open = false;
-    }
+    if (simple) completing = false;
+    if (intakePage) details.open = false;
     updateForm();
   }
 
+  function moveTo(index) {
+    step = index;
+    details.open = false;
+    fieldset.scrollTop = 0;
+    updateForm();
+    progress.focus?.();
+  }
+
   function prepareForm() {
+    if (guided && step !== lastStep) {
+      payload(step);
+      moveTo(step + 1);
+      return false;
+    }
     if (!simple || completing) return true;
     payload();
     completing = true;
@@ -1027,7 +1106,10 @@ function buildForm(make, tool, role, initial, options) {
   }
 
   function clearInvalid() {
-    for (const { wrapper, control } of fields) {
+    for (const { wrapper, control } of [
+      ...fields,
+      ...catalogPickers.values(),
+    ]) {
       wrapper.classList?.remove?.("is-invalid");
       control.removeAttribute?.("aria-invalid");
     }
@@ -1035,9 +1117,17 @@ function buildForm(make, tool, role, initial, options) {
   function markInvalid(fieldName) {
     clearInvalid();
     if (!fieldName) return;
-    const entry = locate(fieldName);
-    if (!entry) return;
+    let entry = locate(fieldName);
+    if (!entry || entry.control.disabled) return;
+    if (guided && step !== intakeStep(fieldName)) moveTo(intakeStep(fieldName));
     if (entry.spec.advanced) details.open = true;
+    if (
+      entry.wrapper.hidden &&
+      ["product", "module", "pair.product", "pair.module"].includes(fieldName)
+    )
+      entry =
+        catalogPickers.get(fieldName.startsWith("pair.") ? "pair." : "") ??
+        entry;
     entry.wrapper.classList?.add?.("is-invalid");
     entry.control.setAttribute?.("aria-invalid", "true");
     entry.wrapper.scrollIntoView?.({ block: "nearest" });
@@ -1369,7 +1459,7 @@ function list(make, tag, entries) {
   return node;
 }
 
-function previewBody(make, output, plan, showHeading) {
+function previewBody(make, output, plan, showHeading, input) {
   if (showHeading) output.append(make("h2", "操作预览"));
   const summary = make("div", "", "bzt-alert tone-info");
   const summaryBody = make("div");
@@ -1377,6 +1467,14 @@ function previewBody(make, output, plan, showHeading) {
   if (plan.preview.affects.length)
     summaryBody.append(
       make("p", `影响范围 ${plan.preview.affects.join("、")}`, "alert-sub"),
+    );
+  if (input?.backfilled?.actualStartedAt)
+    summaryBody.append(
+      make(
+        "p",
+        `补录的研发实际开始日期为 ${input.backfilled.actualStartedAt}。此日期记在诉求记录中，需求仍按草稿受理。`,
+        "alert-sub",
+      ),
     );
   summary.append(summaryBody);
   adorn(summary, "Info", 16);
@@ -1758,6 +1856,7 @@ export function renderWrite(
     if (!current() || busy || attempt?.acted) return;
     reset();
     let input;
+    let invalidIntakeField;
     try {
       clearInvalid();
       if (!prepareForm()) return;
@@ -1795,7 +1894,7 @@ export function renderWrite(
       openDialog("操作前预览确认", plan);
       show();
       output.hidden = false;
-      previewBody(make, output, plan, output === inline);
+      previewBody(make, output, plan, output === inline, input);
       revealResult("操作预览");
       if (
         !plan.opId ||
@@ -1816,12 +1915,24 @@ export function renderWrite(
       busy = false;
       showConfirmation(attempt);
     } catch (error) {
-      if (pending()) reset("生成预览失败。", error);
+      if (pending()) {
+        reset("生成预览失败。", error);
+        if (tool === "create_story" && options.intakePage && role !== "FB") {
+          const { missing, fields } = error?.details ?? {};
+          invalidIntakeField = [missing, fields]
+            .filter(Array.isArray)
+            .flat()
+            .find((name) => fieldLabels.has(name));
+        }
+      }
     } finally {
       finish();
       if (finishPreview === finish) finishPreview = undefined;
       busy = false;
-      if (current()) setLocked(false);
+      if (current()) {
+        setLocked(false);
+        if (invalidIntakeField) markInvalid(invalidIntakeField);
+      }
     }
   }
 

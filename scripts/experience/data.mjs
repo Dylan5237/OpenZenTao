@@ -41,6 +41,15 @@ export function dataset() {
     ],
     role: ["po", "dev", "qa", "ui", "pm", "others", "pm", "pm"][i],
   }));
+  // 独立的兼岗样例，不修改已有八个账号的产品或职责。不加入通知名单。
+  users.push({
+    id: users.length + 1,
+    account: "lead",
+    realname: "许宁",
+    role: "po",
+    dept: 1,
+    deleted: false,
+  });
   const products = ["天宫协作空间", "天宫报表"].map((name, i) => ({
     id: 29 + i,
     name,
@@ -77,7 +86,12 @@ export function dataset() {
       dev: { name: "研发组", lead: "rm", members: ["rd", "qa", "rm"] },
       design: { name: "设计组", lead: "dm", members: ["ds", "dm"] },
     },
-    roles: Object.fromEntries(roles.map((a) => [a.toUpperCase(), [a]])),
+    roles: Object.fromEntries(
+      roles.map((a) => [
+        a.toUpperCase(),
+        ["pm", "dm"].includes(a) ? [a, "lead"] : [a],
+      ]),
+    ),
 
     products: Object.fromEntries(
       products.map(({ id, name }, i) => [
@@ -342,7 +356,7 @@ export function dataset() {
     },
   ];
   const visibleProducts = (account) =>
-    ["pm", "pj", "rm"].includes(account) ? [29, 30] : [29];
+    ["pm", "pj", "rm", "lead"].includes(account) ? [29, 30] : [29];
   return {
     visibleProducts,
     team,

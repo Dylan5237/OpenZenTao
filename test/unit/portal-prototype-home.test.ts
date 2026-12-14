@@ -151,6 +151,7 @@ function page(
     readOnly?: boolean;
     designMaintainers?: { account: string; realname?: string; lead: boolean }[];
     displayName?: string;
+    dashboardLabel?: string;
     releaseCalendar?: { product: number; version: string; date: string }[];
   } = {},
 ) {
@@ -206,6 +207,99 @@ afterEach(() => {
 });
 
 describe("M2 集中模式个人待办", () => {
+  it("FB-001 首页先给可定位的紧急任务、需求、交接、工作入口概览，按需展开", async () => {
+    const root = new ElementStub("div");
+    const openRoleTool = vi.fn();
+    const navigate = vi.fn();
+    const target = {
+      ...story,
+      id: 116,
+      category: "design",
+      progress: { value: "待移交" },
+    };
+    const call = vi.fn(async () =>
+      data({
+        action: { overdue: [{ ...task, timeState: "overdue" }] },
+        maintained: [
+          target,
+          ...Array.from({ length: 7 }, (_, i) => ({ ...story, id: 220 + i })),
+        ],
+      }),
+    );
+    await renderPersonalHome(root, {
+      account: person.account,
+      role: { id: "DS" },
+      serverMode: true,
+      call,
+      openRoleTool,
+      navigate,
+      navigation: [
+        {
+          tool: "create_story",
+          label: "提需求",
+          kind: "write",
+          roleId: "DS",
+          roleLabel: "设计人员",
+        },
+      ],
+    });
+    const overview = root.descendants((n) => n.className === "ph-overview")[0]!;
+    expect(overview).toBeDefined();
+    shows(
+      overview,
+      "个人待办",
+      "逾期",
+      "我的需求",
+      "8 条",
+      "设计交接",
+      "待移交",
+      "工作入口",
+    );
+    shows(overview, "#11 校验部门筛选", "#116 <b>权限筛选</b>", "提需求");
+    expect(overview.descendants((n) => n.tag === "b")).toHaveLength(0);
+    const links = overview.descendants((n) => n.tag === "button");
+    expect(links.map((n) => n.attributes.get("aria-controls"))).toEqual([
+      "ph-tasks",
+      "ph-stories",
+      "ph-handoff",
+      "ph-tools",
+    ]);
+    for (const link of links)
+      expect(
+        root.descendants(
+          (n) =>
+            n.attributes.get("id") === link.attributes.get("aria-controls"),
+        ),
+      ).toHaveLength(1);
+    find(root, "button", "提需求").click();
+    expect(navigate).toHaveBeenCalledWith("intake");
+    expect(openRoleTool).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+  it("FB-006 产品受限时不自动读取本人全量数据，仅给出获准操作", async () => {
+    const root = new ElementStub("div");
+    const call = vi.fn();
+    const openRoleTool = vi.fn();
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DM", products: [29], actions: ["query_stories"] },
+      navigation: [
+        {
+          tool: "query_stories",
+          label: "需求查询",
+          kind: "read",
+          roleId: "DM",
+          roleLabel: "设计主管",
+        },
+      ],
+      call,
+      openRoleTool,
+    });
+    expect(call).not.toHaveBeenCalled();
+    expect(root.textContent).not.toMatch(/暂无待办|无权|读取失败|设计交接/u);
+    find(root, "button", "需求查询").click();
+    expect(openRoleTool).toHaveBeenCalledWith("DM", "query_stories");
+  });
   it("CR-020 详情发现 Agent 移交、改派或本人任务改期才要求补读首页", async () => {
     const root = new ElementStub("div");
     const source = {
@@ -443,6 +537,8 @@ describe("M2 集中模式个人待办", () => {
       ],
     });
     expect(root.textContent).toContain("12 条未关闭需求尚未核对正文角色标签");
+    expect(root.textContent).not.toContain("当前没有需要你处理的事项");
+    expect(root.textContent).toContain("还有需求待核对维护人");
     find(root, "button", "核对我维护的需求").click();
     expect(openRoleTool).toHaveBeenCalledWith("DS", "query_stories", {
       role: "maintainer",
@@ -681,7 +777,7 @@ describe("M2 集中模式个人待办", () => {
     expect(root.textContent).not.toContain("按服务端");
     find(root, "button", "测试与验收 (1)").click();
     expect(matches()).toHaveLength(1);
-    find(root, "button", "展开其余 2 条需求").click();
+    find(root, "button", "展开其余 4 条需求").click();
     shows(root, "跟进项8");
     expect(call).toHaveBeenCalledTimes(2);
   });
@@ -1095,6 +1191,7 @@ describe("WEB-03 原型角色工作台", () => {
       {},
       {
         displayName: "登录姓名",
+        dashboardLabel: "团队评审",
         designMaintainers: [
           { ...person, lead: true },
           { ...teammate, lead: false },
@@ -1114,8 +1211,7 @@ describe("WEB-03 原型角色工作台", () => {
     await renderWorkbench(root, ctx);
     shows(
       root,
-      "登录姓名（设计主管）",
-      "工作台视图",
+      "团队评审",
       "现在需要您处理的事项",
       "团队与我维护的需求（按维护人筛选）",
       "全部设计团队",
@@ -1134,8 +1230,11 @@ describe("WEB-03 原型角色工作台", () => {
     expect(root.textContent).not.toContain(personal.title);
     find(root, "button", "转发进度卡").click();
     expect(ctx.openStory).toHaveBeenCalledWith(managed.id, "card");
-    find(root, "button", "融合视图").click();
-    expect(ctx.setMode).toHaveBeenCalledWith("hybrid");
+    expect(root.textContent).not.toMatch(/工作台视图|融合视图|经典表格/u);
+    expect(
+      root.descendants((node) => node.className.includes("role-chip")),
+    ).toHaveLength(0);
+    expect(ctx.setMode).not.toHaveBeenCalled();
     expect(ctx.call).toHaveBeenCalledWith("scan_workflow_risks", {
       scope: { mine: true },
       rules: ["R04"],
@@ -1188,14 +1287,7 @@ describe("WEB-03 原型角色工作台", () => {
       });
     });
     await renderWorkbench(root, ctx);
-    shows(
-      root,
-      "经典表格",
-      "研发需求列表",
-      "用户需求池",
-      "阶段进展",
-      story.title,
-    );
+    shows(root, "研发需求列表", "用户需求池", "阶段进展", story.title);
     expect(
       root.descendants((node) => node.className.includes("kpi-grid-3")),
     ).toHaveLength(0);
