@@ -2574,7 +2574,9 @@ function mountPortal(
     }
     if (route) id = route.id;
     const changed =
-      currentSection !== id || currentInitial?.tab !== initial.tab;
+      currentSection !== id ||
+      currentInitial?.tab !== initial.tab ||
+      initial.feedbackId !== undefined;
     discardPage();
     currentSection = id;
     if (changed || (id === "home" && !readMode)) {
@@ -2651,6 +2653,7 @@ function mountPortal(
       "release-risks": renderReleaseRisks,
     }[route.view ?? id];
     const ctx = viewContext(page.signal, true, requested ?? route.role);
+    if (route.roleId === "FB") ctx.feedbackId = initial.feedbackId;
     if (id === "release-risks") ctx.flatTeamNavigation = true;
     activityScope = session.scope(page.signal, ctx.role);
     currentView = ctx;

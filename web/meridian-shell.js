@@ -657,12 +657,24 @@ export function createMeridianShell({
       }
       const id = /^#?(\d+)$/.exec(q);
       if (id && Number.isSafeInteger(Number(id[1])) && Number(id[1]) > 0) {
-        rows.push({
-          name: "按编号查找 #" + id[1],
-          group: "需求",
+        const number = Number(id[1]);
+        // 受理单与研发需求的查询契约不同。先在反馈者自己的可见列表中定位。
+        const feedback = menu.find((entry) => entry.group === "feedback");
+        const findFeedback = {
+          name: "在我的反馈中查找 #" + number,
+          group: "我的反馈",
           sym: "Layers",
-          run: () => openStory(Number(id[1]), undefined, ctx.role),
-        });
+          run: () => openSection(feedback.id, { feedbackId: number }),
+        };
+        if (feedback && ctx.role.id === "FB") rows.push(findFeedback);
+        if (ctx.role.actions.includes("get_story_progress"))
+          rows.push({
+            name: (feedback ? "打开设计或研发需求 #" : "按编号查找 #") + number,
+            group: "需求",
+            sym: "Layers",
+            run: () => openStory(number, undefined, ctx.role),
+          });
+        if (feedback && ctx.role.id !== "FB") rows.push(findFeedback);
         paint(list, rows);
         return;
       }

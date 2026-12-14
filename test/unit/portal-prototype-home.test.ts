@@ -1328,6 +1328,40 @@ describe("WEB-03 原型角色工作台", () => {
     expect(root.textContent).not.toContain("研发测试中");
   });
 
+  it("US-FB-02 我的反馈可以核对第四条草稿，按受理单编号精确筛选后可清空", async () => {
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {
+        get_my_work: data({
+          raised: [1200, 12, 203, 204].map((id) => ({
+            ...story,
+            id,
+            title: "本人草稿" + id,
+          })),
+        }),
+        query_stories: data({
+          items: [{ ...story, id: 120, title: "原始诉求" }],
+        }),
+      },
+    );
+    await renderWorkbench(root, { ...ctx, feedbackId: 120 });
+    shows(root, "受理单 #120", "原始诉求");
+    expect(root.textContent).not.toContain("本人草稿1200");
+    expect(root.textContent).not.toContain("本人草稿204");
+    expect(root.textContent).not.toContain("查看全部");
+    find(root, "button", "清空").click();
+    shows(root, "本人草稿1200", "本人草稿204");
+    const cards = root.descendants(
+      (node) => node.tag === "button" && node.textContent === "查看进度卡片",
+    );
+    expect(cards).toHaveLength(4);
+    cards.at(-1)?.click();
+    expect(ctx.openStory).toHaveBeenCalledWith(204, "card");
+    expect(ctx.navigate).not.toHaveBeenCalled();
+  });
+
   it("业务反馈显示本人诉求的四步进度，带着原话进入预览流程", async () => {
     const { root, ctx } = page(
       "FB",

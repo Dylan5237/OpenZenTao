@@ -218,6 +218,8 @@ function filteredList(
     source,
     fields = [],
     search,
+    initialSearch,
+    matchNumber,
     placeholder,
     empty,
     display,
@@ -246,10 +248,12 @@ function filteredList(
     for (const row of visible) display(content, row);
   }
   const controls =
-    ctx.mode === "hybrid"
+    ctx.mode === "hybrid" || matchNumber
       ? filterControls(panel, {
-          fields,
+          fields: ctx.mode === "hybrid" ? fields : [],
           search,
+          initialSearch,
+          matchNumber,
           placeholder,
           onChange: refresh,
           pending: ctx.pending,
@@ -362,20 +366,17 @@ function feedbackStepper(parent, active) {
 }
 
 function renderFeedback(parent, ctx, { work, feedback }) {
-  const { panel, header } = card(parent, "我反馈的需求进展", {
-    subtitle: "跟进已登记的诉求和需求，查看当前处理人及下一步。",
+  const { panel } = card(parent, "我反馈的需求进展", {
+    subtitle: "按受理单或需求编号查找，也可用标题或负责人筛选本人反馈。",
   });
-  if (allowed(ctx, "query_stories"))
-    button(header, "查看全部", go(ctx, "stories"), "btn-sm");
+  panel.className += " workbench-feedback";
   const stories = unique(work.data?.raised);
   const requirements = unique(feedback?.data?.items).map((story) => ({
     ...story,
     requirement: true,
   }));
-  const rows = [
-    ...requirements,
-    ...(ctx.mode === "hybrid" ? stories : stories.slice(0, 3)),
-  ];
+  // 业务反馈者没有需求台账入口，必须能在这里查完本人已读取的反馈。
+  const rows = [...requirements, ...stories];
   const source =
     feedback?.error || limited(feedback) || (!work.data && feedback?.data)
       ? { ...work, data: work.data ?? feedback?.data, completeness: "partial" }
@@ -411,7 +412,9 @@ function renderFeedback(parent, ctx, { work, feedback }) {
       ),
     ],
     search: storySearch,
-    placeholder: "检索诉求 / 负责人…",
+    initialSearch: ctx.feedbackId ? "#" + ctx.feedbackId : "",
+    matchNumber: (story) => story.id,
+    placeholder: "输入编号、标题或负责人…",
     empty: "当前筛选条件下暂无需求记录。",
     contentClass: "fb-stories-stack vp-scroll",
     pendingRows: pendingFeedback,

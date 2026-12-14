@@ -197,6 +197,19 @@
   color: var(--warn);
 }
 
+.workbench-feedback .hybrid-input {
+  flex: 1 1 230px;
+  min-width: 0;
+  max-width: 360px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.workbench-feedback .hybrid-reset-btn {
+  height: 30px;
+  font-size: 12px;
+}
+
 .workbench-feedback-meta {
   display: flex;
   align-items: center;

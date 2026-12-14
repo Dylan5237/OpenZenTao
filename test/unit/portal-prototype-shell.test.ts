@@ -285,6 +285,11 @@ class ShellNodeStub {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
   }
 
+  input(value: string) {
+    this.value = value;
+    for (const listener of this.listeners.get("input") ?? []) listener({});
+  }
+
   showModal() {
     this.open = true;
   }
@@ -339,7 +344,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setupShell() {
+function setupShell(feedbackOnly = false) {
   const ids = new Map<string, ShellNodeStub>();
   for (const id of [
     "portal-shell",
@@ -400,7 +405,7 @@ function setupShell() {
   const fbRole = {
     id: "FB",
     label: "业务反馈者",
-    actions: ["get_my_work", "query_stories"],
+    actions: ["get_my_work", "query_stories", "get_story_progress"],
   };
   const identity = {
     account: "demo",
@@ -408,16 +413,21 @@ function setupShell() {
     displayName: "示例成员",
     serverMode: true,
     readOnly: true,
-    roles: [fbRole, rdRole],
+    roles: feedbackOnly ? [fbRole] : [fbRole, rdRole],
   };
   const openRoleTool = vi.fn();
+  const openSection = vi.fn();
+  const openStory = vi.fn();
+  const active = feedbackOnly ? fbRole : rdRole;
   const shell = createMeridianShell({
     byId: (id: string) => ids.get(id),
-    session: { identity, role: rdRole },
+    session: { identity, role: active },
     sectionsFor: (role: typeof rdRole) =>
-      sectionsFor(role, identity.readOnly, identity.serverMode),
-    openSection: vi.fn(),
-    openStory: vi.fn(),
+      sectionsFor(role, identity.readOnly, identity.serverMode).map(
+        (route: { id: string }) => ({ ...route, roleId: role.id }),
+      ),
+    openSection,
+    openStory,
     openTool: vi.fn(),
     getCurrent: () => "home",
     showAccount: vi.fn(),
@@ -442,12 +452,30 @@ function setupShell() {
       },
     ],
     openRoleTool,
-    contextFor: () => ({ call: vi.fn() }),
+    contextFor: () => ({ role: active, call: vi.fn() }),
   });
 
-  shell.drawSidebar(identity, rdRole);
-  return { shell, ids, openRoleTool, identity };
+  shell.drawSidebar(identity, active);
+  return { shell, ids, openRoleTool, identity, openSection, openStory };
 }
+
+it("US-FB-02 业务反馈者按受理单编号先查本人反馈，不把受理单当成研发需求", () => {
+  const { ids, openSection, openStory } = setupShell(true);
+  ids.get("command-button")!.click();
+  const dialog = ids
+    .get("portal-shell")!
+    .descendants((node) => node.classList.contains("cmd-palette"))[0]!;
+  dialog
+    .descendants((node) => node.classList.contains("cmd-input"))[0]!
+    .input("#120");
+  const results = dialog.descendants((node) =>
+    node.classList.contains("cmd-item"),
+  );
+  expect(results[0]?.textContent).toContain("在我的反馈中查找 #120");
+  results[0]?.click();
+  expect(openSection).toHaveBeenCalledWith("workbench", { feedbackId: 120 });
+  expect(openStory).not.toHaveBeenCalled();
+});
 
 it("有提需职责的只读账号仍可起草，移除职责后隐藏入口", () => {
   const { shell, ids, identity } = setupShell();
