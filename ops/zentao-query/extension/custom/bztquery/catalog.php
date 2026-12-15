@@ -124,12 +124,21 @@ trait BztQueryCatalog
             TABLE_PRODUCTPLAN . " WHERE deleted='0' AND product IN ($products) ORDER BY `begin` DESC,id DESC"), null, 'id');
         $links = [];
         foreach ($this->rows('SELECT l.plan,l.story,s.type,s.deleted,
-                (s.product=p.product AND (p.branch=0 OR FIND_IN_SET(s.branch,p.branch)) AND FIND_IN_SET(\'rnd\',s.vision)) verified
+                p.branch planBranches,s.branch storyBranch,product.type productType,
+                (s.product=p.product AND FIND_IN_SET(\'rnd\',s.vision)) verified
             FROM ' . TABLE_PLANSTORY . ' l JOIN ' . TABLE_PRODUCTPLAN . ' p ON p.id=l.plan
+            JOIN ' . TABLE_PRODUCT . ' product ON product.id=p.product
             LEFT JOIN ' . TABLE_STORY . " s ON s.id=l.story
             WHERE p.deleted='0' AND p.product IN ($products) ORDER BY l.plan,l.`order` DESC,l.id DESC") as $link) {
             if ($link['deleted'] === '1' || (int)$link['deleted'] === 1) continue;
-            if (!(int)$link['verified'] || !$this->storyAllowed((string)$link['type'])) {
+            // 22.6 productplan.branch 是字符串，普通产品允许空值。与整数比较会在
+            // MariaDB 上触发 1292，并且会把逗号列表误判为单个分支。
+            $branches = (string)$link['planBranches'];
+            $branch = (string)$link['storyBranch'];
+            $matches = $branches === ''
+                ? ($link['productType'] === 'normal' && $branch === '0')
+                : ($branch === '0' || in_array($branch, explode(',', $branches), true));
+            if (!(int)$link['verified'] || !$matches || !$this->storyAllowed((string)$link['type'])) {
                 $plans[$link['plan']]['incomplete'] = true;
                 continue;
             }
