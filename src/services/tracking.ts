@@ -695,6 +695,50 @@ class TrackingRead {
     return stories;
   }
 
+  // CR-021：按产品顺序核实到下一页首条。跨月归属、权限和进展都可能改变命中位置。
+  async matchStories(
+    productId: number | undefined,
+    type: "story" | "requirement",
+    through: number | undefined,
+    accept: (
+      row: Awaited<ReturnType<TrackingRead["stories"]>>[number],
+    ) => boolean,
+    match: (
+      row: Awaited<ReturnType<TrackingRead["stories"]>>[number],
+    ) => Promise<StoryItem | undefined>,
+  ) {
+    const batchSize = 4;
+    if (through === undefined) {
+      const rows = await this.stories(productId, type);
+      const matched = await mapWithConcurrency(
+        rows.filter(accept),
+        batchSize,
+        match,
+      );
+      return {
+        items: matched.filter((item) => item !== undefined),
+        stopped: false,
+      };
+    }
+    const seen = new Set<number>();
+    const items: StoryItem[] = [];
+    for (const product of await this.products(productId)) {
+      const rows = (await this.stories(product.id, type)).filter((row) => {
+        if (seen.has(row.id)) return false;
+        seen.add(row.id);
+        return accept(row);
+      });
+      for (let i = 0; i < rows.length; i += batchSize) {
+        const batch = await Promise.all(
+          rows.slice(i, i + batchSize).map(match),
+        );
+        for (const item of batch) if (item) items.push(item);
+        if (items.length > through) return { items, stopped: true };
+      }
+    }
+    return { items, stopped: false };
+  }
+
   detail(id: number, expected?: StoryScope) {
     const pending =
       this.storyDetails.get(id) ??
@@ -1171,8 +1215,27 @@ class TrackingRead {
         (isParent && !parents.has(id)) ||
         (parent != null && !ids.has(parent)),
     );
-    if (excluded || missing || incompleteTree)
-      this.gap(`story:${story.id}:tasks`, "需求关联任务或父子关系读取不完整。");
+    if (excluded || missing || incompleteTree) {
+      const projects = this.options.config.products[story.product]?.projects;
+      const outside = story.executions.some((ref) => {
+        const execution = this.executionDates.get(ref.id);
+        return (
+          execution && projects?.length && !projects.includes(execution.project)
+        );
+      });
+      const reasons = [];
+      if (
+        story.executions.some((ref) => !this.executionDates.has(ref.id)) &&
+        fresh
+      )
+        reasons.push("关联迭代未在本人可见清单中核实。");
+      if (outside && fresh) reasons.push("关联迭代超出产品配置的项目范围。");
+      if (excluded && !reasons.length)
+        reasons.push("部分任务或迭代归属不一致。");
+      if (missing) reasons.push("关联任务未在已核实的迭代中找到。");
+      if (incompleteTree) reasons.push("父子任务未能在同一需求和迭代下核实。");
+      this.gap(`story:${story.id}:tasks`, reasons.join(""));
+    }
     return {
       rows,
       complete:
@@ -2993,10 +3056,14 @@ export class TrackingService {
       page,
       limit,
     };
-    const finish = (items: StoryItem[]): QueryStoriesOutput => {
+    const finish = (
+      items: StoryItem[],
+      stopped = false,
+    ): QueryStoriesOutput => {
       const counts = new Map<string, number>();
-      for (const { progress } of items)
-        counts.set(progress.value, (counts.get(progress.value) ?? 0) + 1);
+      if (!stopped)
+        for (const { progress } of items)
+          counts.set(progress.value, (counts.get(progress.value) ?? 0) + 1);
       const pageItems = items.slice(offset, offset + limit);
       const hasMore = items.length > offset + limit;
       const output = state.finish(
@@ -3005,11 +3072,14 @@ export class TrackingService {
           countsByProgress: Object.fromEntries(counts),
           page,
           pageSize: limit,
-          total: items.length,
+          ...(!stopped && { total: items.length }),
           hasMore,
         },
         filters,
-        "阶段依据关联工作记录；月份按计划与执行日期，反馈查询也纳入诉求登记日期；登记日期范围按业务时区。",
+        (stopped
+          ? "只核对至本页和下一页的首条匹配记录，未统计全部需求。"
+          : "") +
+          "阶段依据关联工作记录；月份按计划与执行日期，反馈查询也纳入诉求登记日期；登记日期范围按业务时区。",
       );
       return {
         ...output,
@@ -3034,8 +3104,10 @@ export class TrackingService {
     if (scope.product) filters.product = scope.product.id;
     if (scope.module) filters.module = scope.module.id;
     if (scope.plan) filters.plan = scope.plan.id;
-    const rows = await state.stories(scope.product?.id, type);
-    const candidates = rows.filter(
+    const matched = await state.matchStories(
+      scope.product?.id,
+      type,
+      input.pageOnly ? offset + limit : undefined,
       (row) =>
         (!portalMonth ||
           type !== "requirement" ||
@@ -3053,10 +3125,6 @@ export class TrackingService {
         (status.includes("all") ||
           status.includes(row.status) ||
           (status.includes("unclosed") && row.status !== "closed")),
-    );
-    const matched = await mapWithConcurrency(
-      candidates,
-      4,
       async (row): Promise<StoryItem | undefined> => {
         let story: StoryRow;
         let storyDetail: StoryDetail | undefined;
@@ -3240,7 +3308,7 @@ export class TrackingService {
           : undefined;
       },
     );
-    return finish(matched.filter((item) => item !== undefined));
+    return finish(matched.items, matched.stopped);
   }
 
   async getStoryProgress(

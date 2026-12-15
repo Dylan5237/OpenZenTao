@@ -229,6 +229,26 @@ it("SRV-ISO-03 集中端报表与详情均向上游实时验证，不返回未�
   ).toHaveLength(detailReads + 1);
 });
 
+it("CR-021 集中台账按页查询复核权限，撤权后不交付旧首屏", async () => {
+  const client = browser(await fixture.start());
+  await login(client);
+  const upstream = fixture.upstream();
+  const { initialTitle } = upstream.instances.instanceA;
+  const page = {
+    ...report,
+    input: { pageOnly: true, page: 1, limit: 6, status: ["all"] },
+    month: "2026-11",
+  };
+  expectReport(await client.call(page), initialTitle);
+  upstream.fail("instanceA", "alice", reportPath, 403);
+  const denied = await client.call({
+    ...page,
+    input: { ...page.input, limit: 20 },
+  });
+  expectPermissionDenied(denied);
+  expect(JSON.stringify(denied.body)).not.toContain(initialTitle);
+});
+
 it("SRV-ISO-03 缓存已预热时上游 403 也淘汰旧报表，并阻止直接详情回退", async () => {
   const client = browser(await fixture.start());
   await login(client);

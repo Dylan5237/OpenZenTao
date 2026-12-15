@@ -2439,6 +2439,53 @@ it.each([{}, { project: 9 }, { deleted: true }])(
   },
 );
 
+it("CR-021 台账核实下一条后停止，不以局部统计代替总数", async () => {
+  const stories = Array.from({ length: 27 }, (_, i) => ({
+    ...story,
+    id: 100 + i,
+    executions: [],
+  }));
+  const { service, fetch } = setup({ fresh: true, stories, tasks: [] });
+  const input = { status: ["all"], page: 2, limit: 3 };
+  const page = await service.queryStories(
+    { ...input, pageOnly: true },
+    "2026-11",
+  );
+  expect(page.data.items.map((x) => x.id)).toEqual([103, 104, 105]);
+  expect(page.data.hasMore).toBe(true);
+  expect(page.data.total).toBeUndefined();
+  expect(page.data.countsByProgress).toEqual({});
+  expect(paths(fetch)).not.toContain("/api.php/v1/stories/126");
+  const full = await service.queryStories(input, "2026-11");
+  expect(page.data.items).toEqual(full.data.items);
+  expect(full.data.total).toBe(27);
+  const end = await service.queryStories(
+    { ...input, page: 9, pageOnly: true },
+    "2026-11",
+  );
+  expect(end.data).toMatchObject({ total: 27, hasMore: false });
+});
+
+it("CR-021 先按完整口径筛选再截取本页，未核实的迭代保留原因", async () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    ...story,
+    id: 101 + i,
+    title: i < 5 ? "跳过" : "应显示",
+    executions: [{ ...execution, id: 911 }],
+  }));
+  const { service, fetch } = setup({ fresh: true, stories: rows, tasks: [] });
+  const page = await service.queryStories(
+    { keyword: "应显示", limit: 2, pageOnly: true },
+    "2026-11",
+  );
+  expect(page.data.items.map((x) => x.id)).toEqual([106, 107]);
+  expect(page.completeness).toBe("partial");
+  expect(page.gaps).toContainEqual({
+    source: "story:106:tasks",
+    reason: "关联迭代未在本人可见清单中核实。",
+  });
+  expect(paths(fetch)).not.toContain("/api.php/v1/executions/911/tasks");
+});
 it("CR-018 G2 未证执行与任务索引不补读、不暴露，合法关闭执行跨页可用", async () => {
   const hidden = { ...execution, id: 98271, name: "不可见迭代" };
   const { service, fetch } = guardedTracking({
@@ -2595,6 +2642,10 @@ it("CR-018 G2 任务详情只补已证父任务，子项须归属同一父任务
   expect(result).toMatchObject({
     completeness: "partial",
     data: { tasks: [{ id: 11 }, { id: 12 }] },
+  });
+  expect(result.gaps).toContainEqual({
+    source: "story:31:tasks",
+    reason: "父子任务未能在同一需求和迭代下核实。",
   });
   expect(JSON.stringify(result)).not.toMatch(/98272|98273/u);
 });

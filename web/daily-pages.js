@@ -247,10 +247,7 @@ function safeLink(parent, label, href) {
 
 // query_stories 也用 truncated 表示仍有下一页。已有翻页控件时不把正常分页报成读取上限。
 function cutOff(result, paged = true) {
-  return (
-    result.truncated &&
-    !(paged && result.data?.hasMore && result.data?.total != null)
-  );
+  return result.truncated && !(paged && result.data?.hasMore);
 }
 function taskGaps(result) {
   const ids = new Set();
@@ -271,7 +268,7 @@ function statusOf(parent, result, paged = false) {
       put(
         details,
         "summary",
-        `部分数据未读取 · ${count} 条需求的任务待核对，进度可能不准确`,
+        `部分数据未读取 · 已查范围内 ${count} 条需求的任务待核对，进度可能不准确`,
       );
     else put(box, "strong", "部分数据未读取");
     const list = put(details, "ul");
@@ -282,7 +279,7 @@ function statusOf(parent, result, paged = false) {
         put(
           list,
           "li",
-          `${source === "executions" ? "关联迭代" : source} · ${reason}`,
+          `${source === "executions" ? "关联迭代" : source === "tasks" ? "关联任务" : source} · ${reason}`,
         );
         continue;
       }
@@ -1852,12 +1849,13 @@ export async function renderStories(container, ctx, initial = {}) {
     );
   }
 
-  async function load() {
+  async function load(full = false) {
     finishPending?.();
     const pending = ++request;
     const current = () =>
       ctx.current() && body.isConnected && request === pending;
     const board = active === "design-board";
+    const pageOnly = !board && ctx.serverMode && full !== true;
     if (summary) {
       const criteria = [
         filter,
@@ -1895,6 +1893,7 @@ export async function renderStories(container, ctx, initial = {}) {
       }
     } else {
       ledgerResult = undefined;
+      ledgerPager.hidden = true;
       tableWrap.replaceChildren();
     }
     if (!can(ctx, "query_stories")) {
@@ -1932,20 +1931,41 @@ export async function renderStories(container, ctx, initial = {}) {
     const finish = () => finishers.forEach((stop) => stop());
     finishPending = finish;
     try {
-      const result = accepted(
-        await ctx.call("query_stories", {
-          status: [board ? "all" : statusFilter || "all"],
-          ...(board
-            ? { category: "design", limit: 100 }
-            : {
-                ...(filter && { progress: [filter] }),
-                ...(roleFilter && { role: roleFilter }),
-                ...(keyword && { keyword }),
-                page: ledgerPage,
-                limit: ledgerPageSize,
-              }),
-        }),
-      );
+      const input = {
+        status: [board ? "all" : statusFilter || "all"],
+        ...(board
+          ? { category: "design", limit: 100 }
+          : {
+              ...(filter && { progress: [filter] }),
+              ...(roleFilter && { role: roleFilter }),
+              ...(keyword && { keyword }),
+              page: ledgerPage,
+              limit: ledgerPageSize,
+              ...(pageOnly && { pageOnly: true }),
+            }),
+      };
+      let result;
+      if (
+        pageOnly &&
+        ledgerPage === 1 &&
+        !keyword &&
+        !filter &&
+        !roleFilter &&
+        statusFilter === "all"
+      ) {
+        const first = accepted(
+          await ctx.call("query_stories", { ...input, limit: 6 }),
+        );
+        if (!current()) return;
+        if (first.data.hasMore) {
+          finish();
+          ledgerResult = first;
+          showLedger();
+          statusOf(status, first, true);
+          put(status, "span", "正在核对本页其余需求…", "daily-evidence");
+        } else result = first;
+      }
+      result ??= accepted(await ctx.call("query_stories", input));
       if (!current()) return;
       if (!board) {
         const totalItems = result.data.total ?? total(result);
@@ -1972,7 +1992,10 @@ export async function renderStories(container, ctx, initial = {}) {
       } else {
         if (!filter && !keyword && !roleFilter && statusFilter === "all") {
           const allCount =
-            result.completeness === "partial" ? undefined : total(result);
+            result.completeness === "partial" ||
+            (result.data.total == null && result.data.hasMore)
+              ? undefined
+              : total(result);
           choose.controls.get("all-stories").textContent =
             allCount === undefined
               ? "全部需求台账"
@@ -1990,7 +2013,9 @@ export async function renderStories(container, ctx, initial = {}) {
         ledgerPager.replaceChildren();
         const totalItems = result.data.total ?? total(result);
         const totalPages = Math.max(1, Math.ceil(totalItems / ledgerPageSize));
-        if (totalPages > 1 || ledgerPage > 1) {
+        const unknownTotal = result.data.total == null && result.data.hasMore;
+        const hasNext = unknownTotal || ledgerPage < totalPages;
+        if (hasNext || ledgerPage > 1) {
           ledgerPager.hidden = false;
           const prev = button(ledgerPager, "上一页", () => {
             if (ledgerPage <= 1) return;
@@ -2001,17 +2026,26 @@ export async function renderStories(container, ctx, initial = {}) {
           put(
             ledgerPager,
             "span",
-            result.completeness === "partial"
-              ? `第 ${ledgerPage} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
-              : `第 ${ledgerPage} / ${totalPages} 页（共 ${totalItems} 条）`,
+            unknownTotal
+              ? `第 ${ledgerPage} 页 · 本页 ${items.length} 条`
+              : result.completeness === "partial"
+                ? `第 ${ledgerPage} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
+                : `第 ${ledgerPage} / ${totalPages} 页（共 ${totalItems} 条）`,
             "daily-pager-info",
           );
           const next = button(ledgerPager, "下一页", () => {
-            if (ledgerPage >= totalPages) return;
+            if (!hasNext) return;
             ledgerPage += 1;
             void load();
           });
-          next.disabled = ledgerPage >= totalPages;
+          next.disabled = !hasNext;
+          if (unknownTotal)
+            button(
+              ledgerPager,
+              "核对全部",
+              () => load(true),
+              "btn-secondary btn-xs",
+            );
         } else {
           ledgerPager.hidden = true;
         }
@@ -2020,6 +2054,10 @@ export async function renderStories(container, ctx, initial = {}) {
     } catch (error) {
       if (current()) {
         if (board) boardGrid.hidden = true;
+        else {
+          tableWrap.replaceChildren();
+          ledgerResult = undefined;
+        }
         status.replaceChildren();
         if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
           put(status, "p", "当前范围内没有可显示的需求。", "empty-inline");
