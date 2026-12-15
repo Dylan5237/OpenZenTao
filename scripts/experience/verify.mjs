@@ -12,6 +12,27 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { dataset, designAgentTeam } from "./data.mjs";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+const samples = dataset().stories;
+assert.equal(
+  new Set(samples.map((row) => row.verify)).size,
+  samples.length,
+  "演示验收条件须逐条对应需求",
+);
+for (const [id, topic] of [
+  [103, "搜索历史"],
+  [108, "重复"],
+  [109, "协作记录"],
+  [110, "未读"],
+  [111, "预览"],
+  [118, "键盘"],
+  [119, "申请"],
+]) {
+  const story = samples.find((row) => row.id === id);
+  assert.ok(
+    story.spec.includes(topic) && story.verify.includes(topic),
+    "核验演示范围与验收条件 #" + id,
+  );
+}
 const kit = process.argv[2] === "--kit" ? resolve(process.argv[3]) : undefined;
 assert.deepEqual(kitPorts(), ["18481", "18482"]);
 assert.deepEqual(kitPorts(true), ["18483", "18484"]);
@@ -171,6 +192,15 @@ try {
     intakeCatalog.products.map((p) => p.id),
     [29],
   );
+  const pj = await user("pj");
+  const groups = (await pj.read("session")).developmentTeams;
+  assert.equal(groups?.[0]?.id, "dev", "项目管理应能选择演示研发组");
+  const schedule = await pj("get_member_schedule", {
+    members: groups[0].members,
+    bucket: "week",
+    newTask: { estimateHours: 4 },
+  });
+  assert.ok(schedule.data?.members?.length === 3, "验证指定团队排期与人选试算");
   const lead = await user("lead");
   assert.equal((await lead.read("session")).notificationAdmin, true);
   assert.notEqual((await ds.read("session")).notificationAdmin, true);
@@ -297,11 +327,22 @@ try {
   const tasks = await rm("decompose_stories", {
     storyIds: [id],
     template: "feature",
-    execution: "7",
-    assignees: { dev: "rd", test: "qa", acceptance: "ds" },
+    assignees: { dev: "程明" },
     notify: false,
   });
   assert.equal(tasks.level, "W2", tasks.code);
+  const planned = tasks.preview.steps
+    .filter((step) => step.action === "task.create")
+    .map((step) => [step.fields.execution.value, step.fields.assignedTo.value]);
+  assert.deepEqual(
+    planned,
+    [
+      [7, "rd"],
+      [7, "qa"],
+      [7, "ds"],
+    ],
+    "只填研发姓名后核对执行、测试与验收人",
+  );
   await delay(3100);
   const created = await rm("confirm_operation", {
     opId: tasks.opId,
