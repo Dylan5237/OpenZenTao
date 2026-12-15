@@ -1,3 +1,4 @@
+import { withReadSignal } from "../../services/read-concurrency.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -361,7 +362,7 @@ export function createMcpServer(
           : {}),
       })),
   }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     try {
       if ("central" in backend && !centralReadTools.has(params.name))
         return jsonResult(
@@ -391,11 +392,16 @@ export function createMcpServer(
               },
           true,
         );
-      return await tools[params.name].call(
-        params.name,
-        params.arguments ?? {},
-        backend,
-      );
+      const name = params.name;
+      const invoke = () =>
+        tools[name].call(name, params.arguments ?? {}, backend);
+      const cancellable =
+        readOnlyTools.has(name) ||
+        (name === "get_my_work" && params.arguments?.markSeen === false) ||
+        (name === "get_member_schedule" && params.arguments?.format !== "html");
+      return await (cancellable
+        ? withReadSignal(extra.signal, invoke)
+        : invoke());
     } catch (error) {
       return jsonResult(projectToolError(error, runtime?.env), true);
     }

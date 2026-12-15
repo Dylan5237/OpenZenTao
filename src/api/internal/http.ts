@@ -23,7 +23,11 @@ import type { HttpLogIds } from "../../core/logger.ts";
 import { authFailed, createZentaoAuth } from "./auth.ts";
 import { normalizeZentaoBaseUrl } from "./base-url.ts";
 import { assertNoBusinessError } from "./business-error.ts";
-import { currentReadScope, withFreshReads } from "../../core/read-cache.ts";
+import {
+  currentReadSignal,
+  currentReadScope,
+  withFreshReads,
+} from "../../core/read-cache.ts";
 import { withSharedTokenSlot } from "../../core/token-queue.ts";
 
 const tokenPath = "/api.php/v1/tokens";
@@ -791,10 +795,12 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
         : timeLeft <= 0
           ? AbortSignal.abort()
           : AbortSignal.timeout(Math.min(timeLeft, 2_147_483_647));
-    const signal =
-      deadlineSignal && request.signal
-        ? AbortSignal.any([deadlineSignal, request.signal])
-        : (deadlineSignal ?? request.signal);
+    const signals = [
+      deadlineSignal,
+      request.signal,
+      currentReadSignal(),
+    ].filter((s): s is AbortSignal => s !== undefined);
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     const ensureReadable = () => {
       if (
         deadlineSignal?.aborted ||

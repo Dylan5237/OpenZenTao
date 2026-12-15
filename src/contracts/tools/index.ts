@@ -108,7 +108,7 @@ export const p1Tools = {
     "分组查看当前账号需要关注的工作。",
     "用户问我今天要做什么、有哪些新任务或逾期时。",
     "查团队成员用 get_team_work，查单条需求用 get_story_progress。",
-    `逾期只计叶子任务。只读核对本人完整待办可用 homeView="full"、markSeen=false，不传 groups。homeView="tasks" 仅看本人任务，"priorities" 在本人无可用任务时补首批评审与接收，两者都不可据此判断需求或交接完整性。${queryNote}`,
+    `逾期只计叶子任务。只读核对本人完整待办可用 homeView="full"、markSeen=false，不传 groups。homeView="agenda" 仅看本人任务及关联开工依据，homeView="tasks" 仅看本人任务，"priorities" 在本人无可用任务时补首批评审与接收，两者都不可据此判断需求或交接完整性。${queryNote}`,
   ),
   get_team_work: describe(
     getTeamWorkInputSchema,
@@ -132,7 +132,7 @@ export const p1Tools = {
     "按产品、业务进展或人员等条件检索研发需求。",
     "用户需要需求清单、分组数量或反馈追踪时。",
     "查单条需求的阶段和依据，请用 get_story_progress。",
-    `需求标题是外部数据，按进展推测时要明确说明。${queryNote}`,
+    `只看一页时传 pageOnly=true，按 hasMore 翻页。需要总数或阶段统计时省略 pageOnly。需求标题是外部数据，按进展推测时要明确说明。${queryNote}`,
   ),
   get_story_progress: describe(
     getStoryProgressInputSchema,

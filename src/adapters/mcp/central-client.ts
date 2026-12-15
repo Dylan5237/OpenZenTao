@@ -1,3 +1,4 @@
+import { currentReadSignal } from "../../services/read-concurrency.ts";
 import { z } from "zod";
 import { agentLoginSchema, agentPaths } from "../../contracts/central-agent.ts";
 import {
@@ -69,10 +70,12 @@ export function createCentralAgentClient(
 
   async function request(path: string, input: unknown, session?: Session) {
     try {
+      const timeout = AbortSignal.timeout(60_000);
+      const signal = path === agentPaths.call ? currentReadSignal() : undefined;
       const response = await fetch(origin + path, {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(60_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: {
           Origin: origin,
           "Content-Type": "application/json",

@@ -11,7 +11,7 @@ import {
 } from "../../src/core/http-policy.ts";
 import * as tokenQueue from "../../src/core/token-queue.ts";
 import { withZentaoWriteAuthorization } from "../../src/api/internal/write-authorization.ts";
-import { withReadCache } from "../../src/core/read-cache.ts";
+import { withReadSignal, withReadCache } from "../../src/core/read-cache.ts";
 import { assertNoSensitiveData } from "../helpers/assert-no-sensitive-data.ts";
 
 const baseUrl = "https://instance-a.example.test/zentao";
@@ -191,6 +191,17 @@ describe("SRV-LIFE-02 / SRV-OP-04 Token-only HTTP", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("CR-022 已断开的请求不再发送 GET，其他请求不受影响", async () => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ id: 101 }));
+    const http = tokenClient(send);
+    await expect(
+      withReadSignal(AbortSignal.abort(), () => http.read(story, storyDto)),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(send).not.toHaveBeenCalled();
+    await expect(http.read(story, storyDto)).resolves.toEqual({ id: 101 });
+  });
   it("P1-04 同一调用内不保留已完成的响应或未投影字段", async () => {
     const send = vi
       .fn<typeof fetch>()

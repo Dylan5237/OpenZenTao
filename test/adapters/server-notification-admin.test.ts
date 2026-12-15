@@ -71,7 +71,9 @@ it("每条管理员路由要求会话、同源 JSON、CSRF 和当前实例管理
   for (const path of notificationAdminActions) {
     const response = await other.send(
       prefix + path,
-      ["state", "catalog", "bugs"].includes(path) ? undefined : {},
+      ["state", "catalog", "catalog-basic", "bugs"].includes(path)
+        ? undefined
+        : {},
       adminGet(other),
     );
     expect(response.status, path).toBe(403);
@@ -1052,6 +1054,13 @@ it("reuses collector evidence for admin catalog and keeps serialized collector c
   expect(collectorTaskMaxInFlight).toBe(1);
 
   aliceExecutionQueries.length = 0;
+  const basic = await client.send(
+    prefix + "catalog-basic",
+    undefined,
+    adminGet(client),
+  );
+  expect(basic.status).toBe(200);
+  expect(basic.body).toMatchObject({ basic: true, sampleTasks: [] });
   const catalog = await client.send(
     prefix + "catalog",
     undefined,
