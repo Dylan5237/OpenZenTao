@@ -115,12 +115,13 @@ export function dateTimeSchema(timezone?: string) {
 
 export const zDateTime = dateTimeSchema();
 
+const planIds = z.array(zId);
 export function parsePlanIds(
   value: string | number | null | undefined,
 ): number[] {
   if (value == null || value === 0) return [];
   if (typeof value === "number") return [zId.parse(value)];
-  return z.array(zId).parse(
+  return planIds.parse(
     value
       .split(",")
       .map((id) => id.trim())

@@ -244,3 +244,152 @@ it("CR-025 同个本地时间复用换算，时区和夏令时回拨的先后选
     spy.mockRestore();
   }
 });
+
+describe("本地时间换算性能回归", () => {
+  it("formatLocalDate 在多个时区与四位年份边界与 Intl 字段一致", () => {
+    const zones = [
+      "Asia/Shanghai",
+      "America/New_York",
+      "Australia/Lord_Howe",
+      "Pacific/Apia",
+      "Asia/Kathmandu",
+      "+04:15",
+    ];
+    const firstDay = parseZentaoDateTime("0001-01-01 12:00:00", "UTC");
+    const timestamps = [
+      0,
+      Date.UTC(2026, 0, 1),
+      Date.UTC(2026, 3, 5, 3, 59, 59),
+      Date.UTC(2026, 9, 4, 2, 29, 59),
+      Date.UTC(2011, 11, 30, 10),
+      Date.UTC(9999, 11, 30, 12),
+      Number(firstDay),
+    ];
+    for (const zone of zones) {
+      const formatter = new Intl.DateTimeFormat("en-GB", {
+        timeZone: zone,
+        calendar: "gregory",
+        numberingSystem: "latn",
+        era: "short",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+      for (const timestamp of timestamps) {
+        const parts = new Map(
+          formatter
+            .formatToParts(timestamp)
+            .map(({ type, value }) => [type, value]),
+        );
+        const rawYear = Number(parts.get("year"));
+        const year = parts.get("era") === "BC" ? 1 - rawYear : rawYear;
+        const expected = [
+          String(year).padStart(4, "0"),
+          parts.get("month"),
+          parts.get("day"),
+        ].join("-");
+        expect(formatLocalDate(timestamp, zone)).toBe(expected);
+      }
+    }
+  });
+
+  it("非整小时夏令时与跳过日的解析和日期边界正确", () => {
+    const lordHowe = "Australia/Lord_Howe";
+    expect(parseZentaoDateTime("2026-04-05 01:45:00", lordHowe)).toBe(
+      Date.UTC(2026, 3, 4, 14, 45),
+    );
+    expect(deadlineEndOfDayMs("2026-04-05", lordHowe)).toBe(
+      Date.UTC(2026, 3, 5, 13, 29, 59),
+    );
+    expect(() => parseZentaoDateTime("2026-10-04 02:15:00", lordHowe)).toThrow(
+      invalidInput,
+    );
+    const apia = "Pacific/Apia";
+    expect(formatLocalDate(Date.UTC(2011, 11, 30, 10), apia)).toBe(
+      "2011-12-31",
+    );
+    expect(formatLocalDate(Date.UTC(2011, 11, 30, 9, 59, 59), apia)).toBe(
+      "2011-12-29",
+    );
+    expect(() => parseZentaoDateTime("2011-12-30 12:00:00", apia)).toThrow(
+      invalidInput,
+    );
+  });
+
+  it("四位年份上界按业务时区的本地日期校验", () => {
+    const last = parseZentaoDateTime("9999-12-31 23:59:59", "Asia/Shanghai");
+    expect(last).toBe(Date.UTC(9999, 11, 31, 15, 59, 59));
+    expect(formatLocalDate(Number(last), "Asia/Shanghai")).toBe("9999-12-31");
+    expect(() => formatLocalDate(Number(last) + 1000, "Asia/Shanghai")).toThrow(
+      invalidInput,
+    );
+  });
+
+  it("本地时间换算缓存超过原 8192 条后仍保留早期条目", () => {
+    const zone = "Asia/Shanghai";
+    const local = "2026-12-15 12:34:56";
+    const stamp = parseZentaoDateTime(local, zone);
+    const formatSpy = spyFormatAccess();
+    const partsSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      const base = Date.UTC(2026, 0, 1);
+      for (let i = 0; i < 9000; i++) {
+        const value = new Date(base + i * 60_000 + 8 * 3_600_000)
+          .toISOString()
+          .slice(0, 19)
+          .replace("T", " ");
+        parseZentaoDateTime(value, zone);
+      }
+      formatSpy.clear();
+      partsSpy.mockClear();
+      expect(parseZentaoDateTime(local, zone)).toBe(stamp);
+      expect(formatSpy.calls() + partsSpy.mock.calls.length).toBe(0);
+    } finally {
+      formatSpy.restore();
+      partsSpy.mockRestore();
+    }
+  });
+
+  it("格式化输出不符合预期排版时回退到结构化字段", () => {
+    const formatSpy = spyFormatAccess(() => "unexpected");
+    try {
+      expect(formatLocalDate(0, "UTC")).toBe("1970-01-01");
+    } finally {
+      formatSpy.restore();
+    }
+  });
+});
+
+function spyFormatAccess(override?: (timestampMs: number) => string) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    Intl.DateTimeFormat.prototype,
+    "format",
+  );
+  const originalGet = descriptor?.get;
+  if (!descriptor || !originalGet)
+    throw new Error("Intl.DateTimeFormat.format getter missing");
+  const spy = vi.fn();
+  Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+    ...descriptor,
+    get(this: Intl.DateTimeFormat) {
+      spy();
+      return (
+        override ?? (originalGet.call(this) as (timestampMs: number) => string)
+      );
+    },
+  });
+  return {
+    calls: () => spy.mock.calls.length,
+    clear: () => spy.mockClear(),
+    restore: () =>
+      Object.defineProperty(
+        Intl.DateTimeFormat.prototype,
+        "format",
+        descriptor,
+      ),
+  };
+}
