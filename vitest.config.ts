@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig(({ mode }) => ({
   test: {
+    // 存量离线夹具是禅道原生接口契约。烟测使用与实际部署一致的默认数据库查询。
+    setupFiles: mode === "smoke" ? [] : ["test/native-contract.setup.ts"],
     include:
       mode === "smoke"
         ? ["test/smoke/**/*.test.ts"]

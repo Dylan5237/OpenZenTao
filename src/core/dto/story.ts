@@ -107,6 +107,7 @@ function storySummaryShape(timezone?: string) {
     fromStory: zNullableId.optional(),
     linkStories: idList.optional(),
     linkRequirements: idList.optional(),
+    unverifiedRelations: z.boolean().optional(),
   });
 }
 
@@ -205,6 +206,8 @@ const storyRelations = z
 
 function storyDetailShape(timezone?: string) {
   return storyShape(timezone).extend({
+    unverifiedExecutions: z.boolean().optional(),
+    unverifiedSpec: z.boolean().optional(),
     spec: nullableText.optional(),
     verify: nullableText.optional(),
     executions: zCollection(storyExecutionDto, true).default([]),

@@ -35,5 +35,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24.11.0"
+      - name: Verify native query extension
+        run: |
+          set -eu -o pipefail
+          for entry in $(find ops/zentao-query/extension/custom -name '*.php'); do php -n -l "$entry"; done
+          for test in ops/zentao-query/test/*.php; do php "$test"; done
+          python3 ops/zentao-query/package.py | bash -n
       - run: python3 -m unittest discover -s ops/skills/better-zentao-release/tests
       - run: python3 ops/skills/better-zentao-release/tests/smoke_release.py --checkout .

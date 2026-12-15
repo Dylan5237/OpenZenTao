@@ -1,3 +1,4 @@
+import { withDatabaseQuery } from "../api/client.ts";
 import { resolve } from "node:path";
 import { z } from "zod";
 export { calendarMonth as portalMonthSchema } from "../core/calendar.ts";
@@ -316,6 +317,8 @@ export function runPortalAction(
       delete data.team;
       data.members = [account];
     }
+    if (name === "query_stories" && data.maintainerTeam && role !== "DM")
+      return denied();
     if (name === "query_stories" && role === "FB") {
       data.role = "raised";
       data.who = account;
@@ -417,6 +420,7 @@ export async function loginPortal(
       cache,
       runtime.clock,
       sampleActivity,
+      { disableReportCache: true },
     );
     // O-11：登录前可能已撤权或降权，上一会话留下的报表与需求缓存不能直接复用。
     try {
@@ -571,13 +575,11 @@ export async function loginPortal(
         mode?: PortalReadMode,
         month?: string,
       ) {
-        const value = await call(
-          role,
-          tool,
-          input,
-          mode,
-          month ?? currentMonth(),
-        );
+        const invoke = () =>
+          call(role, tool, input, mode, month ?? currentMonth());
+        const value = await (tool === "confirm_operation"
+          ? invoke()
+          : withDatabaseQuery(invoke));
         return mode === "cached" && !reportExists(value)
           ? value
           : projectLinks(value);

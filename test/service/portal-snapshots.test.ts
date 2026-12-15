@@ -135,3 +135,28 @@ it("O-11 权限失效后拦截在途报表，普通数据缺口仍可返回", as
   expect(storage.set).not.toHaveBeenCalled();
   expect(cached.aclVersion()).toBe(1);
 });
+
+it("CR-025 未配置主管团队不撤回同页授权，真实的对象丢失仍然拒绝其余在途结果", async () => {
+  const storage = {
+    get: () => undefined,
+    set: vi.fn(),
+    pruneExpired: () => 0,
+    trimPrefix: vi.fn(),
+  };
+  const snapshots = createPortalSnapshots(storage, clock, async () => [], {
+    disableReportCache: true,
+  });
+  for (const [code, reasonCode, stamp] of [
+    ["NOT_FOUND", "no_managed_team", 0],
+    ["NOT_FOUND", "object_missing", 1],
+    ["PERMISSION_DENIED", "no_managed_team", 2],
+  ] as const) {
+    const err = new BztError(code, "失败", { reasonCode });
+    await expect(
+      snapshots.read("RM", "get_team_work", {}, "sync", () =>
+        Promise.reject(err),
+      ),
+    ).rejects.toBe(err);
+    expect(snapshots.aclVersion()).toBe(stamp);
+  }
+});

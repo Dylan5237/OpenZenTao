@@ -7,7 +7,12 @@ const datePattern = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const dateTimePattern =
   /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?$/u;
 const maxCachedTimeZones = 32;
+const maxInterpretedTimes = 65_536;
+const formattedLocalPattern =
+  /^(\d{2})\/(\d{2})\/(\d{1,6}) (AD|BC), (\d{2}):(\d{2}):(\d{2})$/u;
 const formatters = new Map<string, Intl.DateTimeFormat>();
+// CR-025 日期与历法换算是纯函数。仅保留有界的数字映射，随时区格式化器一起淘汰。
+const interpreted = new WeakMap<Intl.DateTimeFormat, Map<number, number>>();
 
 function daysInMonth(year: number, month: number): number {
   if (month === 2) {
@@ -242,21 +247,60 @@ export function isIanaTimezone(timeZone: string): boolean {
   }
 }
 
-function localParts(formatter: Intl.DateTimeFormat, timestampMs: number) {
-  const parts = new Map(
-    formatter
-      .formatToParts(timestampMs)
-      .map(({ type, value }) => [type, value]),
-  );
-  const year = Number(parts.get("year"));
+function localPartsFromFormatted(value: string) {
+  const match = formattedLocalPattern.exec(value);
+  if (!match) return undefined;
+  const year = Number(match[3]);
   return {
-    year: parts.get("era") === "BC" ? 1 - year : year,
-    month: Number(parts.get("month")),
-    day: Number(parts.get("day")),
-    seconds:
-      Number(parts.get("hour")) * 3600 +
-      Number(parts.get("minute")) * 60 +
-      Number(parts.get("second")),
+    year: match[4] === "BC" ? 1 - year : year,
+    month: Number(match[2]),
+    day: Number(match[1]),
+    seconds: Number(match[5]) * 3600 + Number(match[6]) * 60 + Number(match[7]),
+  };
+}
+
+function localParts(formatter: Intl.DateTimeFormat, timestampMs: number) {
+  // format() 比 formatToParts() 少一次数组与对象分配，固定选项下格式稳定；
+  // 不符合预期格式时回退到结构化字段，避免依赖某个 ICU 版本的排版。
+  const formatted = localPartsFromFormatted(formatter.format(timestampMs));
+  if (formatted) return formatted;
+  let year = Number.NaN;
+  let month = Number.NaN;
+  let day = Number.NaN;
+  let hour = Number.NaN;
+  let minute = Number.NaN;
+  let second = Number.NaN;
+  let era = "";
+  for (const part of formatter.formatToParts(timestampMs)) {
+    switch (part.type) {
+      case "year":
+        year = Number(part.value);
+        break;
+      case "month":
+        month = Number(part.value);
+        break;
+      case "day":
+        day = Number(part.value);
+        break;
+      case "hour":
+        hour = Number(part.value);
+        break;
+      case "minute":
+        minute = Number(part.value);
+        break;
+      case "second":
+        second = Number(part.value);
+        break;
+      case "era":
+        era = part.value;
+        break;
+    }
+  }
+  return {
+    year: era === "BC" ? 1 - year : year,
+    month,
+    day,
+    seconds: hour * 3600 + minute * 60 + second,
   };
 }
 
@@ -287,6 +331,15 @@ function interpretLocalTime(
 ): number {
   const localMs = (index - epochDay) * msPerDay + seconds * 1000;
   const formatter = localFormatter(timezone);
+  if (timezone === "UTC") return localMs;
+  const key = localMs + (disambiguation === "later" ? 1 : 0);
+  let memo = interpreted.get(formatter);
+  if (!memo) {
+    memo = new Map();
+    interpreted.set(formatter, memo);
+  }
+  const cached = memo.get(key);
+  if (cached !== undefined) return cached;
   const wallTime = (timestamp: number) => {
     const parts = localParts(formatter, timestamp);
     return (
@@ -298,13 +351,19 @@ function interpretLocalTime(
   // 用相邻日期的时区偏移寻找候选时刻，再按本地时间回验。
   const choose = disambiguation === "earlier" ? Math.min : Math.max;
   let timestamp: number | undefined;
+  let previousCandidate: number | undefined;
   for (const probe of [localMs - msPerDay, localMs, localMs + msPerDay]) {
     const candidate = localMs - (wallTime(probe) - probe);
+    if (candidate === previousCandidate) continue;
+    previousCandidate = candidate;
     if (wallTime(candidate) === localMs)
       timestamp = choose(timestamp ?? candidate, candidate);
   }
   if (timestamp === undefined)
     throw new BztError("INVALID_INPUT", "本地时间在该时区不存在。");
+  // 高基数连续输入下，逐个取 Map 首项会反复扫描已删除的槽位。
+  if (memo.size >= maxInterpretedTimes) memo.clear();
+  memo.set(key, timestamp);
   return timestamp;
 }
 

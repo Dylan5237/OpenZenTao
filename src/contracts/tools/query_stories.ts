@@ -44,6 +44,7 @@ export const storyItemSchema = z.strictObject({
   currentOwner: personSchema.optional(),
   receiver: personSchema.optional(),
   feedbackBy: z.string().optional(),
+  unlinked: z.boolean().optional(),
   nextStage: z.string().optional(),
   nextDeadline: z.iso.date().optional(),
   nextTimeState: taskTimeStateSchema.optional(),
@@ -65,6 +66,7 @@ export const queryStoriesInputSchema = z
     openedFrom: z.iso.date().optional(),
     openedTo: z.iso.date().optional(),
     category: z.enum(["feature", "design"]).optional(),
+    maintainerTeam: z.literal("design").optional(),
     progress: z.array(text).optional(),
     status: z.array(text).optional(),
     type: z.enum(["story", "requirement"]).optional(),
@@ -76,6 +78,14 @@ export const queryStoriesInputSchema = z
     limit: z.int().positive().optional(),
   })
   .strict()
+  .refine(
+    ({ maintainerTeam, who, type, role }) =>
+      !maintainerTeam || (!who && !role && type !== "requirement"),
+    {
+      path: ["maintainerTeam"],
+      message: "团队维护范围仅适用于当前账号的研发需求。",
+    },
+  )
   .refine(
     ({ openedFrom, openedTo }) =>
       !openedFrom || !openedTo || openedFrom <= openedTo,
@@ -89,6 +99,14 @@ export const queryStoriesOutputSchema = queryResultSchema(
   z.strictObject({
     items: z.array(storyItemSchema),
     countsByProgress: z.record(z.string(), z.int().nonnegative()),
+    designTotals: z
+      .strictObject({
+        open: z.int().nonnegative(),
+        handoff: z.int().nonnegative(),
+        acceptance: z.int().nonnegative(),
+        delivery: z.int().nonnegative(),
+      })
+      .optional(),
     page: z.int().positive().optional(),
     pageSize: z.int().positive().optional(),
     total: z.int().nonnegative().optional(),

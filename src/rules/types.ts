@@ -92,6 +92,8 @@ type RuleBug = Pick<
   | "execution"
   | "openedDate"
   | "closedDate"
+  | "unverifiedStory"
+  | "unverifiedTask"
 > & {
   readonly openedDuringTest?: boolean;
 };

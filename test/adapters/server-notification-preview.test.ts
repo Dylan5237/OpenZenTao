@@ -263,8 +263,8 @@ it("通知预览只用本人会话，脱敏展示任务、手工线索和发布�
           upstreamPath === "/api.php/v2/executions" ||
           upstreamPath === "/api.php/v2/my/work",
       ),
-  ).toEqual([]);
-  // 复用清单时只逐条回读本人任务（转派或完成后不再保留）。
+  ).toEqual(["/api.php/v2/executions", "/api.php/v2/my/work"]);
+  // CR-025 每次重读本人清单，30 秒内新增、转派和完成也须即时反映。
   expect(
     calls
       .slice(beforeSecondPreview)

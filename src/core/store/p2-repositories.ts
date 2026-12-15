@@ -127,6 +127,16 @@ export class StageRequirementsRepository {
     );
   }
 
+  public listAll(): readonly StageRequirementRecord[] {
+    return queryAll(
+      this.database,
+      `${stageRequirementsSelect} ORDER BY story_id,stage`,
+      [],
+      stageRequirementRow,
+      "批量读取阶段要求",
+    );
+  }
+
   public listByStory(storyId: number): readonly StageRequirementRecord[] {
     return queryAll(
       this.database,

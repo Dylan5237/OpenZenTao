@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { createZentaoReadClient } from "../api/client.ts";
+import { createZentaoReadClient, withDatabaseQuery } from "../api/client.ts";
 import {
   sendWecomMessage,
   type WecomMessage,
@@ -521,6 +521,7 @@ export async function runDailyDigest(
           timezone: config.timezone,
         });
         const tracking = new TrackingService({
+          fresh: true,
           client,
           config,
           clock: () => asOf,
@@ -535,9 +536,8 @@ export async function runDailyDigest(
             ]),
           ),
         ];
-        return collectDigest(
-          tracking,
-          members.length ? members : [account.trim()],
+        return withDatabaseQuery(() =>
+          collectDigest(tracking, members.length ? members : [account.trim()]),
         );
       },
     });

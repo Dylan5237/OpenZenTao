@@ -466,3 +466,48 @@ function expectOpId(body: unknown) {
   expect(body).toMatchObject({ opId: expect.any(String) });
   return body as { opId: string };
 }
+
+it("CR-025 页面并行只读请求逐项鉴权，共用查询时仍拒绝混入写入、错角色、缓存和跨站请求", async () => {
+  const server = await fixture.start();
+  const client = browser(server);
+  expect((await login(client)).body).toMatchObject({ readBatch: true });
+  const batch = {
+    reads: [work, { ...work, input: { groups: ["raised"], markSeen: false } }],
+  };
+  const ok = await client.call(batch);
+  expect(ok.status).toBe(200);
+  expect(ok.body).toMatchObject({
+    results: [
+      { statusCode: 200, body: { ok: true } },
+      { statusCode: 200, body: { ok: true } },
+    ],
+  });
+  denied(await client.call(batch, { "X-Bzt-Csrf": "bad" }));
+  for (const invalid of [
+    [work, { ...work, role: "QA" }],
+    [work, assignment],
+    [work, { ...work, tool: "confirm_operation" }],
+    [work, { ...work, readMode: "cached" }],
+    [work],
+    Array.from({ length: 9 }, () => work),
+  ]) {
+    expect((await client.call({ reads: invalid })).status).toBe(400);
+  }
+  denied(
+    await client.call({
+      reads: [
+        { ...work, role: "bad" },
+        { ...work, role: "bad" },
+      ],
+    }),
+  );
+  const badInput = await client.call({
+    reads: [work, { ...work, input: { groups: ["invalid"] } }],
+  });
+  expect(badInput.body).toMatchObject({
+    results: [
+      { statusCode: 200 },
+      { statusCode: 400, body: { code: "INVALID_INPUT" } },
+    ],
+  });
+});

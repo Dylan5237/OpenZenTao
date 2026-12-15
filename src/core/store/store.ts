@@ -184,6 +184,27 @@ export class LocalStore {
     this.reschedules = new ReschedulesRepository(database);
   }
 
+  /** CR-025 仅本次读取使用，按本人本地库的对象编号索引。无权的上游对象不会因此进入候选。 */
+  public storyEvidence() {
+    const toStories = this.sourceLinks.listToType("story");
+    return {
+      roles: new Map(
+        this.storyRoles.listAll().map((row) => [row.storyId, row]),
+      ),
+      links: Map.groupBy(toStories, (row) => row.toId),
+      // 同一批关联按来源反查。各关系内仍按 to_id 排序，来源类型隔离同号对象。
+      from: Map.groupBy(toStories, (row) => `${row.fromType}:${row.fromId}`),
+      stages: Map.groupBy(
+        this.stageRequirements.listAll(),
+        (row) => row.storyId,
+      ),
+      waivers: Map.groupBy(
+        this.waivers.listAll().filter((row) => row.objectType === "story"),
+        (row) => row.objectId,
+      ),
+    };
+  }
+
   /** 幂等迁移入口，返回本次应用的版本数。 */
   public migrate(): number {
     return applyMigrations(this.database, this.clock);

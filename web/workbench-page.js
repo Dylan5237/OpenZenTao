@@ -211,6 +211,16 @@ function item(list, title, subtitle, { click, tag, tone } = {}) {
   return row;
 }
 
+function localPageOf(ctx, key) {
+  const value = ctx.localListPages?.[key];
+  return Number.isInteger(value) && value > 0 ? value : 1;
+}
+
+function saveLocalPage(ctx, key, page) {
+  if (!ctx.localListPages) ctx.localListPages = {};
+  ctx.localListPages[key] = page;
+}
+
 function filteredList(
   panel,
   ctx,
@@ -229,8 +239,16 @@ function filteredList(
     include = () => true,
     contentClass = "item-list vp-scroll",
     pendingRows = pendingItems,
+    pageSize,
+    pageKey,
+    pageLabel,
   },
 ) {
+  let localPage = pageKey ? localPageOf(ctx, pageKey) : 1;
+  const setPage = (next) => {
+    localPage = next;
+    if (pageKey) saveLocalPage(ctx, pageKey, next);
+  };
   function refresh() {
     content.replaceChildren();
     if (controls?.showIntake(content)) return;
@@ -247,8 +265,51 @@ function filteredList(
       } else {
         add(content, "p", emptyText(source, empty), "empty-inline");
       }
+      return;
     }
-    for (const row of visible) display(content, row);
+    const totalPages = pageSize
+      ? Math.max(1, Math.ceil(visible.length / pageSize))
+      : 1;
+    if (localPage > totalPages) setPage(totalPages);
+    if (localPage < 1) setPage(1);
+    const shown = pageSize
+      ? visible.slice((localPage - 1) * pageSize, localPage * pageSize)
+      : visible;
+    for (const row of shown) display(content, row);
+    if (pageSize && totalPages > 1) {
+      const nav = add(content, "div", undefined, "ds-pager local-pager");
+      const prev = button(
+        nav,
+        "上一页",
+        () => {
+          if (localPage <= 1) return;
+          setPage(localPage - 1);
+          refresh();
+        },
+        "btn-sm",
+      );
+      prev.disabled = localPage <= 1;
+      const prefix = pageLabel ? pageLabel + " " : "";
+      add(
+        nav,
+        "span",
+        limited(source)
+          ? `${prefix}第 ${localPage} / ${totalPages} 页（已读取 ${visible.length} 条，数据不完整）`
+          : `${prefix}第 ${localPage} / ${totalPages} 页（共 ${visible.length} 条）`,
+        "ds-pager-info",
+      );
+      const next = button(
+        nav,
+        "下一页",
+        () => {
+          if (localPage >= totalPages) return;
+          setPage(localPage + 1);
+          refresh();
+        },
+        "btn-sm",
+      );
+      next.disabled = localPage >= totalPages;
+    }
   }
   const controls =
     ctx.mode === "hybrid" || matchNumber
@@ -259,7 +320,10 @@ function filteredList(
           matchNumber,
           openIntake,
           placeholder,
-          onChange: refresh,
+          onChange: () => {
+            if (pageSize) setPage(1);
+            refresh();
+          },
           pending: ctx.pending,
         })
       : undefined;
@@ -393,32 +457,87 @@ function renderFeedback(parent, ctx, { work, feedback }) {
     story.requirement ? 0 : stepIndexes.get(story.progress?.value);
   const handoff = (story) =>
     !story.requirement && transferHint(story.progress?.value);
-  filteredList(panel, ctx, {
-    rows,
-    source,
-    fields: [
-      choice(
-        "全部阶段",
-        rows,
-        (story) => (handoff(story) ? "handoff" : activeStep(story)),
-        (story) =>
-          handoff(story)
-            ? "交接待核对"
-            : feedbackSteps[Math.min(3, activeStep(story))],
-      ),
-      choice(
-        "全部模块",
-        rows,
-        (story) => story.module?.id,
-        (story) => story.module?.path,
-      ),
-      choice(
-        "全部对接人",
-        rows,
-        (story) => story.currentOwner?.account,
-        (story) => person(story.currentOwner),
-      ),
-    ],
+  const pageKey = "feedbackRaised";
+  const pageSize = 20;
+  let localPage = localPageOf(ctx, pageKey);
+  const setPage = (next) => {
+    localPage = next;
+    saveLocalPage(ctx, pageKey, next);
+  };
+  const display = (items, story) => {
+    const surface = add(items, "div", undefined, "fb-story-card");
+    const head = add(surface, "div", undefined, "fb-story-top");
+    const prefix = story.requirement ? "受理单 #" : "#";
+    add(head, "strong", `${prefix}${story.id} ${story.title}`);
+    const actions = add(head, "div", undefined, "row-actions");
+    if (story.requirement) {
+      badge(actions, "已受理 · 待评估", "warn");
+      externalLink(actions, "在禅道查看", story.url);
+    } else {
+      badge(
+        actions,
+        story.progress?.value === "未就绪"
+          ? (preparation(story)?.label ?? "准备中")
+          : progressTitle(story.progress),
+        progressTones.get(story.progress?.value),
+      );
+      button(
+        actions,
+        "查看进度卡片",
+        storyAction(ctx, story.id, "card"),
+        "btn-secondary btn-sm",
+      );
+    }
+    const stage = activeStep(story);
+    const step = preparation(story);
+    if (step) add(surface, "p", step.next + "。研发阶段未就绪。", "page-sub");
+    if (handoff(story)) add(surface, "p", handoff(story), "page-sub");
+    else if (stage !== undefined) feedbackStepper(surface, stage);
+    const meta = add(
+      surface,
+      "div",
+      undefined,
+      "fb-story-meta workbench-feedback-meta",
+    );
+    add(
+      meta,
+      "span",
+      `当前跟进：${person(story.currentOwner)} · 需求对接：${person(story.maintainer)}`,
+    );
+    if (story.nextStage)
+      add(
+        meta,
+        "span",
+        `下一步：${stageLabels[story.nextStage] ?? "核对需求详情"}${story.nextDeadline ? `（预计 ${story.nextDeadline}）` : ""}`,
+      );
+  };
+  const controls = filterControls(panel, {
+    fields:
+      ctx.mode === "hybrid"
+        ? [
+            choice(
+              "全部阶段",
+              rows,
+              (story) => (handoff(story) ? "handoff" : activeStep(story)),
+              (story) =>
+                handoff(story)
+                  ? "交接待核对"
+                  : feedbackSteps[Math.min(3, activeStep(story))],
+            ),
+            choice(
+              "全部模块",
+              rows,
+              (story) => story.module?.id,
+              (story) => story.module?.path,
+            ),
+            choice(
+              "全部对接人",
+              rows,
+              (story) => story.currentOwner?.account,
+              (story) => person(story.currentOwner),
+            ),
+          ]
+        : [],
     search: storySearch,
     initialSearch: ctx.feedbackId ? "#" + ctx.feedbackId : "",
     matchNumber: (story) => story.id,
@@ -427,57 +546,80 @@ function renderFeedback(parent, ctx, { work, feedback }) {
           ctx.openTool("get_story_progress", { intakeId, format: "card" })
       : undefined,
     placeholder: "INT- 回执、编号、标题或负责人…",
-    empty: "当前筛选条件下暂无需求记录。",
-    contentClass: "fb-stories-stack vp-scroll",
-    pendingRows: pendingFeedback,
-    display: (items, story) => {
-      const surface = add(items, "div", undefined, "fb-story-card");
-      const head = add(surface, "div", undefined, "fb-story-top");
-      const prefix = story.requirement ? "受理单 #" : "#";
-      add(head, "strong", `${prefix}${story.id} ${story.title}`);
-      const actions = add(head, "div", undefined, "row-actions");
-      if (story.requirement) {
-        badge(actions, "已受理 · 待评估", "warn");
-        externalLink(actions, "在禅道查看", story.url);
+    onChange: () => {
+      setPage(1);
+      refresh();
+    },
+    pending: ctx.pending,
+  });
+  const content = add(panel, "div", undefined, "fb-stories-stack vp-scroll");
+  const empty = "当前筛选条件下暂无需求记录。";
+  function refresh() {
+    content.replaceChildren();
+    if (controls?.showIntake(content)) return;
+    const visible = rows.filter((row) => !controls || controls.matches(row));
+    controls?.tally(source, visible.length);
+    if (!visible.length) {
+      if (controls?.hasActive?.()) {
+        const box = add(content, "div", undefined, "empty-state-action");
+        add(box, "p", emptyText(source, empty), "empty-inline");
+        button(box, "清空筛选", () => controls.reset(), "btn-secondary btn-xs");
       } else {
-        badge(
-          actions,
-          story.progress?.value === "未就绪"
-            ? (preparation(story)?.label ?? "准备中")
-            : progressTitle(story.progress),
-          progressTones.get(story.progress?.value),
-        );
-        button(
-          actions,
-          "查看进度卡片",
-          storyAction(ctx, story.id, "card"),
-          "btn-secondary btn-sm",
-        );
+        add(content, "p", emptyText(source, empty), "empty-inline");
       }
-      const stage = activeStep(story);
-      const step = preparation(story);
-      if (step) add(surface, "p", step.next + "。研发阶段未就绪。", "page-sub");
-      if (handoff(story)) add(surface, "p", handoff(story), "page-sub");
-      else if (stage !== undefined) feedbackStepper(surface, stage);
-      const meta = add(
-        surface,
+      return;
+    }
+    const requirementsVisible = visible.filter((item) => item.requirement);
+    const storiesVisible = visible.filter((item) => !item.requirement);
+    for (const story of requirementsVisible) display(content, story);
+    const totalPages = Math.max(1, Math.ceil(storiesVisible.length / pageSize));
+    if (localPage > totalPages) setPage(totalPages);
+    if (localPage < 1) setPage(1);
+    const start = (localPage - 1) * pageSize;
+    for (const story of storiesVisible.slice(start, start + pageSize))
+      display(content, story);
+    if (totalPages > 1) {
+      const nav = add(
+        content,
         "div",
         undefined,
-        "fb-story-meta workbench-feedback-meta",
+        "ds-pager feedback-local-pager",
       );
+      const prev = button(
+        nav,
+        "上一页",
+        () => {
+          if (localPage <= 1) return;
+          setPage(localPage - 1);
+          refresh();
+        },
+        "btn-sm",
+      );
+      prev.disabled = localPage <= 1;
       add(
-        meta,
+        nav,
         "span",
-        `当前跟进：${person(story.currentOwner)} · 需求对接：${person(story.maintainer)}`,
+        limited(source)
+          ? `本人反馈与诉求 第 ${localPage} / ${totalPages} 页（已读取 ${storiesVisible.length} 条，数据不完整）`
+          : `本人反馈与诉求 第 ${localPage} / ${totalPages} 页（共 ${storiesVisible.length} 条）`,
+        "ds-pager-info",
       );
-      if (story.nextStage)
-        add(
-          meta,
-          "span",
-          `下一步：${stageLabels[story.nextStage] ?? "核对需求详情"}${story.nextDeadline ? `（预计 ${story.nextDeadline}）` : ""}`,
-        );
-    },
-  });
+      const next = button(
+        nav,
+        "下一页",
+        () => {
+          if (localPage >= totalPages) return;
+          setPage(localPage + 1);
+          refresh();
+        },
+        "btn-sm",
+      );
+      next.disabled = localPage >= totalPages;
+    }
+  }
+  if (ctx.pending) pendingFeedback(content);
+  else refresh();
+  readPager(panel, ctx, "feedback", feedback, 100, "受理单");
 }
 
 const progressTones = new Map([
@@ -497,16 +639,60 @@ const progressTones = new Map([
   ["已完成", "success"],
 ]);
 
+function readPager(parent, ctx, key, result, pageSize, label) {
+  if (ctx.pending || !ctx.changePage || !result?.data) return;
+  const data = result.data;
+  const page = ctx.readPageOf?.(key) ?? data.page ?? 1;
+  const total =
+    data.total ??
+    Object.values(data.countsByProgress ?? {}).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+  const unknown = data.total == null && data.hasMore;
+  const totalPages = unknown
+    ? page + 1
+    : Math.max(1, Math.ceil(total / pageSize));
+  const hasNext = unknown || data.hasMore === true || page < totalPages;
+  if (!hasNext && page <= 1) return;
+  const nav = add(parent, "div", undefined, "ds-pager");
+  const prev = button(
+    nav,
+    "上一页",
+    () => {
+      if (page > 1) ctx.changePage(key, page - 1);
+    },
+    "btn-sm",
+  );
+  prev.disabled = page <= 1;
+  const prefix = label ? label + " " : "";
+  add(
+    nav,
+    "span",
+    unknown
+      ? `${prefix}第 ${page} 页`
+      : result.completeness === "partial"
+        ? `${prefix}第 ${page} / ${totalPages} 页（已读取 ${total} 条，数据不完整）`
+        : `${prefix}第 ${page} / ${totalPages} 页（共 ${total} 条）`,
+    "ds-pager-info",
+  );
+  const next = button(
+    nav,
+    "下一页",
+    () => {
+      if (hasNext) ctx.changePage(key, page + 1);
+    },
+    "btn-sm",
+  );
+  next.disabled = !hasNext;
+}
+
 function designRows(ctx, { work, design }) {
   const members = ctx.role.id === "DM" ? (ctx.designMaintainers ?? []) : [];
-  const memberIds = new Set([
-    ctx.account,
-    ...members.map(({ account }) => account),
-  ]);
-  const extraRows = (design?.data?.items ?? []).filter(({ maintainer }) =>
-    memberIds.has(maintainer?.account),
-  );
-  const rows = unique([...(work.data?.maintained ?? []), ...extraRows]);
+  // 服务端已按设计团队与本人维护人筛选并分页，不再拼接本人清单造成跨页重复。
+  const rows = design?.data
+    ? unique(design.data.items)
+    : unique(work.data?.maintained);
   const source = design?.data
     ? design
     : design?.error && work.data
@@ -739,7 +925,6 @@ function renderDesignMember(parent, ctx, { unlinked }) {
         status: [statusFilter],
         ...(keyword && { keyword }),
         page,
-        ...(ctx.serverMode && { pageOnly: true }),
         limit: pageSize,
       });
       if (!stillHere()) return;
@@ -984,6 +1169,7 @@ function renderDesignMember(parent, ctx, { unlinked }) {
       }
     }
   }
+  readPager(secBody, ctx, "unlinked", unlinked, 20);
 }
 
 function renderDesign(parent, ctx, { work, unlinked, design }) {
@@ -996,6 +1182,14 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     source,
     members,
   } = designRows(ctx, { work, design });
+  const pagedDesign = Boolean(
+    design?.data &&
+    (design.data.hasMore === true ||
+      (design.data.total != null &&
+        design.data.total > (design.data.items?.length ?? 0))),
+  );
+  // 单页行数不等于全量时，基于当前页计算的指标与事项只能标为已读取范围。
+  const derivedSource = pagedDesign ? { ...source, truncated: true } : source;
   const supervisor = ctx.role.id === "DM";
   const leads = new Set([
     ctx.account,
@@ -1060,9 +1254,25 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   );
   ctx.setBadge?.(
     "stories",
-    source.data && !limited(source) ? handoffs.length : undefined,
+    derivedSource.data && !limited(derivedSource) ? handoffs.length : undefined,
   );
 
+  const designTotals =
+    design?.data?.designTotals &&
+    design.completeness !== "partial" &&
+    !design.truncated &&
+    !design.gaps?.length &&
+    ["handoff", "acceptance", "delivery", "open"].every(
+      (key) =>
+        Number.isFinite(design.data.designTotals[key]) &&
+        design.data.designTotals[key] >= 0,
+    )
+      ? design.data.designTotals
+      : undefined;
+  const classified = (key, rows) =>
+    designTotals
+      ? String(designTotals[key])
+      : count(derivedSource, rows.length);
   const addMetric = metricGrid(parent, 3, ctx.pending);
   addMetric(
     "待关联用户需求",
@@ -1076,7 +1286,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   );
   addMetric(
     "设计完成待移交",
-    count(source, handoffs.length),
+    classified("handoff", handoffs),
     "核对设计评审记录和接收人",
     {
       click: go(ctx, "stories"),
@@ -1084,7 +1294,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   );
   addMetric(
     "待验收与可关闭",
-    count(source, acceptance.length),
+    classified("acceptance", acceptance),
     "测试已完成，等您确认收尾",
   );
 
@@ -1096,11 +1306,16 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     ...taskReviews,
   ];
   const grid = add(parent, "div", undefined, "vp-grid-2 workbench-design-grid");
-  const { panel, header } = card(grid, "现在需要您处理的事项");
+  const { panel, header } = card(grid, "现在需要您处理的事项", {
+    subtitle: `分类统计：待移交 ${classified("handoff", handoffs)} · 待交付 ${classified("delivery", deliveries)} · 待验收 / 可关闭 ${classified("acceptance", acceptance)}`,
+  });
   const actionScope = {
     data: source.data || unlinked.data,
     completeness:
-      !source.data || !unlinked.data || limited(source) || limited(unlinked)
+      !source.data ||
+      !unlinked.data ||
+      limited(derivedSource) ||
+      limited(unlinked)
         ? "partial"
         : "complete",
   };
@@ -1115,6 +1330,9 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   filteredList(panel, ctx, {
     rows: actions,
     source: actionScope,
+    pageSize: 20,
+    pageKey: "designActions",
+    pageLabel: "待处理事项",
     fields: [
       {
         label: "全部事项类型",
@@ -1211,6 +1429,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
       }
     },
   });
+  readPager(panel, ctx, "unlinked", unlinked, 20);
 
   const maintainedCard = card(
     grid,
@@ -1254,7 +1473,8 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   }
   const refreshMaintained = filteredList(maintainedCard.panel, ctx, {
     rows: maintained,
-    source,
+    source: derivedSource,
+    ...(design?.data ? {} : { pageSize: 20, pageKey: "designMaintained" }),
     fields: storyChoices(maintained),
     search: storySearch,
     placeholder: "检索需求标题 / #ID…",
@@ -1262,7 +1482,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     pendingRows: (items) => pendingItems(items, { tag: true }),
     include: (story) => !maintainer || story.maintainer?.account === maintainer,
     onCount: (total) => {
-      maintainedCount.textContent = count(source, total, " 条");
+      maintainedCount.textContent = count(derivedSource, total, " 条");
     },
     display: (items, story) => {
       const detail = storyAction(ctx, story.id);
@@ -1304,6 +1524,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
       );
     },
   });
+  readPager(maintainedCard.panel, ctx, "design", design, 100);
 }
 
 function showDesignReminder(parent, ctx, reads) {
@@ -1434,6 +1655,8 @@ function renderDevelopmentLead(
   filteredList(panel, ctx, {
     rows: toReceive,
     source,
+    pageSize: 20,
+    pageKey: "rmToReceive",
     fields: [
       choice(
         "全部模块",
@@ -1493,6 +1716,8 @@ function renderDevelopmentLead(
   filteredList(overdueCard.panel, ctx, {
     rows: byMember,
     source: team,
+    pageSize: 20,
+    pageKey: "rmOverdue",
     fields: [
       choice(
         "全部组内成员",
@@ -1640,6 +1865,8 @@ function renderDeveloper(parent, ctx, { work, personalTasks }) {
   const refresh = filteredList(panel, ctx, {
     rows: ordered,
     source,
+    pageSize: 20,
+    pageKey: "rdTasks",
     fields: [
       choice(
         "全部迭代",
@@ -1825,6 +2052,8 @@ function renderTesting(parent, ctx, { work, gate, testGaps }) {
     filteredList(panel, ctx, {
       rows,
       source: work,
+      pageSize: 20,
+      pageKey: imminent ? "qaUpcoming" : "qaReady",
       fields: [
         choice(
           "全部迭代",
@@ -2077,6 +2306,8 @@ function renderProject(parent, ctx, { risks, commitment }) {
   filteredList(panel, ctx, {
     rows: ctx.mode === "hybrid" ? ordered : ordered.slice(0, 5),
     source: risks,
+    pageSize: 20,
+    pageKey: "pjRisks",
     fields: [
       choice(
         "全部级别",
@@ -2151,45 +2382,52 @@ async function read(ctx, [key, source, tool, input], readMode) {
   return [key, { source, error: "查询暂时失败" }];
 }
 
-function homeQueries(ctx, profile, selectedTeam) {
+function homeQueries(ctx, profile, selectedTeam, pageOf = () => 1) {
   const native = ctx.mode === "zentao";
   const { id } = ctx.role;
-  const reads = [...profile.reads];
+  const paged = ([key, label, tool, input]) =>
+    tool === "query_stories"
+      ? [key, label, tool, { ...input, page: pageOf(key) }]
+      : [key, label, tool, input];
+  const reads = profile.reads
+    .filter(
+      ([key]) =>
+        !(native && (id === "DM" || id === "DS") && key === "unlinked"),
+    )
+    .map(paged);
   if (id === "DM" || (id === "DS" && native)) {
     if (native || ctx.designMaintainers?.length) {
-      reads.push([
-        "design",
-        "维护需求台账",
-        "query_stories",
-        {
-          type: "story",
-          status: ["all"],
-          limit: 100,
-          ...(id === "DS" && { role: "maintainer" }),
-        },
-      ]);
+      reads.push(
+        paged([
+          "design",
+          "维护需求台账",
+          "query_stories",
+          {
+            type: "story",
+            status: ["all"],
+            limit: 100,
+            ...(id === "DS"
+              ? { role: "maintainer" }
+              : { maintainerTeam: "design" }),
+          },
+        ]),
+      );
     }
     if (native) {
       const dsOnly = id === "DS" ? { role: "assigned" } : {};
-      reads.push([
-        "requirements",
-        id === "DS" ? "指派给我的用户需求" : "用户需求池",
-        "query_stories",
-        {
-          type: "requirement",
-          status: ["all"],
-          limit: 20,
-          ...dsOnly,
-        },
-      ]);
-      const baseUnlinked = id === "DS" ? unlinkedAssigned : unlinked;
-      const unlinkedIndex = reads.indexOf(baseUnlinked);
-      if (unlinkedIndex >= 0) {
-        reads[unlinkedIndex] = [
-          ...baseUnlinked.slice(0, 3),
-          { ...baseUnlinked[3], status: ["all"] },
-        ];
-      }
+      reads.push(
+        paged([
+          "requirements",
+          id === "DS" ? "指派给我的用户需求" : "用户需求池",
+          "query_stories",
+          {
+            type: "requirement",
+            status: ["all"],
+            limit: 20,
+            ...dsOnly,
+          },
+        ]),
+      );
     } else if (allowed(ctx, "scan_workflow_risks")) {
       reads.push([
         "risks",
@@ -2200,17 +2438,19 @@ function homeQueries(ctx, profile, selectedTeam) {
     }
   }
   if (id === "FB" && allowed(ctx, "query_stories")) {
-    reads.push([
-      "feedback",
-      "本人受理的诉求",
-      "query_stories",
-      {
-        type: "requirement",
-        unlinked: true,
-        role: "raised",
-        limit: 100,
-      },
-    ]);
+    reads.push(
+      paged([
+        "feedback",
+        "本人受理的诉求",
+        "query_stories",
+        {
+          type: "requirement",
+          unlinked: true,
+          role: "raised",
+          limit: 100,
+        },
+      ]),
+    );
   }
   if (id === "RD" && ctx.account && allowed(ctx, "get_team_work")) {
     reads.push([
@@ -2271,12 +2511,6 @@ function homeQueries(ctx, profile, selectedTeam) {
       return [key, label, tool, input];
     });
   }
-  if (ctx.serverMode)
-    return reads.map(([key, label, tool, input]) =>
-      tool === "query_stories"
-        ? [key, label, tool, { ...input, pageOnly: true }]
-        : [key, label, tool, input],
-    );
   return reads;
 }
 
@@ -2405,22 +2639,142 @@ export async function renderWorkbench(container, ctx, initialReadMode) {
     );
   }
   const body = add(root, "div", undefined, "workbench-body");
+  const pageState = new Map();
+  let loadedTeam;
+  let activeQueries = [];
+  let activeReads = {};
+  let activeTeam;
+  let activeReadMode;
+  let activeUi;
   function renderContent(parent, context, reads, team) {
-    if (mode === "zentao")
+    if (mode === "zentao") {
+      if (ctx.role.id === "DM" || ctx.role.id === "DS") {
+        const requirements = reads.requirements;
+        const data = requirements?.data;
+        const items = data?.items ?? [];
+        const pagedRequirements = Boolean(
+          data &&
+          (data.hasMore === true ||
+            (data.total != null && data.total > items.length)),
+        );
+        const requirementResult =
+          pagedRequirements && data
+            ? { ...requirements, truncated: true }
+            : requirements;
+        const unknownLink = items.some(
+          (row) => typeof row.unlinked !== "boolean",
+        );
+        const unlinkedItems = items.filter((row) => row.unlinked === true);
+        // 原生档用户需求池以含未关联的全量查询为准，未关联标记只用于保留一键生成入口。
+        reads = {
+          ...reads,
+          requirements: requirementResult,
+          unlinked: {
+            ...requirements,
+            data: data
+              ? {
+                  ...data,
+                  items: unlinkedItems,
+                  countsByProgress: { 用户诉求: unlinkedItems.length },
+                }
+              : undefined,
+            ...(unknownLink || requirements?.completeness === "partial"
+              ? { truncated: true }
+              : {}),
+          },
+        };
+      }
+      let pagerHost;
+      const drawPager = (tab) => {
+        if (!pagerHost || context.pending) return;
+        pagerHost.replaceChildren();
+        if (ctx.role.id === "FB")
+          readPager(pagerHost, context, "feedback", reads.feedback, 100);
+        else if (ctx.role.id === "DM" || ctx.role.id === "DS") {
+          if (tab === 0)
+            readPager(pagerHost, context, "design", reads.design, 100);
+          else
+            readPager(
+              pagerHost,
+              context,
+              "requirements",
+              reads.requirements,
+              20,
+            );
+        }
+      };
       renderNativeWorkbench(parent, context, reads, {
         activeTab,
         selectTab: (next) => {
           activeTab = next;
+          drawPager(next);
         },
       });
-    else profile.render(parent, context, reads, team);
+      pagerHost = add(parent, "div", undefined, "workbench-native-pager");
+      drawPager(activeTab);
+      return;
+    }
+    profile.render(parent, context, reads, team);
+  }
+  function normalizeResult(tool, key, result) {
+    if (tool !== "query_stories") return result;
+    if (result?.ok && result.data?.hasMore && result.data?.total != null)
+      return { ...result, truncated: false };
+    return result;
+  }
+  function paint(team) {
+    showTeam(team);
+    body.replaceChildren();
+    renderContent(body, activeUi, activeReads, team);
+    const evidence = showEvidence(body, activeReads);
+    if (evidence && ctx.role.id === "RM")
+      evidenceByTeam.set(team, {
+        className: evidence.className,
+        height: evidence.getBoundingClientRect?.().height,
+      });
+    else evidenceByTeam.delete(team);
+    if (ctx.role.id === "DM" && mode !== "zentao")
+      showDesignReminder(body, ctx, activeReads);
+  }
+  async function changePage(key, page) {
+    if (!ctx.current()) return;
+    if (!activeQueries.some(([entry]) => entry === key)) return;
+    const version = ++generation;
+    const current = () => ctx.current() && version === generation;
+    pageState.set(key, page);
+    const pageOf = (entry) => pageState.get(entry) ?? 1;
+    const queries = homeQueries(ctx, profile, activeTeam, pageOf);
+    // 翻页按同一批重新取证全部职责查询；等待期间立刻移除旧明细，不拼接上一页结果。
+    body.replaceChildren();
+    const entries = await Promise.all(
+      queries.map(async (input) => {
+        const [entry, result] = await read(ctx, input, activeReadMode);
+        return [entry, normalizeResult(input[2], entry, result)];
+      }),
+    );
+    if (!current()) return;
+    activeQueries = queries;
+    activeReads = Object.fromEntries(entries);
+    paint(activeTeam);
   }
   async function load(team, readMode) {
     if (!ctx.current()) return;
     ctx.onSync?.(() => load(team));
     const version = ++generation;
+    if (team !== loadedTeam) {
+      pageState.clear();
+      loadedTeam = team;
+    }
     const current = () => ctx.current() && version === generation;
-    const queries = homeQueries(ctx, profile, team);
+    const pageOf = (key) => pageState.get(key) ?? 1;
+    const queries = homeQueries(ctx, profile, team, pageOf);
+    const ui = {
+      ...ctx,
+      readPageOf: pageOf,
+      changePage: (key, page) => {
+        void changePage(key, page);
+      },
+    };
     const sources = Object.fromEntries(
       queries.map(([key, source]) => [key, { source }]),
     );
@@ -2454,89 +2808,19 @@ export async function renderWorkbench(container, ctx, initialReadMode) {
           { signal: ctx.signal, current },
         );
     try {
-      if (
-        ctx.role.id === "FB" &&
-        mode !== "zentao" &&
-        ctx.readRecent &&
-        !ctx.isSyncing?.()
-      ) {
-        const first = await ctx.readRecent().catch(() => null);
-        if (!current()) return;
-        if (first?.ok && first.data?.raised?.length) {
-          finish();
-          body.replaceChildren();
-          add(
-            body,
-            "p",
-            first.gaps?.length
-              ? "部分记录未读取，正在核对其余反馈。"
-              : "近期提出的需求 · 正在核对其余反馈。",
-            "page-sub",
-          );
-          for (const story of first.data.raised)
-            button(
-              body,
-              "#" + story.id + " " + story.title,
-              storyAction(ctx, story.id, "card"),
-              "btn-secondary",
-            );
-        }
-      }
       await Promise.all(
         queries.map(async (input) => {
           const [key, result] = await read(ctx, input, readMode);
-          reads[key] = result;
-          if (
-            ctx.serverMode &&
-            ctx.role.id === "FB" &&
-            mode !== "zentao" &&
-            current() &&
-            !ctx.isSyncing?.() &&
-            (result.data?.raised?.length || result.data?.items?.length) &&
-            Object.values(reads).some((r) => !r.data && !r.error)
-          ) {
-            finish();
-            body.replaceChildren();
-            add(
-              body,
-              "p",
-              "正在核对其余反馈，以下仅显示已读记录。",
-              "page-sub",
-            );
-            for (const story of (result.data.raised ?? result.data.items).slice(
-              0,
-              6,
-            )) {
-              if (key === "feedback")
-                externalLink(
-                  body,
-                  "受理单 #" + story.id + " " + story.title,
-                  story.url,
-                );
-              else
-                button(
-                  body,
-                  "#" + story.id + " " + story.title,
-                  storyAction(ctx, story.id, "card"),
-                  "btn-secondary",
-                );
-            }
-          }
+          reads[key] = normalizeResult(input[2], key, result);
         }),
       );
       if (!current()) return;
-      showTeam(team);
-      body.replaceChildren();
-      renderContent(body, ctx, reads, team);
-      const evidence = showEvidence(body, reads);
-      if (evidence && ctx.role.id === "RM")
-        evidenceByTeam.set(team, {
-          className: evidence.className,
-          height: evidence.getBoundingClientRect?.().height,
-        });
-      else evidenceByTeam.delete(team);
-      if (ctx.role.id === "DM" && mode !== "zentao")
-        showDesignReminder(body, ctx, reads);
+      activeQueries = queries;
+      activeReads = reads;
+      activeTeam = team;
+      activeReadMode = readMode;
+      activeUi = ui;
+      paint(team);
     } finally {
       finish();
     }

@@ -64,10 +64,13 @@ export async function listProductStories(
   };
 }
 
+// CR-025 完整历史为默认值。只有进展计算明确选择评论与激活记录。
+type StoryReadBoundary = TaskReadBoundary & { readonly evidenceOnly?: true };
+
 export async function getStoryDetail(
   client: ZentaoReadClient,
   storyId: number,
-  boundary?: TaskReadBoundary,
+  boundary?: StoryReadBoundary,
 ): Promise<StoryDetail> {
   const row = await readStoryDetail(client, storyId, boundary);
   // 22.6 的 v1 历史会将账号替换为显示名。仅结构化备注需要按作者决定业务权限。
@@ -105,7 +108,7 @@ const storyV2Schema = clientSchema(storyDetailV2DtoFor);
 export function getStoryDetailV2(
   client: ZentaoReadClient,
   storyId: number,
-  boundary?: TaskReadBoundary,
+  boundary?: StoryReadBoundary,
 ): Promise<StoryDetailV2> {
   const state = getReadClient(client);
   return state.http.read(

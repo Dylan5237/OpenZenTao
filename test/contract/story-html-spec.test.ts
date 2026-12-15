@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { htmlFragments } from "../../src/domain/html-fragments.ts";
 import {
   buildStoryHtmlSpec,
   parseStoryRoleTag,
@@ -15,6 +16,18 @@ const comment =
   "<!-- bzt:v1 maintainer=acct.ds-a_1;receiver=acct_ops+dev@example.test;intake=probe-p0 -->";
 
 describe("Q14 需求 HTML 正文与角色标签（03 N03、04 §2、06 §4）", () => {
+  it("CR-025 普通长正文不逐段解析，末尾有角色标记仍按完整规则识别", () => {
+    const text = "<p>说明与验收条件</p>".repeat(500);
+    const scan = vi.spyOn(htmlFragments, Symbol.matchAll);
+    try {
+      expect(parseStoryRoleTag(text)).toBeUndefined();
+      expect(scan).not.toHaveBeenCalled();
+      expect(parseStoryRoleTag(text + comment)).toEqual(roles);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it("用标题、段落和列表保留模板换行，并默认在末尾写 HTML 注释", () => {
     const spec = buildStoryHtmlSpec(
       {

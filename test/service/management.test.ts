@@ -111,7 +111,11 @@ function setup({
     lastEditedDate?: string;
   })[];
   planned?: (typeof story)[];
-  tasks?: (typeof testTask & { finishedDate?: string; realStarted?: string })[];
+  tasks?: (typeof testTask & {
+    product?: number;
+    finishedDate?: string;
+    realStarted?: string;
+  })[];
   executions?: (typeof execution)[];
   bugs?: (typeof bug & { assignedTo?: string })[];
   failure?: "tasks" | "truncated";
@@ -1372,4 +1376,27 @@ it("未归类的已取消需求仅列出同一范围下可见的编号、名称�
     ],
   });
   assertNoSensitiveData(output, ["正文私有示例"]);
+});
+
+it("CR-025 迭代内已失效的需求引用只留关系缺口，叶子工时仍按获准任务计算", async () => {
+  const { service, requests } = setup({
+    tasks: [testTask, { ...testTask, id: 12, product: 29, story: 976531 }],
+  });
+  const result = await service.getPlanProgress({
+    view: "iteration",
+    product: "29",
+    execution: "7",
+  });
+  expect(result.completeness).toBe("partial");
+  expect(result.gaps).toContainEqual({
+    source: "tasks",
+    reason: "部分任务关联的需求不在当前已核实的产品需求中。",
+  });
+  expect(JSON.stringify(result.gaps)).not.toMatch(/976531|NOT_FOUND/);
+  expect(
+    requests.mock.calls.some(([input]) =>
+      String(input).endsWith("/stories/976531"),
+    ),
+  ).toBe(false);
+  expect(result.data).toMatchObject({ visibleHours: { consumed: 2 } });
 });

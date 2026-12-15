@@ -1,0 +1,14 @@
+{
+  "endpoint": "database-catalog",
+  "status": 200,
+  "body": {
+    "products": [
+      {
+        "id": 29,
+        "name": "示例文本",
+        "status": "normal",
+        "deleted": false
+      }
+    ]
+  }
+}

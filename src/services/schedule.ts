@@ -25,7 +25,7 @@ import type { TeamConfig } from "../core/config.ts";
 import type { Execution } from "../core/dto/execution.ts";
 import type { Task, TaskDetail } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
-import { readGapReason } from "./read-gap.ts";
+import { pageGapReason, readGapReason } from "./read-gap.ts";
 import { summarizeLeafWork } from "../domain/task.ts";
 import { DirectoryService } from "./directory.ts";
 
@@ -93,7 +93,7 @@ async function readRows<T>(
   const rows = await read(state, source, load);
   if (rows?.truncated) {
     state.truncated = true;
-    state.gaps.push({ source, reason: "分页未读完整。" });
+    state.gaps.push({ source, reason: pageGapReason(source, rows) });
   }
   return rows?.items ?? [];
 }

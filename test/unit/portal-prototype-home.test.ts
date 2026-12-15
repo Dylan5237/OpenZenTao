@@ -276,7 +276,10 @@ describe("M2 集中模式个人待办", () => {
     find(root, "button", "提需求").click();
     expect(navigate).toHaveBeenCalledWith("intake");
     expect(openRoleTool).not.toHaveBeenCalled();
-    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
   });
   it("FB-006 产品受限时不自动读取本人全量数据，仅给出获准操作", async () => {
     const root = new ElementStub("div");
@@ -422,44 +425,42 @@ describe("M2 集中模式个人待办", () => {
         waitingFor: story.maintainer,
         status: "draft",
       };
-      const call = vi.fn(async (_tool: string, input: { homeView: string }) =>
-        input.homeView === "priorities"
-          ? data({})
-          : data(
+      const call = vi.fn(async () =>
+        data(
+          {
+            new: [transfer, follow],
+            raised: [
+              transfer,
+              follow,
+              waiting,
+              { ...follow, id: 40, title: "已关闭事项", status: "closed" },
               {
-                new: [transfer, follow],
-                raised: [
-                  transfer,
-                  follow,
-                  waiting,
-                  { ...follow, id: 40, title: "已关闭事项", status: "closed" },
-                  {
-                    ...transfer,
-                    id: 41,
-                    title: "他人负责的交接",
-                    currentOwner: follow.currentOwner,
-                  },
-                  {
-                    ...story,
-                    id: 42,
-                    title: "等研发接收",
-                    currentOwner: follow.currentOwner,
-                    progress: { value: "待接收", level: "recorded" },
-                  },
-                ],
-                maintained: [transfer, follow],
-                waiting_ready: [waiting],
+                ...transfer,
+                id: 41,
+                title: "他人负责的交接",
+                currentOwner: follow.currentOwner,
               },
               {
-                inferences: [
-                  {
-                    field: "story:38:followUp",
-                    level: "recorded",
-                    basis: "测试任务已建，待开测",
-                  },
-                ],
+                ...story,
+                id: 42,
+                title: "等研发接收",
+                currentOwner: follow.currentOwner,
+                progress: { value: "待接收", level: "recorded" },
               },
-            ),
+            ],
+            maintained: [transfer, follow],
+            waiting_ready: [waiting],
+          },
+          {
+            inferences: [
+              {
+                field: "story:38:followUp",
+                level: "recorded",
+                basis: "测试任务已建，待开测",
+              },
+            ],
+          },
+        ),
       );
       await renderPersonalHome(root, {
         serverMode: true,
@@ -498,7 +499,10 @@ describe("M2 集中模式个人待办", () => {
       expect(theirs!.textContent).not.toContain("准备移交研发");
       find(side, "button", transfer.title).click();
       expect(openStory).toHaveBeenCalledWith(37);
-      expect(call).toHaveBeenCalledTimes(2);
+      expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+        homeView: "full",
+        markSeen: false,
+      });
     },
   );
 
@@ -510,22 +514,22 @@ describe("M2 集中模式个人待办", () => {
       role: { id: "DS" },
       account: person.account,
       openRoleTool,
-      call: async (_tool: string, input: { homeView: string }) =>
-        input.homeView === "priorities"
-          ? data({})
-          : data(
-              {},
+      call: async (_tool: string, input: { homeView: string }) => {
+        expect(input).toEqual({ homeView: "full", markSeen: false });
+        return data(
+          {},
+          {
+            hints: ["所选月有 12 条未关闭需求尚未核对正文角色标签。"],
+            inferences: [
               {
-                hints: ["所选月有 12 条未关闭需求尚未核对正文角色标签。"],
-                inferences: [
-                  {
-                    field: "maintained",
-                    level: "inferred",
-                    basis: "未核实正文标签",
-                  },
-                ],
+                field: "maintained",
+                level: "inferred",
+                basis: "未核实正文标签",
               },
-            ),
+            ],
+          },
+        );
+      },
     };
     await renderPersonalHome(root, {
       ...ctx,
@@ -572,45 +576,41 @@ describe("M2 集中模式个人待办", () => {
       role: { id: "DS" },
       account: person.account,
       navigation: [],
-      call: async (_tool: string, input: { homeView: string }) =>
-        input.homeView === "priorities"
-          ? data({ raised: [{ ...story, title: "已撤权" }] })
-          : data(
+      call: async (_tool: string, input: { homeView: string }) => {
+        expect(input).toEqual({ homeView: "full", markSeen: false });
+        return data(
+          {
+            raised: [
               {
-                raised: [
-                  {
-                    ...story,
-                    category: "design",
-                    progress: { value: "无法判断", level: "inferred" },
-                  },
-                ],
+                ...story,
+                category: "design",
+                progress: { value: "无法判断", level: "inferred" },
               },
-              {
-                completeness: "partial",
-                gaps: [{ source: "story", reason: "无法核实原生关联" }],
-              },
-            ),
+            ],
+          },
+          {
+            completeness: "partial",
+            gaps: [{ source: "story", reason: "无法核实原生关联" }],
+          },
+        );
+      },
     });
     expect(root.textContent).not.toMatch(/已撤权|已移交|待移交|确认移交/u);
     shows(root, "无法核实原生关联", "仅显示已核实的事项");
   });
 
   it.each(["替换", "撤权", "部分"])(
-    "AC-60c 集中首页先出已核实任务，完整查询%s后不残留旧内容",
+    "CR-025 集中首页一次完整读取，%s后不残留旧内容",
     async (outcome) => {
       const root = new ElementStub("div");
-      let finish!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      const call = vi.fn(
-        async (_tool: string, input: { homeView?: string }) => {
-          if (input.homeView === "priorities")
-            return data({ action: { dueToday: [task] } });
-          await gate;
+      let reload: (() => Promise<void>) | undefined;
+      let reads = 0;
+      const call = vi.fn<(tool: string, input: unknown) => Promise<unknown>>(
+        async () => {
+          if (++reads === 1) return data({ action: { dueToday: [task] } });
           if (outcome === "撤权") throw new Error("没有权限");
           return data(
-            { raised: [story] },
+            outcome === "部分" ? { raised: [story] } : { maintained: [story] },
             outcome === "部分"
               ? {
                   completeness: "partial",
@@ -620,24 +620,30 @@ describe("M2 集中模式个人待办", () => {
           );
         },
       );
-      const pending = renderPersonalHome(root, {
+      await renderPersonalHome(root, {
         serverMode: true,
         navigation: [],
         call,
+        onSync: (fn: () => Promise<void>) => {
+          reload = fn;
+        },
       });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const first = root.textContent;
-      const ready = root.children[0]?.attributes.get("data-home-ready");
-      finish();
-      await pending;
-      expect(first).toContain(task.name);
-      expect(first).toContain("正在核对交接");
-      expect(ready).toBe("true");
+      shows(root, task.name);
+      expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+        homeView: "full",
+        markSeen: false,
+      });
+      expect(root.children[0]?.attributes.get("data-home-ready")).toBe("true");
+      expect(root.children[0]?.attributes.get("data-home-complete")).toBe(
+        "true",
+      );
+      expect(reload).toBeTypeOf("function");
+      await reload!();
+      expect(root.textContent).not.toContain(task.name);
       expect(call.mock.calls.map(([, input]) => input)).toEqual([
-        { homeView: "priorities", markSeen: false },
+        { homeView: "full", markSeen: false },
         { homeView: "full", markSeen: false },
       ]);
-      expect(root.textContent).not.toContain(task.name);
       if (outcome === "撤权") {
         expect(
           root.children[0]?.attributes.get("data-home-ready"),
@@ -645,6 +651,9 @@ describe("M2 集中模式个人待办", () => {
         expect(root.textContent).toContain("已清除");
       } else {
         expect(root.textContent).toContain(story.title);
+        expect(root.children[0]?.attributes.get("data-home-ready")).toBe(
+          "true",
+        );
         expect(root.children[0]?.attributes.get("data-home-complete")).toBe(
           "true",
         );
@@ -680,19 +689,15 @@ describe("M2 集中模式个人待办", () => {
   });
 
   it.each(["DS", "PM"])(
-    "AC-60c %s 没有任务时可以直接打开已核实的待评审需求，复核失败立即移除",
+    "AC-60c %s 完整读取完成前不把加载占位计为可行动结果，完成后可打开待评审需求",
     async (id) => {
       const root = new ElementStub("div");
       const openStory = vi.fn();
-      let release!: () => void;
-      const gate = new Promise<void>((r) => {
-        release = r;
-      });
+      const gate = Promise.withResolvers<void>();
       const call = vi.fn(async (_tool: string, input: { homeView: string }) => {
-        if (input.homeView === "priorities")
-          return data({ action: { toReview: [story] } });
-        await gate;
-        throw new Error("没有权限");
+        expect(input).toEqual({ homeView: "full", markSeen: false });
+        await gate.promise;
+        return data({ action: { toReview: [story] } });
       });
       const pending = renderPersonalHome(root, {
         serverMode: true,
@@ -702,47 +707,91 @@ describe("M2 集中模式个人待办", () => {
         call,
       });
       await new Promise((r) => setTimeout(r, 0));
-      try {
-        shows(root, story.title, "待评审", "正在核对");
-        expect(root.children[0]?.attributes.get("data-home-ready")).toBe(
-          "true",
-        );
-        expect(
-          root.children[0]?.attributes.get("data-home-complete"),
-        ).toBeUndefined();
-        find(root, "button", story.title).click();
-        expect(openStory).toHaveBeenCalledWith(story.id);
-      } finally {
-        release();
-        await pending;
-      }
-      expect(root.textContent).not.toContain(story.title);
       expect(
         root.children[0]?.attributes.get("data-home-ready"),
       ).toBeUndefined();
-      expect(call.mock.calls.map(([, i]) => i.homeView)).toEqual([
-        "priorities",
-        "full",
-      ]);
+      expect(
+        root.children[0]?.attributes.get("data-home-complete"),
+      ).toBeUndefined();
+      expect(root.textContent).not.toContain(story.title);
+      gate.resolve();
+      await pending;
+      shows(root, story.title, "待评审");
+      expect(root.children[0]?.attributes.get("data-home-ready")).toBe("true");
+      expect(root.children[0]?.attributes.get("data-home-complete")).toBe(
+        "true",
+      );
+      find(root, "button", story.title).click();
+      expect(openStory).toHaveBeenCalledWith(story.id);
+      expect(call).toHaveBeenCalledTimes(1);
     },
   );
 
-  it("AC-60c 首批没有任务不能把加载提示计为可行动结果", async () => {
+  it("AC-60c 加载占位不计就绪，完整读取返回后才标记就绪", async () => {
     const root = new ElementStub("div");
-    let early: string | undefined;
-    let reads = 0;
+    const pending = Promise.withResolvers<unknown>();
+    const call = vi.fn(() => pending.promise);
+    const rendering = renderPersonalHome(root, {
+      serverMode: true,
+      navigation: [],
+      call,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.children[0]?.attributes.get("data-home-ready")).toBeUndefined();
+    expect(
+      root.children[0]?.attributes.get("data-home-complete"),
+    ).toBeUndefined();
+    pending.resolve(data({ action: { toReview: [story] } }));
+    await rendering;
+    expect(root.children[0]?.attributes.get("data-home-ready")).toBe("true");
+    expect(root.children[0]?.attributes.get("data-home-complete")).toBe("true");
+    expect(root.textContent).toContain(story.title);
+    expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
+  });
+
+  it("CR-025 集中首页只完整读取一次，不使用近期候选预读", async () => {
+    const root = new ElementStub("div");
+    const openStory = vi.fn();
+    const readRecent = vi.fn(async () =>
+      data({ raised: [{ ...story, id: 99, title: "近期候选" }] }),
+    );
+    const call = vi.fn(async () => data({}));
     await renderPersonalHome(root, {
       serverMode: true,
       navigation: [],
-      call: async () => {
-        if (++reads === 1) return data({});
-        early = root.children[0]?.attributes.get("data-home-ready");
-        return data({ action: { toReview: [story] } });
-      },
+      call,
+      readRecent,
+      openStory,
     });
-    expect(early).toBeUndefined();
+    expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
+    expect(readRecent).not.toHaveBeenCalled();
+    expect(root.textContent).not.toContain("近期候选");
     expect(root.children[0]?.attributes.get("data-home-ready")).toBe("true");
-    expect(root.textContent).toContain(story.title);
+    expect(root.children[0]?.attributes.get("data-home-complete")).toBe("true");
+  });
+
+  it("AC-60c 集中首页完整读取失败显示错态，不把旧内容或占位计为就绪", async () => {
+    const root = new ElementStub("div");
+    const call = vi.fn(async () => {
+      throw new Error("没有权限");
+    });
+    await renderPersonalHome(root, {
+      serverMode: true,
+      navigation: [],
+      call,
+    });
+    expect(root.children[0]?.attributes.get("data-home-ready")).toBeUndefined();
+    expect(
+      root.children[0]?.attributes.get("data-home-complete"),
+    ).toBeUndefined();
+    shows(root, "没有权限", "已清除");
+    find(root, "button", "重试任务");
   });
 
   it("AC-60c 反馈职责只读本人提出，省去无意义的任务区和第二次读取", async () => {
@@ -762,6 +811,36 @@ describe("M2 集中模式个人待办", () => {
     expect(root.textContent).toContain(story.title);
     expect(root.textContent).not.toContain("待接收与评审");
     expect(root.children[0]?.attributes.get("data-home-complete")).toBe("true");
+  });
+
+  it("CR-025 反馈职责集中首页撤权后清屏并移除就绪，不残留已读需求", async () => {
+    const root = new ElementStub("div");
+    let reload: (() => Promise<void>) | undefined;
+    const call = vi.fn();
+    call
+      .mockResolvedValueOnce(data({ raised: [story] }))
+      .mockRejectedValueOnce(new Error("没有权限"));
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "FB" },
+      navigation: [],
+      call,
+      onSync: (fn: () => Promise<void>) => {
+        reload = fn;
+      },
+    });
+    expect(root.textContent).toContain(story.title);
+    expect(root.children[0]?.attributes.get("data-home-ready")).toBe("true");
+    expect(root.children[0]?.attributes.get("data-home-complete")).toBe("true");
+    expect(reload).toBeTypeOf("function");
+    await reload!();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(root.children[0]?.attributes.get("data-home-ready")).toBeUndefined();
+    expect(
+      root.children[0]?.attributes.get("data-home-complete"),
+    ).toBeUndefined();
+    expect(root.textContent).not.toContain(story.title);
+    shows(root, "没有权限", "已清除");
   });
 
   it("CR-018 同一任务只展示一次，同时保留时间与开测证据，可就地筛选和展开余下需求", async () => {
@@ -1231,8 +1310,17 @@ describe("WEB-03 原型角色工作台", () => {
       if (
         tool === "query_stories" &&
         (input as { type?: string }).type === "story"
-      )
-        return data({ items: [personal, managed, outside] });
+      ) {
+        expect(input).toMatchObject({
+          type: "story",
+          status: ["all"],
+          limit: 100,
+          maintainerTeam: "design",
+          page: 1,
+        });
+        expect(input).not.toHaveProperty("role");
+        return data({ items: [personal, managed] });
+      }
       return data({ items: [] });
     });
     await renderWorkbench(root, ctx);
@@ -1295,7 +1383,12 @@ describe("WEB-03 原型角色工作台", () => {
   });
 
   it("禅道原生档用两张真实台账保留设计需求进度及来源关联", async () => {
-    const requirement = { ...story, id: 54, title: "待关联的用户诉求" };
+    const requirement = {
+      ...story,
+      id: 54,
+      title: "待关联的用户诉求",
+      unlinked: true,
+    };
     const { root, ctx } = page(
       "DM",
       "设计主管",
@@ -1387,6 +1480,1398 @@ describe("WEB-03 原型角色工作台", () => {
     cards.at(-1)?.click();
     expect(ctx.openStory).toHaveBeenCalledWith(204, "card");
     expect(ctx.navigate).not.toHaveBeenCalled();
+  });
+
+  it("CR-025 反馈工作台完整读取本人待办与独立受理单，不请求近期候选", async () => {
+    const requirement = { ...story, id: 120, title: "原始诉求" };
+    const personal = { ...story, id: 37, title: "本人草稿" };
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    const readRecent = vi.fn(async () =>
+      data({ raised: [{ ...story, id: 99, title: "近期候选" }] }),
+    );
+    const readFirstBatch = vi.fn();
+    ctx.call.mockImplementation(async (tool, input) => {
+      if (tool === "get_my_work") {
+        expect(input).toEqual({ groups: ["raised"], markSeen: false });
+        return data({ raised: [personal] });
+      }
+      if (tool === "query_stories") {
+        expect(input).not.toHaveProperty("pageOnly");
+        return data({
+          items: [requirement],
+          countsByProgress: { 用户诉求: 1 },
+          total: 1,
+        });
+      }
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, {
+      ...ctx,
+      serverMode: true,
+      readRecent,
+      readFirstBatch,
+    });
+    expect(readRecent).not.toHaveBeenCalled();
+    expect(readFirstBatch).not.toHaveBeenCalled();
+    expect(ctx.call).toHaveBeenCalledWith("get_my_work", {
+      groups: ["raised"],
+      markSeen: false,
+    });
+    expect(ctx.call).toHaveBeenCalledWith("query_stories", {
+      type: "requirement",
+      unlinked: true,
+      role: "raised",
+      limit: 100,
+      page: 1,
+    });
+    shows(root, "受理单 #120", "原始诉求", "本人草稿");
+    expect(root.textContent).not.toContain("近期候选");
+  });
+
+  it("CR-025 反馈工作台等待完整读取，不提前用候选或部分结果替换占位", async () => {
+    const requirement = Promise.withResolvers<unknown>();
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool) => {
+      if (tool === "get_my_work") return data({ raised: [story] });
+      return requirement.promise;
+    });
+    const readRecent = vi.fn(async () =>
+      data({ raised: [{ ...story, id: 99, title: "近期候选" }] }),
+    );
+    const loading = renderWorkbench(root, {
+      ...ctx,
+      serverMode: true,
+      readRecent,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(readRecent).not.toHaveBeenCalled();
+    expect(root.textContent).not.toContain("近期候选");
+    expect(root.textContent).not.toContain("正在核对其余反馈");
+    expect(root.textContent).not.toContain("以下仅显示已读记录");
+    requirement.resolve(
+      data({
+        items: [{ ...story, id: 120, title: "原始诉求" }],
+        countsByProgress: { 用户诉求: 1 },
+        total: 1,
+      }),
+    );
+    await loading;
+    shows(root, "受理单 #120", "原始诉求", story.title);
+    expect(root.textContent).not.toContain("正在核对其余反馈");
+  });
+
+  it("CR-025 设计工作台集中模式查询需求不带按页候选参数并显示完整统计分页", async () => {
+    const { root, ctx } = page(
+      "DS",
+      "设计人员",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool) => {
+      if (tool === "get_my_work") return data({ maintained: [story] });
+      if (tool === "query_stories")
+        return data({
+          items: [story],
+          countsByProgress: { 未就绪: 25 },
+          total: 25,
+          page: 1,
+          pageSize: 20,
+          hasMore: true,
+        });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    const queries = ctx.call.mock.calls.filter(
+      ([tool]) => tool === "query_stories",
+    );
+    expect(queries.length).toBeGreaterThanOrEqual(2);
+    for (const [, input] of queries)
+      expect(input).not.toHaveProperty("pageOnly");
+    shows(root, "25 条", "第 1 / 2 页（共 25 条）");
+  });
+
+  it("CR-025 反馈工作台受理单超过 100 条时从服务端分页且总数来自全量", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => ({
+      ...story,
+      id: 2000 + i,
+      title: `受理单第 ${i + 1} 条`,
+    }));
+    const secondPage = [{ ...story, id: 2100, title: "第 101 条受理单" }];
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work")
+        return data({ raised: [{ ...story, id: 37, title: "本人草稿" }] });
+      if (tool === "query_stories" && params.type === "requirement") {
+        expect(params).not.toHaveProperty("pageOnly");
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? firstPage : secondPage,
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(ctx.call).toHaveBeenCalledWith("query_stories", {
+      type: "requirement",
+      unlinked: true,
+      role: "raised",
+      limit: 100,
+      page: 1,
+    });
+    shows(root, "第 1 / 2 页（共 101 条）", "受理单第 1 条", "本人草稿");
+    expect(root.textContent).not.toContain("第 101 条受理单");
+    expect(root.textContent).not.toContain("部分记录未展示");
+    find(root, "button", "下一页").click();
+    await vi.waitFor(() =>
+      shows(root, "第 2 / 2 页（共 101 条）", "第 101 条受理单"),
+    );
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "requirement",
+        unlinked: true,
+        role: "raised",
+        limit: 100,
+        page: 2,
+      }),
+    );
+    expect(ctx.call).toHaveBeenCalledTimes(4);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    const feedbackCalls = ctx.call.mock.calls.filter(
+      ([tool, input]) =>
+        tool === "query_stories" &&
+        (input as Record<string, unknown>).type === "requirement",
+    );
+    expect(feedbackCalls).toHaveLength(2);
+    expect(feedbackCalls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        type: "requirement",
+        unlinked: true,
+        role: "raised",
+        limit: 100,
+        page: 2,
+      }),
+    );
+  });
+
+  it("CR-025 反馈工作台本地分页大量本人反馈，保留统一检索并区分受理单页码", async () => {
+    const raised = Array.from({ length: 1400 }, (_, i) => ({
+      ...story,
+      id: 5001 + i,
+      title: `反馈·${i + 1}·完`,
+    }));
+    const reqFirst = { ...story, id: 9001, title: "受理单第一页" };
+    const reqSecond = { ...story, id: 9002, title: "受理单第二页" };
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ raised });
+      if (tool === "query_stories") {
+        const current = Number(params.page ?? 1);
+        expect(params).toMatchObject({
+          type: "requirement",
+          unlinked: true,
+          role: "raised",
+          limit: 100,
+          page: current,
+        });
+        return {
+          ...data({
+            items: current === 1 ? [reqFirst] : [reqSecond],
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(ctx.call).toHaveBeenCalledTimes(2);
+    const cards = () =>
+      root.descendants(
+        (node) =>
+          node.className.includes("fb-story-card") &&
+          node.textContent.includes("反馈·"),
+      );
+    expect(cards()).toHaveLength(20);
+    shows(
+      root,
+      "受理单第一页",
+      "反馈·1·完",
+      "受理单 第 1 / 2 页（共 101 条）",
+      "本人反馈与诉求 第 1 / 70 页（共 1400 条）",
+    );
+    expect(root.textContent).not.toContain("反馈·21·完");
+    const localPager = () =>
+      root.descendants((node) =>
+        node.className.includes("feedback-local-pager"),
+      )[0]!;
+    localPager()
+      .descendants(
+        (node) => node.tag === "button" && node.textContent === "下一页",
+      )[0]!
+      .click();
+    expect(ctx.call).toHaveBeenCalledTimes(2);
+    shows(root, "反馈·21·完", "本人反馈与诉求 第 2 / 70 页（共 1400 条）");
+    expect(root.textContent).not.toContain("反馈·1·完");
+    expect(root.textContent).toContain("受理单 第 1 / 2 页（共 101 条）");
+    const serverPager = () =>
+      root.descendants((node) => node.className === "ds-pager")[0]!;
+    serverPager()
+      .descendants(
+        (node) => node.tag === "button" && node.textContent === "下一页",
+      )[0]!
+      .click();
+    await vi.waitFor(() =>
+      shows(root, "受理单第二页", "受理单 第 2 / 2 页（共 101 条）"),
+    );
+    expect(root.textContent).not.toContain("受理单第一页");
+    shows(root, "反馈·21·完", "本人反馈与诉求 第 2 / 70 页（共 1400 条）");
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({ page: 2 }),
+    );
+    expect(ctx.call).toHaveBeenCalledTimes(4);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "query_stories"),
+    ).toHaveLength(2);
+    const search = find(root, "input");
+    search.edit("#6390");
+    shows(root, "反馈·1390·完");
+    expect(root.textContent).not.toContain("反馈·21·完");
+    expect(ctx.call).toHaveBeenCalledTimes(4);
+    find(root, "button", "清空").click();
+    shows(root, "反馈·1·完", "本人反馈与诉求 第 1 / 70 页（共 1400 条）");
+    expect(cards()).toHaveLength(20);
+    expect(ctx.call).toHaveBeenCalledTimes(4);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+  });
+
+  it("CR-025 反馈工作台本地分页在读取缺口下标明已读范围", async () => {
+    const raised = Array.from({ length: 25 }, (_, i) => ({
+      ...story,
+      id: 6001 + i,
+      title: `缺口反馈·${i + 1}·完`,
+    }));
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool) => {
+      if (tool === "get_my_work")
+        return data(
+          { raised },
+          {
+            completeness: "partial",
+            gaps: [{ source: "get_my_work", reason: "读取超时" }],
+          },
+        );
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    shows(
+      root,
+      "缺口反馈·1·完",
+      "本人反馈与诉求 第 1 / 2 页（已读取 25 条，数据不完整）",
+    );
+    expect(root.textContent).not.toContain("共 25 条");
+  });
+
+  it("CR-025 设计主管大量待处理审核本地分页可达且不增加请求", async () => {
+    const reviews = Array.from({ length: 45 }, (_, i) => ({
+      ...story,
+      id: 7300 + i,
+      status: "reviewing",
+      progress: { value: "未就绪", level: "recorded" },
+      title: `待审核·${i + 1}·完`,
+    }));
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      { designMaintainers: [{ ...person, lead: true }] },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work")
+        return data({ maintained: [], action: { toReview: reviews } });
+      if (tool === "query_stories" && params.type === "story")
+        return data({
+          items: [],
+          countsByProgress: {},
+          total: 0,
+          page: 1,
+          pageSize: 100,
+          hasMore: false,
+        });
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(ctx.call).toHaveBeenCalledTimes(3);
+    shows(
+      root,
+      "待审核·1·完",
+      "待审核·20·完",
+      "待处理事项 第 1 / 3 页（共 45 条）",
+    );
+    expect(root.textContent).not.toContain("待审核·21·完");
+    const pager = () =>
+      root.descendants((node) => node.className.includes("local-pager"))[0]!;
+    pager()
+      .descendants(
+        (node) => node.tag === "button" && node.textContent === "下一页",
+      )[0]!
+      .click();
+    expect(ctx.call).toHaveBeenCalledTimes(3);
+    shows(root, "待审核·21·完", "待处理事项 第 2 / 3 页（共 45 条）");
+    expect(root.textContent).not.toContain("待审核·1·完");
+  });
+
+  it("CR-025 设计主管接入服务端分类统计，分页仍显示准确总数", async () => {
+    const handoff = {
+      ...story,
+      id: 7101,
+      title: "待移交设计项",
+      category: "design",
+      progress: { value: "待移交", level: "recorded" },
+      maintainer: person,
+    };
+    const review = {
+      ...story,
+      id: 7102,
+      title: "独立审核需求",
+      status: "reviewing",
+      progress: { value: "未就绪", level: "recorded" },
+      maintainer: person,
+    };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      { designMaintainers: [{ ...person, lead: true }] },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work")
+        return data({ maintained: [], action: { toReview: [review] } });
+      if (tool === "query_stories" && params.type === "story")
+        return data({
+          items: [handoff],
+          countsByProgress: { 待移交: 1 },
+          total: 101,
+          page: 1,
+          pageSize: 100,
+          hasMore: true,
+          designTotals: { handoff: 7, acceptance: 5, delivery: 3, open: 15 },
+        });
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    shows(
+      root,
+      handoff.title,
+      review.title,
+      "分类统计：待移交 7 · 待交付 3 · 待验收 / 可关闭 5",
+    );
+    expect(metric(root, "设计完成待移交")).toBe("7");
+    expect(metric(root, "待验收与可关闭")).toBe("5");
+    expect(root.textContent).not.toContain("分类统计：待移交 ≥");
+  });
+
+  it("CR-025 设计主管统计不完整时不冒充全量，仍按已读范围标下限", async () => {
+    const handoff = {
+      ...story,
+      id: 7111,
+      title: "待移交设计项",
+      category: "design",
+      progress: { value: "待移交", level: "recorded" },
+      maintainer: person,
+    };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      { designMaintainers: [{ ...person, lead: true }] },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [], action: {} });
+      if (tool === "query_stories" && params.type === "story")
+        return data(
+          {
+            items: [handoff],
+            countsByProgress: { 待移交: 1 },
+            total: 101,
+            page: 1,
+            pageSize: 100,
+            hasMore: true,
+            designTotals: {
+              handoff: 70,
+              acceptance: 50,
+              delivery: 30,
+              open: 150,
+            },
+          },
+          {
+            completeness: "partial",
+            gaps: [{ source: "query_stories", reason: "读取超时" }],
+          },
+        );
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(metric(root, "设计完成待移交")).toBe("≥1");
+    expect(metric(root, "待验收与可关闭")).toBe("—");
+    shows(root, "分类统计：待移交 ≥1 · 待交付 — · 待验收 / 可关闭 —");
+    expect(root.textContent).not.toContain("待移交 70");
+  });
+
+  it("CR-025 设计主管维护台账超过 100 条时按服务端分页且显示全量总数", async () => {
+    const teammate = { account: "teammate", realname: "同组设计" };
+    const firstPage = Array.from({ length: 100 }, (_, i) => ({
+      ...story,
+      id: 3000 + i,
+      title: `维护需求 ${i + 1}`,
+      maintainer: i % 2 === 0 ? person : teammate,
+    }));
+    const secondPage = [
+      {
+        ...story,
+        id: 3100,
+        title: "第 101 条维护需求",
+        maintainer: teammate,
+      },
+    ];
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      {
+        designMaintainers: [
+          { ...person, lead: true },
+          { ...teammate, lead: false },
+        ],
+      },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [], action: {} });
+      if (tool === "query_stories" && params.type === "story") {
+        expect(params).not.toHaveProperty("pageOnly");
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? firstPage : secondPage,
+            countsByProgress: { 待评审: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      if (tool === "query_stories")
+        return data({ items: [], countsByProgress: {}, total: 0 });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "story",
+        status: ["all"],
+        limit: 100,
+        page: 1,
+      }),
+    );
+    shows(root, "第 1 / 2 页（共 101 条）", "维护需求 1");
+    expect(root.textContent).not.toContain("第 101 条维护需求");
+    expect(root.textContent).not.toContain("部分记录未展示");
+    find(root, "button", "下一页").click();
+    await vi.waitFor(() =>
+      shows(root, "第 2 / 2 页（共 101 条）", "第 101 条维护需求"),
+    );
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "story",
+        status: ["all"],
+        limit: 100,
+        page: 2,
+      }),
+    );
+    expect(ctx.call).toHaveBeenCalledTimes(6);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    const unlinkedCalls = ctx.call.mock.calls.filter(
+      ([tool, input]) =>
+        tool === "query_stories" &&
+        (input as Record<string, unknown>).type === "requirement",
+    );
+    expect(unlinkedCalls).toHaveLength(2);
+    expect(
+      unlinkedCalls.every(
+        ([, input]) => (input as { page?: number }).page === 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("CR-025 设计主管维护请求带服务端设计团队筛选，分页不再拼接本人造成跨页重复", async () => {
+    const teammate = { account: "teammate", realname: "同组设计", lead: false };
+    const personal = {
+      ...story,
+      id: 7001,
+      title: "本人维护项",
+      maintainer: person,
+    };
+    const teamItem = {
+      ...story,
+      id: 7002,
+      title: "同组维护项",
+      maintainer: { account: teammate.account, realname: teammate.realname },
+    };
+    const second = {
+      ...story,
+      id: 7003,
+      title: "第二页同组项",
+      maintainer: { account: teammate.account, realname: teammate.realname },
+    };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      {
+        designMaintainers: [{ ...person, lead: true }, teammate],
+      },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work")
+        return data({ maintained: [personal], action: {} });
+      if (tool === "query_stories" && params.type === "story") {
+        expect(params).toMatchObject({
+          type: "story",
+          status: ["all"],
+          limit: 100,
+          maintainerTeam: "design",
+        });
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? [personal, teamItem] : [second],
+            countsByProgress: { 待评审: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    shows(root, personal.title, teamItem.title, "第 1 / 2 页（共 101 条）");
+    find(root, "button", "下一页").click();
+    await vi.waitFor(() =>
+      shows(root, second.title, "第 2 / 2 页（共 101 条）"),
+    );
+    expect(root.textContent).not.toContain(personal.title);
+    expect(root.textContent).not.toContain(teamItem.title);
+    const designCalls = ctx.call.mock.calls.filter(
+      ([tool, input]) =>
+        tool === "query_stories" &&
+        (input as Record<string, unknown>).type === "story" &&
+        (input as Record<string, unknown>).maintainerTeam === "design",
+    );
+    expect(designCalls).toHaveLength(2);
+    expect(designCalls[1]?.[1]).toMatchObject({ page: 2 });
+    expect(ctx.call).toHaveBeenCalledTimes(6);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    expect(
+      ctx.call.mock.calls.filter(
+        ([tool, input]) =>
+          tool === "query_stories" &&
+          (input as Record<string, unknown>).type === "requirement",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("CR-025 设计主管分页时待移交、验收指标不冒充全量且保留独立审核", async () => {
+    const handoff = {
+      ...story,
+      id: 7101,
+      title: "待移交设计项",
+      category: "design",
+      progress: { value: "待移交", level: "recorded" },
+      maintainer: person,
+    };
+    const review = {
+      ...story,
+      id: 7102,
+      title: "独立审核需求",
+      status: "reviewing",
+      progress: { value: "未就绪", level: "recorded" },
+      maintainer: person,
+    };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      {
+        designMaintainers: [{ ...person, lead: true }],
+      },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work")
+        return data({ maintained: [], action: { toReview: [review] } });
+      if (tool === "query_stories" && params.type === "story") {
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? [handoff] : [review],
+            countsByProgress: { 待移交: 1 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    shows(root, handoff.title, "评审", review.title);
+    expect(metric(root, "设计完成待移交")).toBe("≥1");
+    expect(metric(root, "待验收与可关闭")).toBe("—");
+  });
+
+  it("CR-025 设计主管保留待移交、待验收本人与主管办理口径", async () => {
+    const lead = { account: "lead2", realname: "另一主管", lead: true };
+    const teammate = { account: "teammate", realname: "同组设计", lead: false };
+    const handoff = {
+      ...story,
+      id: 7201,
+      title: "同组待移交",
+      category: "design",
+      progress: { value: "待移交", level: "recorded" },
+      maintainer: { account: teammate.account, realname: teammate.realname },
+    };
+    const selfAccept = {
+      ...story,
+      id: 7202,
+      title: "本人待验收",
+      progress: { value: "待验收", level: "recorded" },
+      maintainer: person,
+    };
+    const leadAccept = {
+      ...story,
+      id: 7203,
+      title: "主管待验收",
+      progress: { value: "待验收", level: "recorded" },
+      maintainer: { account: lead.account, realname: lead.realname },
+    };
+    const memberAccept = {
+      ...story,
+      id: 7204,
+      title: "成员待验收",
+      progress: { value: "待验收", level: "recorded" },
+      maintainer: { account: teammate.account, realname: teammate.realname },
+    };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "handoff_story", "get_story_progress"],
+      {},
+      {
+        designMaintainers: [{ ...person, lead: true }, lead, teammate],
+      },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [], action: {} });
+      if (tool === "query_stories" && params.type === "story")
+        return data({
+          items: [handoff, selfAccept, leadAccept, memberAccept],
+          countsByProgress: { 待移交: 1, 待验收: 3 },
+          total: 4,
+          page: 1,
+          pageSize: 100,
+          hasMore: false,
+        });
+      return data({ items: [], countsByProgress: {}, total: 0 });
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(metric(root, "设计完成待移交")).toBe("1");
+    expect(metric(root, "待验收与可关闭")).toBe("2");
+    shows(
+      root,
+      handoff.title,
+      selfAccept.title,
+      leadAccept.title,
+      memberAccept.title,
+      "一键移交研发",
+    );
+  });
+
+  it("CR-025 原生档设计人员用户需求池用含未关联的全量查询去重分页并保留一键生成", async () => {
+    const linked = {
+      ...story,
+      id: 8001,
+      title: "已关联用户诉求",
+      unlinked: false,
+    };
+    const unlinkedReq = {
+      ...story,
+      id: 8002,
+      title: "待关联用户诉求",
+      unlinked: true,
+    };
+    const last = {
+      ...story,
+      id: 8003,
+      title: "第二页用户诉求",
+      unlinked: true,
+    };
+    const { root, ctx } = page(
+      "DS",
+      "设计人员",
+      ["get_my_work", "query_stories", "create_story", "get_story_progress"],
+      {},
+      { mode: "zentao" },
+    );
+    const requirementCalls: Record<string, unknown>[] = [];
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [] });
+      if (tool === "query_stories" && params.type === "requirement") {
+        requirementCalls.push(params);
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? [linked, unlinkedReq] : [last],
+            countsByProgress: { 用户诉求: 21 },
+            total: 21,
+            page: current,
+            pageSize: 20,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      if (tool === "query_stories")
+        return data({ items: [], countsByProgress: {}, total: 0 });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, ctx);
+    expect(requirementCalls).toHaveLength(1);
+    expect(requirementCalls[0]).toMatchObject({
+      type: "requirement",
+      status: ["all"],
+      role: "assigned",
+      limit: 20,
+      page: 1,
+    });
+    expect(requirementCalls[0]).not.toHaveProperty("unlinked");
+    const requirementsTab = root.descendants(
+      (node) =>
+        node.tag === "button" && node.textContent.startsWith("用户需求池"),
+    )[0];
+    expect(requirementsTab?.textContent).toContain("≥2");
+    requirementsTab?.click();
+    shows(root, linked.title, unlinkedReq.title, "第 1 / 2 页（共 21 条）");
+    expect(root.textContent.match(/待关联用户诉求/gu)).toHaveLength(1);
+    expect(
+      root.descendants(
+        (node) =>
+          node.tag === "button" && node.textContent === "一键生成研发需求",
+      ),
+    ).toHaveLength(1);
+    expect(
+      root.descendants(
+        (node) => node.tag === "button" && node.textContent === "下一页",
+      ),
+    ).toHaveLength(1);
+    const next = root.descendants(
+      (node) => node.tag === "button" && node.textContent === "下一页",
+    )[0];
+    next?.click();
+    await vi.waitFor(() => shows(root, last.title, "第 2 / 2 页（共 21 条）"));
+    expect(root.textContent).not.toContain(unlinkedReq.title);
+    expect(requirementCalls).toHaveLength(2);
+    expect(requirementCalls[1]).toMatchObject({
+      type: "requirement",
+      status: ["all"],
+      role: "assigned",
+      limit: 20,
+      page: 2,
+    });
+    expect(requirementCalls[1]).not.toHaveProperty("unlinked");
+    expect(ctx.call).toHaveBeenCalledTimes(6);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    expect(
+      ctx.call.mock.calls.filter(
+        ([tool, input]) =>
+          tool === "query_stories" &&
+          (input as Record<string, unknown>).type === "story",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("CR-025 原生档用户需求缺少关联标记时显示待核对，不冒充已关联或待回关联", async () => {
+    const unknown = { ...story, id: 8101, title: "关联待核对诉求" };
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "create_story", "get_story_progress"],
+      {},
+      { mode: "zentao" },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [] });
+      if (tool === "query_stories" && params.type === "requirement")
+        return data(
+          {
+            items: [unknown],
+            countsByProgress: { 用户诉求: 1 },
+            total: 1,
+            page: 1,
+            pageSize: 20,
+            hasMore: false,
+          },
+          {
+            completeness: "partial",
+            gaps: [{ source: "requirement:8101", reason: "关联关系未核实" }],
+          },
+        );
+      if (tool === "query_stories")
+        return data({ items: [], countsByProgress: {}, total: 0 });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, ctx);
+    const requirementsTab = root.descendants(
+      (node) =>
+        node.tag === "button" && node.textContent.startsWith("用户需求池"),
+    )[0];
+    requirementsTab?.click();
+    shows(root, unknown.title, "待核对");
+    expect(root.textContent).not.toContain("一键生成研发需求");
+  });
+
+  it("CR-025 原生档维护需求列表超过 100 条时也可分页完整访问", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => ({
+      ...story,
+      id: 5000 + i,
+      title: `原生维护需求 ${i + 1}`,
+    }));
+    const secondPage = [{ ...story, id: 5100, title: "第 101 条原生维护需求" }];
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+      { mode: "zentao" },
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [] });
+      if (tool === "query_stories" && params.type === "story") {
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? firstPage : secondPage,
+            countsByProgress: { 待评审: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      if (tool === "query_stories")
+        return data({ items: [], countsByProgress: {}, total: 0 });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(root.textContent).toContain("第 1 / 2 页（共 101 条）");
+    expect(root.textContent).toContain("原生维护需求 1");
+    expect(root.textContent).not.toContain("第 101 条原生维护需求");
+    find(root, "button", "下一页").click();
+    await vi.waitFor(() =>
+      shows(root, "第 2 / 2 页（共 101 条）", "第 101 条原生维护需求"),
+    );
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "story",
+        status: ["all"],
+        limit: 100,
+        page: 2,
+      }),
+    );
+    expect(ctx.call).toHaveBeenCalledTimes(6);
+    expect(
+      ctx.call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+    const requirementCalls = ctx.call.mock.calls.filter(
+      ([tool, input]) =>
+        tool === "query_stories" &&
+        (input as Record<string, unknown>).type === "requirement",
+    );
+    expect(requirementCalls).toHaveLength(2);
+    expect(
+      requirementCalls.every(
+        ([, input]) => (input as { page?: number }).page === 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("CR-025 设计人员待关联用户需求超过一页时按服务端分页完整访问", async () => {
+    const firstPage = Array.from({ length: 20 }, (_, i) => ({
+      ...story,
+      id: 4000 + i,
+      title: `待关联诉求 ${i + 1}`,
+      feedbackBy: "业务同事",
+    }));
+    const secondPage = [
+      {
+        ...story,
+        id: 4100,
+        title: "第 21 条待关联需求",
+        feedbackBy: "业务同事",
+      },
+    ];
+    const { root, ctx } = page(
+      "DS",
+      "设计人员",
+      ["get_my_work", "query_stories", "create_story", "get_story_progress"],
+      {},
+    );
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (tool === "get_my_work") return data({ maintained: [] });
+      if (tool === "query_stories" && params.type === "requirement") {
+        expect(params).not.toHaveProperty("pageOnly");
+        const current = Number(params.page ?? 1);
+        return {
+          ...data({
+            items: current === 1 ? firstPage : secondPage,
+            countsByProgress: { 用户诉求: 21 },
+            total: 21,
+            page: current,
+            pageSize: 20,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      }
+      if (tool === "query_stories")
+        return data({
+          items: [story],
+          countsByProgress: { 未就绪: 1 },
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          hasMore: false,
+        });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "requirement",
+        unlinked: true,
+        role: "assigned",
+        limit: 20,
+        page: 1,
+      }),
+    );
+    shows(
+      root,
+      "次级入口 · 指派给我的待关联用户需求（21）",
+      "第 1 / 2 页（共 21 条）",
+      "待关联诉求 1",
+    );
+    expect(root.textContent).not.toContain("第 21 条待关联需求");
+    find(root, "button", "下一页").click();
+    await vi.waitFor(() =>
+      shows(root, "第 2 / 2 页（共 21 条）", "第 21 条待关联需求"),
+    );
+    expect(ctx.call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "requirement",
+        unlinked: true,
+        role: "assigned",
+        limit: 20,
+        page: 2,
+      }),
+    );
+  });
+
+  it("CR-025 工作台翻页同批重读全部职责查询，立刻移除旧明细并保留统计页码与操作", async () => {
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress", "create_story"],
+      {},
+      { designMaintainers: [{ ...person, lead: true }] },
+    );
+    const gate = Promise.withResolvers<void>();
+    const calls: Array<{ tool: string; input: Record<string, unknown> }> = [];
+    let round = 1;
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      calls.push({ tool, input: params });
+      if (round === 2) await gate.promise;
+      if (tool === "get_my_work")
+        return round === 1
+          ? data({ maintained: [], action: {} })
+          : data({
+              maintained: [],
+              action: {
+                toReview: [
+                  {
+                    ...story,
+                    id: 9001,
+                    title: "翻页后新审核事项",
+                    status: "reviewing",
+                    progress: { value: "未就绪", level: "recorded" },
+                  },
+                ],
+              },
+            });
+      if (tool === "query_stories" && params.type === "requirement")
+        return data({
+          items: [
+            {
+              ...story,
+              id: 8001,
+              title: "待回关联用户诉求",
+              unlinked: true,
+              feedbackBy: "业务同事",
+            },
+          ],
+          countsByProgress: { 用户诉求: 3 },
+          total: 3,
+          page: 1,
+          pageSize: 20,
+          hasMore: false,
+        });
+      if (tool === "query_stories" && params.type === "story") {
+        const current = Number(params.page ?? 1);
+        return data({
+          items: [
+            current === 1
+              ? {
+                  ...story,
+                  id: 4001,
+                  title: "维护第一页需求",
+                  maintainer: person,
+                  progress: { value: "待移交", level: "recorded" },
+                }
+              : {
+                  ...story,
+                  id: 4002,
+                  title: "维护第二页需求",
+                  maintainer: person,
+                  progress: { value: "待验收", level: "recorded" },
+                },
+          ],
+          countsByProgress: { 待移交: 5, 待验收: 2 },
+          designTotals: { handoff: 5, acceptance: 2, delivery: 1, open: 8 },
+          total: 101,
+          page: current,
+          pageSize: 100,
+          hasMore: current === 1,
+        });
+      }
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    expect(calls).toHaveLength(3);
+    shows(
+      root,
+      "维护第一页需求",
+      "第 1 / 2 页（共 101 条）",
+      "待回关联用户诉求",
+    );
+    expect(metric(root, "设计完成待移交")).toBe("5");
+    expect(metric(root, "待验收与可关闭")).toBe("2");
+    expect(metric(root, "待关联用户需求")).toBe("3");
+    find(root, "button", "一键生成研发需求");
+    find(root, "button", "转发进度卡");
+    round = 2;
+    find(root, "button", "下一页").click();
+    expect(root.textContent).not.toContain("维护第一页需求");
+    expect(root.textContent).not.toContain("待回关联用户诉求");
+    expect(calls).toHaveLength(6);
+    expect(calls.slice(3).map(({ tool }) => tool)).toEqual([
+      "query_stories",
+      "get_my_work",
+      "query_stories",
+    ]);
+    expect(calls[3]?.input).toMatchObject({
+      type: "requirement",
+      unlinked: true,
+      limit: 20,
+      page: 1,
+    });
+    expect(calls[4]?.input).toMatchObject({
+      groups: ["maintained", "action"],
+      markSeen: false,
+    });
+    expect(calls[5]?.input).toMatchObject({
+      type: "story",
+      maintainerTeam: "design",
+      limit: 100,
+      page: 2,
+    });
+    gate.resolve();
+    await vi.waitFor(() =>
+      shows(root, "维护第二页需求", "第 2 / 2 页（共 101 条）"),
+    );
+    expect(root.textContent).not.toContain("维护第一页需求");
+    expect(root.textContent).toContain("翻页后新审核事项");
+    expect(root.textContent).toContain("待回关联用户诉求");
+    expect(metric(root, "设计完成待移交")).toBe("5");
+    expect(metric(root, "待验收与可关闭")).toBe("2");
+    expect(metric(root, "待关联用户需求")).toBe("3");
+    expect(root.textContent).toContain(
+      "分类统计：待移交 5 · 待交付 1 · 待验收 / 可关闭 2",
+    );
+    find(root, "button", "一键生成研发需求");
+    find(root, "button", "转发进度卡");
+  });
+
+  it("CR-025 工作台翻页失败不重绘旧明细，授权失效和迟到响应也不重绘", async () => {
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    let round = 1;
+    const calls: Array<{ tool: string; input: Record<string, unknown> }> = [];
+    ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      calls.push({ tool, input: params });
+      if (round === 2)
+        throw Object.assign(new Error("已撤权"), {
+          status: 403,
+          code: "PERMISSION_DENIED",
+        });
+      if (tool === "get_my_work")
+        return data({
+          raised: [{ ...story, id: 37, title: "翻页前本人草稿" }],
+        });
+      if (tool === "query_stories")
+        return data({
+          items: [{ ...story, id: 120, title: "翻页前受理单" }],
+          countsByProgress: { 用户诉求: 101 },
+          total: 101,
+          page: 1,
+          pageSize: 100,
+          hasMore: true,
+        });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(root, { ...ctx, serverMode: true });
+    shows(root, "翻页前受理单", "翻页前本人草稿");
+    round = 2;
+    find(root, "button", "下一页").click();
+    expect(root.textContent).not.toContain("翻页前受理单");
+    expect(root.textContent).not.toContain("翻页前本人草稿");
+    await vi.waitFor(() => expect(root.textContent).toContain("已撤权"));
+    expect(root.textContent).not.toContain("翻页前受理单");
+    expect(root.textContent).not.toContain("翻页前本人草稿");
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2).map(({ tool }) => tool)).toEqual([
+      "get_my_work",
+      "query_stories",
+    ]);
+    expect(calls[3]?.input).toMatchObject({
+      type: "requirement",
+      unlinked: true,
+      role: "raised",
+      limit: 100,
+      page: 2,
+    });
+
+    const next = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    const held = Promise.withResolvers<void>();
+    let lateRound = 1;
+    let reload: (() => Promise<void>) | undefined;
+    next.ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (lateRound === 2) await held.promise;
+      if (tool === "get_my_work")
+        return data(
+          lateRound === 3
+            ? { raised: [{ ...story, id: 37, title: "刷新后本人草稿" }] }
+            : { raised: [{ ...story, id: 37, title: "翻页前本人草稿" }] },
+        );
+      if (tool === "query_stories") {
+        const current = Number(params.page ?? 1);
+        if (lateRound === 2)
+          return data({
+            items: [{ ...story, id: 121, title: "迟到第二页" }],
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: 2,
+            pageSize: 100,
+            hasMore: false,
+          });
+        if (lateRound === 3)
+          return data({
+            items: [{ ...story, id: 122, title: "刷新后第二页" }],
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: false,
+          });
+        return data({
+          items: [{ ...story, id: 120, title: "翻页前受理单" }],
+          countsByProgress: { 用户诉求: 101 },
+          total: 101,
+          page: 1,
+          pageSize: 100,
+          hasMore: true,
+        });
+      }
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(next.root, {
+      ...next.ctx,
+      serverMode: true,
+      onSync: (fn: () => Promise<void>) => {
+        reload = fn;
+      },
+    });
+    shows(next.root, "翻页前受理单", "翻页前本人草稿");
+    lateRound = 2;
+    find(next.root, "button", "下一页").click();
+    expect(next.root.textContent).not.toContain("翻页前受理单");
+    expect(next.root.textContent).not.toContain("翻页前本人草稿");
+    lateRound = 3;
+    await reload!();
+    await vi.waitFor(() => shows(next.root, "刷新后第二页", "刷新后本人草稿"));
+    held.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(next.root.textContent).toContain("刷新后第二页");
+    expect(next.root.textContent).not.toContain("迟到第二页");
+    expect(next.root.textContent).not.toContain("翻页前受理单");
+
+    const revoked = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {},
+    );
+    const revokedGate = Promise.withResolvers<void>();
+    let revokedRound = 1;
+    revoked.ctx.call.mockImplementation(async (tool, input) => {
+      const params = input as Record<string, unknown>;
+      if (revokedRound === 2) await revokedGate.promise;
+      if (tool === "get_my_work")
+        return data({ raised: [{ ...story, id: 37, title: "撤权前草稿" }] });
+      if (tool === "query_stories")
+        return data({
+          items: [
+            {
+              ...story,
+              id: 120,
+              title:
+                Number(params.page ?? 1) === 1
+                  ? "撤权前受理单"
+                  : "撤权后迟到受理单",
+            },
+          ],
+          countsByProgress: { 用户诉求: 101 },
+          total: 101,
+          page: Number(params.page ?? 1),
+          pageSize: 100,
+          hasMore: Number(params.page ?? 1) === 1,
+        });
+      throw new Error("unexpected " + tool);
+    });
+    await renderWorkbench(revoked.root, { ...revoked.ctx, serverMode: true });
+    shows(revoked.root, "撤权前受理单", "撤权前草稿");
+    revokedRound = 2;
+    find(revoked.root, "button", "下一页").click();
+    expect(revoked.root.textContent).not.toContain("撤权前受理单");
+    expect(revoked.root.textContent).not.toContain("撤权前草稿");
+    revoked.ctx.current.mockReturnValue(false);
+    revokedGate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(revoked.root.textContent).not.toContain("撤权前受理单");
+    expect(revoked.root.textContent).not.toContain("撤权前草稿");
+    expect(revoked.root.textContent).not.toContain("撤权后迟到受理单");
   });
 
   it("CR-023 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
@@ -2258,7 +3743,10 @@ describe("Neon 首屏", () => {
     expect(openStory).toHaveBeenCalledWith(11);
     find(today, "button", "展开明细").click();
     expect(openNotificationPreview).toHaveBeenCalled();
-    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenCalledExactlyOnceWith("get_my_work", {
+      homeView: "full",
+      markSeen: false,
+    });
     expect(readNotificationPreview).toHaveBeenCalledOnce();
   });
   it("提醒读取失败不显示零或旧汇总，任务仍可用", async () => {

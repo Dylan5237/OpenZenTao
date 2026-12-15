@@ -966,6 +966,63 @@ export function createPortalSession(send = fetch) {
       function check() {
         if (!current()) throw new StalePortalRequest();
       }
+      const execute = (body) =>
+        requestJson(send, "/api/call", {
+          account: accountAtOpen,
+          csrfToken: csrfAtOpen,
+          signal,
+          body,
+        });
+      // CR-025 只合并同一个页面、职责和当前事件循环内发起的读取。翻页、刷新重新取证。
+      const pending = [];
+      async function flush() {
+        const items = pending.splice(0, 8);
+        if (pending.length) globalThis.queueMicrotask(flush);
+        try {
+          check();
+          if (items.length === 1) {
+            items[0].resolve(await execute(items[0].body));
+            return;
+          }
+          const response = await execute({
+            reads: items.map((item) => item.body),
+          });
+          if (
+            !Array.isArray(response?.results) ||
+            response.results.length !== items.length ||
+            response.results.some(
+              (r) => !Number.isInteger(r?.statusCode) || !r.body,
+            )
+          )
+            throw new Error("未收到完整的页面查询结果，请重新同步。");
+          items.forEach(({ resolve, reject }, index) => {
+            const { body, statusCode } = response.results[index];
+            if (statusCode === 200) resolve(body);
+            else
+              reject(
+                Object.assign(new Error(body.message || "页面数据读取失败。"), {
+                  status: statusCode,
+                  code: body.code,
+                  details: body.details,
+                }),
+              );
+          });
+        } catch (error) {
+          for (const item of items) item.reject(error);
+        }
+      }
+      function sendCall(body) {
+        if (
+          !identity?.readBatch ||
+          body.readMode === "cached" ||
+          !Object.hasOwn(reads, body.tool)
+        )
+          return execute(body);
+        return new Promise((resolve, reject) => {
+          if (!pending.length) globalThis.queueMicrotask(flush);
+          pending.push({ body, resolve, reject });
+        });
+      }
       return {
         current,
         async intakeCatalog() {
@@ -1012,17 +1069,12 @@ export function createPortalSession(send = fetch) {
             });
           }
           try {
-            const result = await requestJson(send, "/api/call", {
-              account: accountAtOpen,
-              csrfToken: csrfAtOpen,
-              signal,
-              body: {
-                role: roleAtOpen.id,
-                tool,
-                input,
-                ...(readMode && { readMode }),
-                ...(month && { month }),
-              },
+            const result = await sendCall({
+              role: roleAtOpen.id,
+              tool,
+              input,
+              ...(readMode && { readMode }),
+              ...(month && { month }),
             });
             check();
             return result;
@@ -1287,6 +1339,62 @@ function queryForm(tool, role, preset = {}) {
   return { form, submit };
 }
 
+export async function readNavCounts(
+  signal,
+  { sections, nav, badges, viewContext },
+) {
+  const queries = [
+    ["schedule", "get_monthly_dev_queue", {}],
+    ["release-risks", "scan_workflow_risks", { scope: {} }],
+    [
+      "intake",
+      "query_stories",
+      {
+        type: "requirement",
+        unlinked: true,
+        ...(sections.some((s) => s.id === "intake" && s.roleId === "DS")
+          ? { role: "assigned" }
+          : {}),
+        limit: 1,
+      },
+    ],
+    [
+      "stories",
+      "query_stories",
+      { type: "story", category: "design", progress: ["待移交"], limit: 1 },
+    ],
+  ];
+  for (const [id, tool, input] of queries) {
+    if (signal.aborted) return;
+    const grant = sections.find((s) => s.id === id)?.role;
+    if (
+      !grant ||
+      grant.id === "FB" ||
+      badges.has(id) ||
+      !grant.actions.includes(tool)
+    )
+      continue;
+    const ctx = viewContext(signal, false, grant);
+    const target = nav.querySelector(`[data-view="${id}"]`);
+    if (!target || target.disabled) continue;
+    const slot = make("span", undefined, "sk-nav-slot");
+    target.append(slot);
+    const finish = beginSkeleton(slot, (doc) => skeletonBlock(doc, "chip"), {
+      signal: ctx.signal,
+      current: () => ctx.current() && !badges.has(id),
+    });
+    try {
+      // CR-025 旧快照已禁用，导航计数直接实时读取，不先发缓存请求再补发。
+      await ctx.call(tool, input);
+    } catch {
+      /* Unavailable counts stay blank. */
+    } finally {
+      finish();
+      slot.remove();
+    }
+  }
+}
+
 function mountPortal(
   {
     renderRead,
@@ -1408,7 +1516,16 @@ function mountPortal(
   function loadBadges() {
     badgeReads = new AbortController();
     const signal = badgeReads.signal;
-    badgeTimer = setTimeout(() => void readNavCounts(signal), 1000);
+    badgeTimer = setTimeout(
+      () =>
+        void readNavCounts(signal, {
+          sections: accountSections(session.identity),
+          nav,
+          badges,
+          viewContext,
+        }),
+      1000,
+    );
   }
 
   function changeMonth(value) {
@@ -2146,7 +2263,6 @@ function mountPortal(
       !input.keyword &&
       !input.product &&
       !input.module &&
-      (!input.pageOnly || data.total != null) &&
       data.countsByProgress
     ) {
       if (input.type === "requirement" && input.unlinked)
@@ -2164,58 +2280,6 @@ function mountPortal(
         input.progress[0] === "待移交"
       )
         setBadge("stories", data.countsByProgress["待移交"] ?? 0, revision);
-    }
-  }
-  async function readNavCounts(signal) {
-    const sections = accountSections(session.identity);
-    const queries = [
-      ["schedule", "get_monthly_dev_queue", {}],
-      ["release-risks", "scan_workflow_risks", { scope: {} }],
-      [
-        "intake",
-        "query_stories",
-        {
-          type: "requirement",
-          unlinked: true,
-          ...(sections.some((s) => s.id === "intake" && s.roleId === "DS")
-            ? { role: "assigned" }
-            : {}),
-          limit: 1,
-        },
-      ],
-      [
-        "stories",
-        "query_stories",
-        { type: "story", category: "design", progress: ["待移交"], limit: 1 },
-      ],
-    ];
-    for (const [id, tool, input] of queries) {
-      if (signal.aborted) return;
-      const grant = sections.find((s) => s.id === id)?.role;
-      if (
-        !grant ||
-        grant.id === "FB" ||
-        badges.has(id) ||
-        !grant.actions.includes(tool)
-      )
-        continue;
-      const ctx = viewContext(signal, false, grant);
-      const target = nav.querySelector(`[data-view="${id}"]`);
-      if (!target || target.disabled) continue;
-      const slot = make("span", undefined, "sk-nav-slot");
-      target.append(slot);
-      const finish = beginSkeleton(slot, (doc) => skeletonBlock(doc, "chip"), {
-        signal: ctx.signal,
-        current: () => ctx.current() && !badges.has(id),
-      });
-      try {
-        await ctx.call(tool, input, "cached");
-      } catch {
-        /* Unavailable counts stay blank. */
-      } finally {
-        finish();
-        slot.remove();
-      }
     }
   }
 
@@ -2434,23 +2498,6 @@ function mountPortal(
         ? openNotificationPreview
         : undefined,
       serverMode: session.identity?.serverMode === true,
-      readRecent:
-        session.identity?.serverMode &&
-        role.actions.includes("get_my_work") &&
-        role.actions.includes("get_story_progress")
-          ? () => call("get_my_work", { homeView: "recent", markSeen: false })
-          : undefined,
-      readFirstBatch:
-        session.identity?.serverMode && role.actions.includes("query_stories")
-          ? (input) =>
-              call("query_stories", {
-                ...input,
-                firstBatch: true,
-                pageOnly: true,
-                page: 1,
-                limit: 3,
-              })
-          : undefined,
       readOnly: Boolean(session.identity?.readOnly),
       localDraft: session.localDraft,
       account: session.identity.account,

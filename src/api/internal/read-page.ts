@@ -15,6 +15,7 @@ export function pageSchema<T>(
   const rows = zCollection(item, positiveKeys);
   return z
     .looseObject({
+      scopeIncomplete: z.boolean().optional(),
       total: zCount.optional(),
       pager: z.object({ recTotal: zCount.optional() }).nullish(),
     })
@@ -42,6 +43,7 @@ export function pageSchema<T>(
       const count = value.total ?? value.pager?.recTotal;
       return {
         items: parsed.data,
+        ...(value.scopeIncomplete && { scopeIncomplete: true }),
         ...(count === undefined ? {} : { total: count }),
         ...pagination?.data,
       };

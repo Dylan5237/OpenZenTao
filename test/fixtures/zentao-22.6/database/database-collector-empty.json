@@ -1,0 +1,8 @@
+{
+  "endpoint": "database-collector",
+  "status": 200,
+  "body": {
+    "tasks": [],
+    "incomplete": []
+  }
+}

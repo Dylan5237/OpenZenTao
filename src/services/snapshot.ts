@@ -7,6 +7,8 @@ import { z } from "zod";
 import { listProductBugs } from "../api/bug.ts";
 import {
   createZentaoReadClient,
+  verifyDatabaseQuery,
+  withDatabaseQuery,
   type ZentaoReadClient,
 } from "../api/client.ts";
 import { listExecutionsIncludingClosed } from "../api/execution.ts";
@@ -458,6 +460,15 @@ class SnapshotCapture {
           "ZENTAO_SCHEMA_MISMATCH",
           "需求详情与采集对象不一致。",
         );
+      if (
+        detail.unverifiedExecutions ||
+        detail.unverifiedSpec ||
+        detail.unverifiedRelations
+      )
+        this.gaps.push({
+          source: `story:${storyId}`,
+          code: "ZENTAO_SCHEMA_MISMATCH",
+        });
       return detail;
     });
   }
@@ -733,6 +744,7 @@ export class SnapshotService {
         items,
       });
       const metadata = snapshotMetadata(document);
+      await verifyDatabaseQuery();
       store.snapshots.createSnapshotWithItems(
         { ...metadata, source: "local" },
         document.items,
@@ -861,7 +873,8 @@ export async function runSnapshotCommand({
       client,
       protectedValues,
     });
-    if (input.action === "capture") return await service.capture(input);
+    if (input.action === "capture")
+      return await withDatabaseQuery(() => service.capture(input));
     if (input.action === "export") return await service.export(input);
     return await service.import(input);
   } finally {

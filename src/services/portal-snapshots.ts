@@ -78,7 +78,9 @@ function isAccessDenial(error: unknown): boolean {
     error instanceof BztError &&
     (error.code === "AUTH_FAILED" ||
       error.code === "PERMISSION_DENIED" ||
-      error.code === "NOT_FOUND")
+      // 无默认团队是本地配置结果，未读取或拒绝任何团队对象。
+      (error.code === "NOT_FOUND" &&
+        error.details?.reasonCode !== "no_managed_team"))
   );
 }
 

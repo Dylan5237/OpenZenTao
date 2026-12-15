@@ -13,7 +13,7 @@ export function evaluate(
   for (const bug of bugs) {
     if (bug.deleted) continue;
     const evidence: string[] = [];
-    if (!bug.story) evidence.push("Bug 未关联需求");
+    if (!bug.story && !bug.unverifiedStory) evidence.push("Bug 未关联需求");
     if (bug.openedDuringTest && !bug.execution)
       evidence.push("测试期间创建的 Bug 未关联执行");
     if (!evidence.length) continue;

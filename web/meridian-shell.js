@@ -712,7 +712,6 @@ export function createMeridianShell({
           const report = await search.call("query_stories", {
             keyword: q,
             limit: 8,
-            ...(ctx.serverMode && { pageOnly: true }),
           });
           if (request !== revision || controller.signal.aborted) return;
           const hits = (report.data?.items ?? []).map((story) => ({
@@ -724,7 +723,12 @@ export function createMeridianShell({
           paint(remote, hits, {
             offset: rows.length,
             showEmpty: rows.length === 0,
-            notice: report.completeness === "partial" ? "部分需求未能读取" : "",
+            notice:
+              report.completeness === "partial"
+                ? "部分需求未能读取"
+                : report.truncated
+                  ? "仅显示前 8 条匹配"
+                  : "",
           });
         } catch (error) {
           if (request === revision && !controller.signal.aborted)

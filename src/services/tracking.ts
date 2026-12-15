@@ -1,3 +1,8 @@
+import {
+  afterDatabaseCheck,
+  preferDatabaseOverview,
+  verifyDatabaseQuery,
+} from "../api/client.ts";
 import type { StoryReadIndex } from "../core/store/story-read-index.ts";
 import { currentReadSignal } from "../core/read-cache.ts";
 import { z } from "zod";
@@ -61,7 +66,7 @@ import {
 } from "../core/dto/story.ts";
 import type { Task, TaskDetail } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
-import { readGapReason } from "./read-gap.ts";
+import { pageGapReason, readGapReason } from "./read-gap.ts";
 import { nativeStoryLinks } from "./story-relations.ts";
 import type { LocalStore } from "../core/store/index.ts";
 import { htmlFragments } from "../domain/html-fragments.ts";
@@ -106,7 +111,14 @@ interface TrackingOptions {
     "seenCursor" | "sourceLinks" | "intake" | "storyRoles"
   > &
     Partial<
-      Pick<LocalStore, "cache" | "storyIndex" | "stageRequirements" | "waivers">
+      Pick<
+        LocalStore,
+        | "cache"
+        | "storyIndex"
+        | "stageRequirements"
+        | "waivers"
+        | "storyEvidence"
+      >
     >;
 }
 
@@ -337,6 +349,9 @@ class TrackingRead {
   readonly gaps: Gaps = [];
   readonly inferences: Inferences = [];
   readonly people = new Map<string, User>();
+  private directoryRows: User[] = [];
+  private readonly inferenceFields = new Set<string>();
+  readonly developmentAccounts = new Set<string>();
   readonly tasks = new Map<number, WorkTask>();
   private readonly tasksByStory = new Map<number, Set<number>>();
   private readonly incompleteParents = new Set<number>();
@@ -365,6 +380,30 @@ class TrackingRead {
   private executionList?: Promise<Execution[]>;
   private productList?: ReturnType<typeof this.loadProducts>;
   readonly rejectedStories = new Set<number>();
+  private localEvidence?: ReturnType<LocalStore["storyEvidence"]> | null;
+  localStories() {
+    if (this.localEvidence === undefined) {
+      try {
+        this.localEvidence = this.options.fresh
+          ? (this.options.store.storyEvidence?.() ?? null)
+          : null;
+      } catch {
+        // 本地批量读取失败后沿用单条读取，由原有缺口处理精确标明失败的来源。
+        this.localEvidence = null;
+      }
+    }
+    return this.localEvidence;
+  }
+
+  linksToStories(type: "story" | "requirement", id: number) {
+    const local = this.localStories();
+    const key = `${type}:${id}`;
+    return local
+      ? (local.from.get(key) ?? [])
+      : this.read(`sourceLinks:${key}`, () =>
+          this.options.store.sourceLinks.listFrom(type, String(id)),
+        );
+  }
 
   constructor(
     readonly options: TrackingOptions,
@@ -372,6 +411,13 @@ class TrackingRead {
   ) {
     const { clock, config } = options;
     this.index = options.fresh ? options.store.storyIndex : undefined;
+    for (const account of config.roles.RM ?? [])
+      this.developmentAccounts.add(account);
+    for (const { devLead } of [
+      ...Object.values(config.modules),
+      ...Object.values(config.moduleDefaults),
+    ])
+      if (devLead) this.developmentAccounts.add(devLead);
     this.now = clock();
     this.today = formatLocalDate(this.now, config.timezone);
     this.time = {
@@ -459,13 +505,13 @@ class TrackingRead {
     load: () => Promise<{ items: T[]; truncated: boolean }>,
   ) {
     const page = await this.read(source, load);
-    if (page?.truncated) this.gap(source, "分页未读完整。");
+    if (page?.truncated) this.gap(source, pageGapReason(source, page));
     return page;
   }
 
   private async cached<T>(
     key: string,
-    schema: z.ZodType<T>,
+    schema: () => z.ZodType<T>,
     load: () => Promise<T>,
     encode: (value: T) => unknown,
     cacheable: (value: T) => boolean,
@@ -501,7 +547,7 @@ class TrackingRead {
       const raw = cache.get(key);
       if (raw) {
         const parsed = z
-          .object({ observedAt: z.int(), value: schema })
+          .object({ observedAt: z.int(), value: schema() })
           .safeParse(JSON.parse(raw));
         if (
           parsed.success &&
@@ -549,6 +595,9 @@ class TrackingRead {
     ).then((page) => {
       for (const user of page?.items ?? [])
         if (!user.deleted) this.people.set(user.account, user);
+      this.directoryRows = [...this.people.values()];
+      for (const user of this.directoryRows)
+        if (user.role === "dev") this.developmentAccounts.add(user.account);
     });
     return this.users;
   }
@@ -654,19 +703,20 @@ class TrackingRead {
       products.map(({ id }) =>
         this.page(`${collection}:${id}`, () =>
           type === "requirement"
-            ? listProductRequirements(client, id)
+            ? listProductRequirements(client, id, "all")
             : this.cached(
                 `stories:${id}`,
-                z.object({
-                  items: z
-                    .array(storyDtoFor(config.timezone))
-                    .refine((rows) =>
-                      rows.every(
-                        (row) => row.type === "story" && row.product === id,
+                () =>
+                  z.object({
+                    items: z
+                      .array(storyDtoFor(config.timezone))
+                      .refine((rows) =>
+                        rows.every(
+                          (row) => row.type === "story" && row.product === id,
+                        ),
                       ),
-                    ),
-                  truncated: z.boolean(),
-                }),
+                    truncated: z.boolean(),
+                  }),
                 () => listProductStories(client, id),
                 ({ items, truncated }) => ({
                   items: items.map(encodeStory),
@@ -689,7 +739,9 @@ class TrackingRead {
             (row) => row.product === product && row.type === "story",
           )
         )
-          this.index?.sync(product, page.items, !page.truncated);
+          afterDatabaseCheck(() =>
+            this.index?.sync(product, page.items, !page.truncated),
+          );
       }
     const stories = [
       ...indexById(
@@ -770,10 +822,13 @@ class TrackingRead {
         );
         if (source.length !== page.items.length)
           this.gap("stories", "部分需求与列表范围不一致。");
-        this.index?.sync(
-          product.id,
-          source,
-          !page.truncated && source.length === page.items.length,
+        const verifiedRows = source;
+        afterDatabaseCheck(() =>
+          this.index?.sync(
+            product.id,
+            verifiedRows,
+            !page.truncated && verifiedRows.length === page.items.length,
+          ),
         );
       } else source = await this.stories(product.id, type);
       const rows = source.filter((row) => {
@@ -820,7 +875,9 @@ class TrackingRead {
     if (this.options.fresh) return this.detail(id);
     // 本地 Agent 的常规详情可能命中缓存。关联对象单独核权，缺口不泄露目标编号。
     return this.read("related", async () => {
-      const row = await getStoryDetail(this.options.client, id);
+      const row = await getStoryDetail(this.options.client, id, {
+        evidenceOnly: true,
+      });
       if (
         row.id !== id ||
         row.deleted ||
@@ -846,7 +903,9 @@ class TrackingRead {
     return this.read(
       this.options.fresh ? "requirements" : `requirement:${id}`,
       async () => {
-        const detail = await getRequirementDetail(this.options.client, id);
+        const detail = await getRequirementDetail(this.options.client, id, {
+          evidenceOnly: true,
+        });
         const row = detail.story;
         if (row.id !== id || row.deleted || row.type !== "requirement")
           throw new BztError(
@@ -873,11 +932,12 @@ class TrackingRead {
     const { client, config } = this.options;
     const story = await this.cached(
       `story:${id}`,
-      storyDetailDtoFor(config.timezone).refine(
-        (row) => row.id === id && !row.deleted,
-      ),
+      () =>
+        storyDetailDtoFor(config.timezone).refine(
+          (row) => row.id === id && !row.deleted,
+        ),
       async () => {
-        const row = await getStoryDetail(client, id);
+        const row = await getStoryDetail(client, id, { evidenceOnly: true });
         if (row.id !== id || row.type !== "story")
           throw new BztError(
             "ZENTAO_SCHEMA_MISMATCH",
@@ -902,6 +962,8 @@ class TrackingRead {
         throw new BztError("PERMISSION_DENIED", "无法核实需求归属。");
       }
     }
+    if (story.unverifiedSpec || story.unverifiedRelations)
+      this.gap(`story:${id}`, "部分需求版本或关联关系未能核实。");
     this.storyTitles.set(id, story.title);
     const tag = parseStoryRoleTag(story.spec ?? "");
     if (tag?.maintainer || tag?.receiver) {
@@ -910,7 +972,10 @@ class TrackingRead {
       try {
         let existing: ReturnType<LocalStore["storyRoles"]["get"]> | undefined;
         try {
-          existing = this.options.store.storyRoles.get(story.id);
+          const local = this.localStories();
+          existing = local
+            ? local.roles.get(story.id)
+            : this.options.store.storyRoles.get(story.id);
         } catch (error) {
           if (!(error instanceof BztError && error.code === "NOT_FOUND")) {
             throw error;
@@ -920,11 +985,19 @@ class TrackingRead {
           existing?.maintainer !== maintainer ||
           existing?.receiver !== receiver
         ) {
-          this.options.store.storyRoles.upsert({
+          const value = {
             storyId: story.id,
             maintainer,
             receiver,
             updatedAt: this.now,
+          };
+          this.localStories()?.roles.set(story.id, value);
+          afterDatabaseCheck(() => {
+            try {
+              this.options.store.storyRoles.upsert(value);
+            } catch {
+              /* 可重建的角色提示不能影响已核实的当前结果。 */
+            }
           });
         }
       } catch {
@@ -1052,7 +1125,7 @@ class TrackingRead {
       }),
     ]);
     if (page.truncated && !probe)
-      this.gap("myWork:assignedTo", "分页未读完整。");
+      this.gap("myWork:assignedTo", pageGapReason("myWork:assignedTo", page));
     const inactive = new Set(["done", "closed", "cancel", "suspended"]);
     const active = new Set(
       executions
@@ -1088,7 +1161,9 @@ class TrackingRead {
     const pending =
       this.taskDetails.get(id) ??
       this.read(`task:${id}`, async () => {
-        const detail = await getTaskDetail(this.options.client, id);
+        const detail = await getTaskDetail(this.options.client, id, {
+          familyOnly: true,
+        });
         const original = this.tasks.get(id);
         const expectedProduct = product ?? original?.product;
         if (
@@ -1201,7 +1276,7 @@ class TrackingRead {
     );
     if (!missing.size) return [];
     const result = await this.read(`story:${story.id}:tasks`, () =>
-      getStoryDetailV2(this.options.client, story.id),
+      getStoryDetailV2(this.options.client, story.id, { evidenceOnly: true }),
     );
     const detail = result?.story;
     if (
@@ -1228,7 +1303,9 @@ class TrackingRead {
       (ref) => !fresh || this.visibleExecution(story.product, ref),
     );
     const executionIds = new Set(linked.map(({ id }) => id));
-    let excluded = linked.length !== story.executions.length;
+    let excluded =
+      story.unverifiedExecutions === true ||
+      linked.length !== story.executions.length;
     const pages = await this.loadTasks([...executionIds]);
     if (fresh) {
       const extra = await this.locateTaskExecutions(story, executionIds);
@@ -1292,8 +1369,9 @@ class TrackingRead {
       });
       const reasons = [];
       if (
-        story.executions.some((ref) => !this.executionDates.has(ref.id)) &&
-        fresh
+        story.unverifiedExecutions ||
+        (story.executions.some((ref) => !this.executionDates.has(ref.id)) &&
+          fresh)
       )
         reasons.push("关联迭代未在本人可见清单中核实。");
       if (outside && fresh) reasons.push("关联迭代超出产品配置的项目范围。");
@@ -1438,8 +1516,9 @@ class TrackingRead {
   }
 
   inferred(field: string, basis: string) {
-    if (!this.inferences.some((item) => item.field === field))
-      this.inferences.push({ field, level: "inferred", basis });
+    if (this.inferenceFields.has(field)) return;
+    this.inferenceFields.add(field);
+    this.inferences.push({ field, level: "inferred", basis });
   }
 
   async roles(story: StoryRow) {
@@ -1447,16 +1526,22 @@ class TrackingRead {
     const spec = "spec" in story ? story.spec : undefined;
     const configured = config.modules[`${story.product}:${story.module}`];
     const fallback = config.moduleDefaults[story.product];
-    const [stored, links] = await Promise.all([
-      this.read(
-        `storyRoles:${story.id}`,
-        () => store.storyRoles.get(story.id),
-        true,
-      ),
-      this.read(`sourceLinks:story:${story.id}`, () =>
-        store.sourceLinks.listTo("story", String(story.id)),
-      ),
-    ]);
+    const local = this.localStories();
+    const [stored, links] = local
+      ? ([
+          local.roles.get(story.id),
+          local.links.get(String(story.id)) ?? [],
+        ] as const)
+      : await Promise.all([
+          this.read(
+            `storyRoles:${story.id}`,
+            () => store.storyRoles.get(story.id),
+            true,
+          ),
+          this.read(`sourceLinks:story:${story.id}`, () =>
+            store.sourceLinks.listTo("story", String(story.id)),
+          ),
+        ]);
     const sources = new Set(
       links
         ?.filter(
@@ -1477,7 +1562,7 @@ class TrackingRead {
     const intake =
       intakes.find(({ feedbackByAccount }) => feedbackByAccount) ?? intakes[0];
     const roleInput: NonNullable<RuleInput["roles"]> = {
-      directory: [...this.people.values()],
+      directory: this.directoryRows,
       stored,
       intake,
       module: {
@@ -1490,31 +1575,6 @@ class TrackingRead {
       story: { ...story, spec },
     });
     return { roles, roleInput, intakes, links: links ?? [] };
-  }
-
-  async maintainedCandidates(stories: Story[], account: string) {
-    const { config, store } = this.options;
-    const matches = await Promise.all(
-      stories
-        .filter(({ status }) => status !== "closed")
-        .map(async (story) => {
-          const module = config.modules[`${story.product}:${story.module}`];
-          if (
-            story.openedBy === account ||
-            story.assignedTo === account ||
-            (module?.designLead ??
-              config.moduleDefaults[story.product]?.designLead) === account
-          )
-            return story.id;
-          const stored = await this.read(
-            `storyRoles:${story.id}`,
-            () => store.storyRoles.get(story.id),
-            true,
-          );
-          return stored?.maintainer === account ? story.id : undefined;
-        }),
-    );
-    return new Set(matches.filter((id) => id !== undefined));
   }
 
   async feedbackStoryIds(account: string, realname: string) {
@@ -1716,16 +1776,22 @@ async function evidenceConfig(
     story.category === "design"
       ? config.stageDefaults.design
       : config.stageDefaults.feature;
-  const [cachedRequirements, cachedWaivers] = await Promise.all([
-    state.read(
-      "stageRequirements:" + story.id,
-      () => store.stageRequirements?.listByStory(story.id) ?? [],
-    ),
-    state.read(
-      "waivers:story:" + story.id,
-      () => store.waivers?.listByObject("story", String(story.id)) ?? [],
-    ),
-  ]);
+  const local = state.localStories();
+  const [cachedRequirements, cachedWaivers] = local
+    ? ([
+        local.stages.get(story.id) ?? [],
+        local.waivers.get(String(story.id)) ?? [],
+      ] as const)
+    : await Promise.all([
+        state.read(
+          "stageRequirements:" + story.id,
+          () => store.stageRequirements?.listByStory(story.id) ?? [],
+        ),
+        state.read(
+          "waivers:story:" + story.id,
+          () => store.waivers?.listByObject("story", String(story.id)) ?? [],
+        ),
+      ]);
   const handoffs = (story.actions ?? []).flatMap(({ action, date }) =>
     action.toLowerCase() === "activated" && date != null ? [date] : [],
   );
@@ -1756,9 +1822,7 @@ async function relatedStories(
   story: StoryDetail,
   inbound: Awaited<ReturnType<TrackingRead["roles"]>>["links"],
 ) {
-  const outbound = await state.read(`sourceLinks:story:${story.id}`, () =>
-    state.options.store.sourceLinks.listFrom("story", String(story.id)),
-  );
+  const outbound = await state.linksToStories("story", story.id);
   const requirements = numericIds([
     ...(story.linkRequirements ?? []),
     ...(story.requirements ?? []).map(({ id }) => id),
@@ -2005,16 +2069,6 @@ async function storyEvidence(
           today: state.today,
           releaseDate,
         });
-  const developmentAccounts = new Set([
-    ...(config.roles.RM ?? []),
-    ...[...state.people.values()]
-      .filter(({ role }) => role === "dev")
-      .map(({ account }) => account),
-    ...[
-      ...Object.values(config.modules),
-      ...Object.values(config.moduleDefaults),
-    ].flatMap(({ devLead }) => (devLead ? [devLead] : [])),
-  ]);
   const evaluation = evaluateRules(
     {
       story,
@@ -2025,7 +2079,7 @@ async function storyEvidence(
     },
     {
       ...state.time,
-      developmentAccounts,
+      developmentAccounts: state.developmentAccounts,
       thresholds: {
         R02: {
           missingAfter: threshold(config.rules.R02.missingAfter, 1),
@@ -2416,13 +2470,14 @@ export class TrackingService {
         : Object.entries(this.options.config.teams)
             .filter(([, config]) => config.lead === me?.account)
             .map(([id, config]) => ({ ...config, id }));
+    if (team && !explicitTeam)
+      throw new BztError("NOT_FOUND", "未找到指定团队。");
     if (!members && !teams.length)
       throw new BztError(
         "NOT_FOUND",
         "当前用户没有配置主管团队，请指定团队或成员。",
+        { reasonCode: "no_managed_team" },
       );
-    if (team && !explicitTeam)
-      throw new BztError("NOT_FOUND", "未找到指定团队。");
     const accounts = new Set(
       members?.map((member) => state.account(member)) ??
         teams.flatMap(({ lead, members }) => [lead, ...members]),
@@ -2562,6 +2617,8 @@ export class TrackingService {
         "INVALID_INPUT",
         "个人首页视图不能指定分组或推进已读。",
       );
+    if (input.homeView === "full" || groups.includes("raised"))
+      preferDatabaseOverview(true);
     const state = new TrackingRead(this.options, horizonDays);
     const range = month ? monthDateRange(month) : undefined;
     const { client, store } = this.options;
@@ -2779,14 +2836,9 @@ export class TrackingService {
       month && !fastStories && !recent
         ? new Set(stories.map(({ id }) => id))
         : undefined;
-    const [maintainedIds, feedbackIds] = await Promise.all([
-      selected.has("maintained")
-        ? state.maintainedCandidates(stories, me.account)
-        : new Set<number>(),
-      selected.has("raised")
-        ? state.feedbackStoryIds(me.account, me.realname)
-        : new Set<number>(),
-    ]);
+    const feedbackIds = selected.has("raised")
+      ? await state.feedbackStoryIds(me.account, me.realname)
+      : new Set<number>();
     const freshStories = indexById(
       stories.filter(
         (story) => story.assignedTo === me.account && isNew(story.assignedDate),
@@ -2813,7 +2865,8 @@ export class TrackingService {
           ));
       const open =
         story.status !== "closed" &&
-        (maintainedIds.has(story.id) ||
+        // CR-025 维护人可能只在当前版本正文中。直接核对所选范围全部在途需求。
+        (selected.has("maintained") ||
           (selected.has("action") &&
             (story.assignedTo === me.account ||
               story.reviewedBy === me.account)) ||
@@ -2833,23 +2886,6 @@ export class TrackingService {
     for (const story of assignedStoryRows) candidates.add(story.id);
     for (const id of contributionIds)
       if (!storyIdsInMonth || storyIdsInMonth.has(id)) candidates.add(id);
-    const uninspectedMaintained = selected.has("maintained")
-      ? stories.filter(
-          ({ id, status }) => status !== "closed" && !candidates.has(id),
-        ).length
-      : 0;
-    if (uninspectedMaintained > 0) {
-      state.inferred(
-        "maintained",
-        `需求列表不含正文角色标签；本次已按提出人、当前处理人、模块设计主管与本地角色缓存筛选，另有 ${uninspectedMaintained} 条未关闭需求未读取正文标签，仅由正文标签指定维护人且尚未入本地缓存的需求可能漏列。`,
-      );
-      hints.push(
-        month
-          ? `所选月有 ${uninspectedMaintained} 条未关闭需求尚未核对正文角色标签。可在「需求查询」选择「维护人」，并按产品筛选核对。`
-          : `另有 ${uninspectedMaintained} 条未关闭需求未读取正文角色标签；如需全量核对仅由正文标签指定维护人的需求，请调用 query_stories(role="maintainer") 刷新本地角色缓存。`,
-      );
-    }
-
     // 完整页重新取证。交接清单可能包含未出现在产品页的需求，不能凭同号覆盖已知归属。
     const expectedStories = indexById<StoryScope & { id: number }>(
       whole ? allStories : stories,
@@ -2901,6 +2937,18 @@ export class TrackingService {
         ? state.products()
         : undefined,
     ]);
+    if (
+      selected.has("maintained") &&
+      details.some(({ story }) => !story || story.unverifiedSpec)
+    ) {
+      state.inferred(
+        "maintained",
+        "部分需求当前版本的正文角色标签未能读取，维护人范围待核对。",
+      );
+      hints.push(
+        '部分正文角色标签未能读取，请用 query_stories(role="maintainer") 重新核对。',
+      );
+    }
     const eligible = [];
     for (const { id, story } of details) {
       if (state.rejectedStories.has(id)) continue;
@@ -3062,6 +3110,7 @@ export class TrackingService {
     }
     if (recent) return { ...finish(), truncated: true };
     if (markSeen && selected.has("new") && newInputsComplete) {
+      await verifyDatabaseQuery();
       await state.read("seenCursor:my_work", () => {
         const previous = store.seenCursor.get("my_work")?.lastSeenAt;
         store.seenCursor.set("my_work", Math.max(state.now, previous ?? 0));
@@ -3129,7 +3178,7 @@ export class TrackingService {
     portalMonth?: string,
   ): Promise<QueryStoriesOutput> {
     const input = parseInput(queryStoriesInputSchema, raw);
-    const { client, store } = this.options;
+    const { client } = this.options;
     const state = new TrackingRead(this.options);
     const {
       product,
@@ -3147,6 +3196,7 @@ export class TrackingService {
       type = "story",
       status = ["unclosed"],
       unlinked,
+      maintainerTeam,
     } = input;
     const month = portalMonth ?? monthOf(input.month, state.today);
     const page = input.page ?? 1;
@@ -3169,6 +3219,7 @@ export class TrackingService {
       page,
       limit,
     };
+    const designLeads = new Set<string>();
     const finish = (
       items: StoryItem[],
       stopped = false,
@@ -3177,12 +3228,29 @@ export class TrackingService {
       if (!stopped && !preview)
         for (const { progress } of items)
           counts.set(progress.value, (counts.get(progress.value) ?? 0) + 1);
+      // CR-025 在分页之前统计全部匹配项。移交看整个设计团队，验收和交付只计本人或主管。
+      const designTotals =
+        maintainerTeam && !preview && !stopped
+          ? { open: 0, handoff: 0, acceptance: 0, delivery: 0 }
+          : undefined;
+      if (designTotals)
+        for (const item of items) {
+          if (item.status === "closed") continue;
+          designTotals.open++;
+          if (item.category === "design" && item.progress.value === "待移交")
+            designTotals.handoff++;
+          if (!designLeads.has(item.maintainer?.account ?? "")) continue;
+          if (["待验收", "可关闭"].includes(item.progress.value))
+            designTotals.acceptance++;
+          if (item.progress.value === "待交付") designTotals.delivery++;
+        }
       const pageItems = items.slice(offset, offset + limit);
       const hasMore = items.length > offset + limit;
       const output = state.finish(
         {
           items: pageItems,
           countsByProgress: Object.fromEntries(counts),
+          ...(designTotals && { designTotals }),
           page,
           pageSize: limit,
           ...(!stopped && !preview && { total: items.length }),
@@ -3201,19 +3269,39 @@ export class TrackingService {
         ...(hasMore || preview ? { truncated: true } : {}),
       };
     };
+    if (!product && !preview && !input.pageOnly)
+      preferDatabaseOverview(type === "story" && !role && !keyword);
     const [scope, me] = await Promise.all([
       this.resolveScope(state, { product, module, plan, month }),
-      role && !who ? state.me() : undefined,
+      (role || maintainerTeam) && !who ? state.me() : undefined,
       state.directory(),
     ]);
     if (
       (product && !scope.product) ||
       (module && !scope.module) ||
       (plan && !scope.plan) ||
-      (role && !who && !me?.account)
+      ((role || maintainerTeam) && !who && !me?.account)
     )
       return finish([]);
     const account = who ? state.account(who) : me?.account;
+    const teamMaintainers =
+      maintainerTeam === "design"
+        ? new Set([
+            ...(account ? [account] : []),
+            ...(this.options.config.teams.design
+              ? [
+                  this.options.config.teams.design.lead,
+                  ...this.options.config.teams.design.members,
+                ]
+              : []),
+          ])
+        : undefined;
+    if (maintainerTeam && !account) return finish([]);
+    if (maintainerTeam && account) {
+      designLeads.add(account);
+      const lead = this.options.config.teams.design?.lead;
+      if (lead) designLeads.add(lead);
+    }
     const feedbackAccount = feedbackBy ? state.account(feedbackBy) : undefined;
     if (account) filters.who = bounded(account);
     if (scope.product) filters.product = scope.product.id;
@@ -3252,13 +3340,9 @@ export class TrackingService {
       async (row): Promise<StoryItem | undefined> => {
         let story: StoryRow;
         let storyDetail: StoryDetail | undefined;
+        let requirementUnlinked: boolean | undefined;
         if (type === "requirement") {
-          const links =
-            unlinked !== undefined
-              ? await state.read(`sourceLinks:requirement:${row.id}`, () =>
-                  store.sourceLinks.listFrom("requirement", String(row.id)),
-                )
-              : undefined;
+          const links = await state.linksToStories("requirement", row.id);
           const knownLinked = Boolean(
             row.linkStories?.length ||
             links?.some(
@@ -3268,9 +3352,9 @@ export class TrackingService {
           );
           if (unlinked === true && knownLinked) return undefined;
           const detail =
-            (unlinked !== undefined && !knownLinked) || role || who || keyword
+            !knownLinked || role || who || keyword
               ? await state.read(`requirement:${row.id}`, () =>
-                  getRequirementDetail(client, row.id),
+                  getRequirementDetail(client, row.id, { evidenceOnly: true }),
                 )
               : undefined;
           if (
@@ -3282,6 +3366,16 @@ export class TrackingService {
             state.gap(`requirement:${row.id}`, "用户需求详情与列表不一致。");
             return undefined;
           }
+          const unverified = Boolean(
+            row.unverifiedRelations || detail?.story.unverifiedRelations,
+          );
+          if (unverified) {
+            state.gap(
+              `requirement:${row.id}`,
+              "受理单的部分关联需求无法核实。",
+            );
+            if (unlinked !== undefined && !knownLinked) return undefined;
+          }
           if (unlinked !== undefined && !knownLinked && (!detail || !links))
             return undefined;
           const linked = Boolean(
@@ -3290,6 +3384,9 @@ export class TrackingService {
             detail?.relations.some(({ type }) => type === "story"),
           );
           if (unlinked !== undefined && unlinked === linked) return undefined;
+          if (knownLinked) requirementUnlinked = false;
+          else if (!unverified && detail !== undefined && links !== undefined)
+            requirementUnlinked = !linked;
           story = detail?.story ?? row;
         } else {
           storyDetail = await state.detail(row.id, row);
@@ -3304,6 +3401,11 @@ export class TrackingService {
         if (scope.module && story.module !== scope.module.id) return undefined;
         const people = await state.roles(story);
         const { roles, intakes } = people;
+        if (
+          teamMaintainers &&
+          (!roles.maintainer || !teamMaintainers.has(roles.maintainer))
+        )
+          return undefined;
         const feedbackText = displayFeedback(
           intakes[0]?.feedbackByText ??
             story.feedbackBy ??
@@ -3349,6 +3451,7 @@ export class TrackingService {
               roles.proposer !== account &&
               !feedbackMatches(story, people, account, who ?? account)) ||
             (!role &&
+              !maintainerTeam &&
               ![
                 roles.maintainer,
                 roles.receiver,
@@ -3436,14 +3539,16 @@ export class TrackingService {
           }
           group.set(row.id, { row, phase: item.progress.value });
         }
-        return !progress?.length || progress.includes(item.progress.value)
-          ? item
-          : undefined;
+        if (progress?.length && !progress.includes(item.progress.value))
+          return undefined;
+        return type === "requirement" && requirementUnlinked !== undefined
+          ? { ...item, unlinked: requirementUnlinked }
+          : item;
       },
       preview ? { month, category, progress } : undefined,
     );
     for (const [productId, entries] of observed)
-      state.index?.record(productId, entries);
+      afterDatabaseCheck(() => state.index?.record(productId, entries));
     return finish(matched.items, matched.stopped);
   }
 

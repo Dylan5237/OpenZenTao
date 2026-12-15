@@ -33,6 +33,8 @@ interface RoleTagOccurrence {
 }
 
 function findRoleTags(spec: string): RoleTagOccurrence[] {
+  // 两种合法标记都要求原文包含此字面量。无标记的长正文无需分词。
+  if (!spec.includes("bzt:v1")) return [];
   const tags: RoleTagOccurrence[] = [];
   for (const match of spec.matchAll(htmlFragments)) {
     const text = match[0];

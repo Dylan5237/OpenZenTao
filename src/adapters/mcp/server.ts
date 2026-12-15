@@ -1,4 +1,8 @@
-import { withReadSignal } from "../../services/read-concurrency.ts";
+import {
+  withDatabaseQuery,
+  verifyDatabaseQuery,
+  withReadSignal,
+} from "../../services/read-concurrency.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -225,6 +229,7 @@ const tools = {
         await schedule.getMemberSchedule(raw),
       );
       if (input.format !== "html") return result;
+      await verifyDatabaseQuery();
       try {
         await mkdir(reportDir, { recursive: true, mode: 0o700 });
         const stamp = result.scope.asOf.replaceAll(/[^\d]/gu, "");
@@ -400,8 +405,10 @@ export function createMcpServer(
         (name === "get_my_work" && params.arguments?.markSeen === false) ||
         (name === "get_member_schedule" && params.arguments?.format !== "html");
       return await (cancellable
-        ? withReadSignal(extra.signal, invoke)
-        : invoke());
+        ? withReadSignal(extra.signal, () => withDatabaseQuery(invoke))
+        : name === "confirm_operation"
+          ? invoke()
+          : withDatabaseQuery(invoke));
     } catch (error) {
       return jsonResult(projectToolError(error, runtime?.env), true);
     }

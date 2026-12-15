@@ -299,6 +299,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
         role: "raised",
         who: "design",
         limit: 100,
+        page: 1,
       }),
     );
   });
@@ -329,6 +330,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       role: "raised",
       who: "design",
       limit: 100,
+      page: 1,
     });
     expect(call).toHaveBeenCalledWith("query_stories", {
       type: "story",
@@ -336,9 +338,276 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       role: "raised",
       who: "design",
       limit: 100,
+      page: 1,
     });
     expect(root.textContent).toContain("反馈需求 1");
     expect(root.textContent).toContain("反馈需求 25");
+  });
+
+  it("CR-025 FB 提需求页受理单超过 100 条时按服务端分页完整访问", async () => {
+    const firstPage = [{ ...story, id: 501, title: "第 1 条受理单" }];
+    const secondPage = [{ ...story, id: 601, title: "第 101 条受理单" }];
+    const call = vi.fn<Call>().mockImplementation(async (_tool, input) => {
+      expect(input).not.toHaveProperty("pageOnly");
+      const current = Number(input.page ?? 1);
+      if (input.type === "requirement")
+        return {
+          ...result({
+            items: current === 1 ? firstPage : secondPage,
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      return result({
+        items: [],
+        countsByProgress: {},
+        total: 0,
+        page: 1,
+        pageSize: 100,
+        hasMore: false,
+      });
+    });
+    const ctx = context(call, ["query_stories", "create_story"]);
+    ctx.role.id = "FB";
+    const root = new ElementStub("main");
+    await renderIntake(root, ctx);
+    expect(call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "requirement",
+        unlinked: true,
+        role: "raised",
+        who: "design",
+        limit: 100,
+        page: 1,
+      }),
+    );
+    expect(call).toHaveBeenCalledWith(
+      "query_stories",
+      expect.objectContaining({
+        type: "story",
+        status: ["all"],
+        role: "raised",
+        who: "design",
+        limit: 100,
+        page: 1,
+      }),
+    );
+    expect(root.textContent).toContain("第 1 / 2 页（共 101 条）");
+    expect(root.textContent).toContain("第 1 条受理单");
+    expect(root.textContent).not.toContain("第 101 条受理单");
+    expect(root.textContent).not.toContain("当前只显示部分结果");
+    await button(root, "下一页").emit("click");
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("第 2 / 2 页（共 101 条）");
+      expect(root.textContent).toContain("第 101 条受理单");
+    });
+    const pagedCalls = call.mock.calls.filter(
+      ([tool]) => tool === "query_stories",
+    );
+    expect(pagedCalls).toHaveLength(4);
+    expect(pagedCalls.slice(2)).toEqual([
+      [
+        "query_stories",
+        expect.objectContaining({
+          type: "requirement",
+          unlinked: true,
+          role: "raised",
+          limit: 100,
+          page: 2,
+        }),
+      ],
+      [
+        "query_stories",
+        expect.objectContaining({
+          type: "story",
+          status: ["all"],
+          role: "raised",
+          limit: 100,
+          page: 1,
+        }),
+      ],
+    ]);
+    expect(root.textContent).not.toContain("当前只显示部分结果");
+  });
+
+  it("CR-025 FB 提需两栏翻页同批重读并保留各自页码", async () => {
+    const titles: Record<"story" | "requirement", Record<number, string>> = {
+      requirement: {
+        1: "受理单第一页",
+        2: "受理单第二页",
+      },
+      story: {
+        1: "本人反馈第一页",
+        2: "本人反馈第二页",
+        3: "本人反馈第三页",
+      },
+    };
+    const calls: Record<string, unknown>[] = [];
+    const call = vi.fn<Call>().mockImplementation(async (_tool, input) => {
+      calls.push(input);
+      const current = Number(input.page ?? 1);
+      if (input.type === "requirement")
+        return {
+          ...result({
+            items: [
+              {
+                ...story,
+                id: 900 + current,
+                title: titles.requirement[current],
+              },
+            ],
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: current,
+            pageSize: 100,
+            hasMore: current === 1,
+          }),
+          truncated: current === 1,
+        };
+      return {
+        ...result({
+          items: [
+            { ...story, id: 950 + current, title: titles.story[current] },
+          ],
+          countsByProgress: { 未就绪: 201 },
+          total: 201,
+          page: current,
+          pageSize: 100,
+          hasMore: current < 3,
+        }),
+        truncated: current < 3,
+      };
+    });
+    const ctx = context(call, ["query_stories", "create_story"]);
+    ctx.role.id = "FB";
+    const root = new ElementStub("main");
+    await renderIntake(root, ctx);
+    const pager = (info: string) =>
+      root.find(
+        (node) =>
+          node.className === "daily-pager" && node.textContent.includes(info),
+      );
+    const turn = (info: string, label: string) =>
+      pager(info)
+        .find((node) => node.tagName === "button" && node.textContent === label)
+        .emit("click");
+    expect(calls).toHaveLength(2);
+    expect(root.textContent).toContain("受理单第一页");
+    expect(root.textContent).toContain("本人反馈第一页");
+    await turn("第 1 / 2 页（共 101 条）", "下一页");
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("受理单第二页");
+      expect(root.textContent).toContain("本人反馈第一页");
+    });
+    expect(root.textContent).not.toContain("受理单第一页");
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2)).toEqual([
+      expect.objectContaining({ type: "requirement", page: 2 }),
+      expect.objectContaining({ type: "story", page: 1 }),
+    ]);
+    await turn("第 1 / 3 页（共 201 条）", "下一页");
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("本人反馈第二页");
+      expect(root.textContent).toContain("受理单第二页");
+    });
+    expect(root.textContent).not.toContain("本人反馈第一页");
+    expect(calls).toHaveLength(6);
+    expect(calls.slice(4)).toEqual([
+      expect.objectContaining({ type: "requirement", page: 2 }),
+      expect.objectContaining({ type: "story", page: 2 }),
+    ]);
+    await turn("第 2 / 2 页（共 101 条）", "上一页");
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("受理单第一页");
+      expect(root.textContent).toContain("本人反馈第二页");
+    });
+    expect(root.textContent).not.toContain("受理单第二页");
+    expect(root.textContent).not.toContain("本人反馈第一页");
+    expect(calls).toHaveLength(8);
+    expect(calls.slice(6)).toEqual([
+      expect.objectContaining({ type: "requirement", page: 1 }),
+      expect.objectContaining({ type: "story", page: 2 }),
+    ]);
+  });
+
+  it("CR-025 FB 提需翻页失败不重绘旧结果，重新读取按两栏重试", async () => {
+    let failRequirementPage2 = true;
+    let storyRound = 1;
+    const calls: Record<string, unknown>[] = [];
+    const call = vi.fn<Call>().mockImplementation(async (_tool, input) => {
+      const params = input ?? {};
+      calls.push(params);
+      const current = Number(params.page ?? 1);
+      if (params.type === "requirement") {
+        if (current === 1)
+          return result({
+            items: [{ ...story, id: 901, title: "第一页受理单" }],
+            countsByProgress: { 用户诉求: 101 },
+            total: 101,
+            page: 1,
+            pageSize: 100,
+            hasMore: true,
+          });
+        if (failRequirementPage2) throw new Error("受理单读取超时");
+        return result({
+          items: [{ ...story, id: 902, title: "第二页受理单" }],
+          countsByProgress: { 用户诉求: 101 },
+          total: 101,
+          page: 2,
+          pageSize: 100,
+          hasMore: false,
+        });
+      }
+      return result({
+        items: [
+          {
+            ...story,
+            id: 910 + storyRound,
+            title: storyRound === 1 ? "旧版第一页反馈" : "新版第一页反馈",
+          },
+        ],
+        countsByProgress: { 未就绪: 1 },
+        total: 1,
+        page: 1,
+        pageSize: 100,
+        hasMore: false,
+      });
+    });
+    const ctx = context(call, ["query_stories", "create_story"]);
+    ctx.role.id = "FB";
+    const root = new ElementStub("main");
+    await renderIntake(root, ctx);
+    expect(root.textContent).toContain("第一页受理单");
+    expect(root.textContent).toContain("旧版第一页反馈");
+    storyRound = 2;
+    await button(root, "下一页").emit("click");
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("部分数据未读取"),
+    );
+    expect(root.textContent).toContain("新版第一页反馈");
+    expect(root.textContent).not.toContain("旧版第一页反馈");
+    expect(root.textContent).not.toContain("第一页受理单");
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2)).toEqual([
+      expect.objectContaining({ type: "requirement", page: 2 }),
+      expect.objectContaining({ type: "story", page: 1 }),
+    ]);
+    failRequirementPage2 = false;
+    await button(root, "重新读取").emit("click");
+    await vi.waitFor(() => expect(root.textContent).toContain("第二页受理单"));
+    expect(root.textContent).toContain("新版第一页反馈");
+    expect(root.textContent).not.toContain("第一页受理单");
+    expect(root.textContent).not.toContain("旧版第一页反馈");
+    expect(calls).toHaveLength(6);
+    expect(calls.slice(4)).toEqual([
+      expect.objectContaining({ type: "requirement", page: 2 }),
+      expect.objectContaining({ type: "story", page: 1 }),
+    ]);
   });
 
   it("按 v11 展示九步标准流转图并跳转实际业务入口", async () => {
@@ -495,24 +764,65 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     ).toHaveLength(2);
   });
 
-  it("CR-024 交接先展示已核实需求，最终复核时移除失效项", async () => {
+  it("CR-025 交接一次完整读取当前页与完整统计，不调用首批候选", async () => {
     const root = new ElementStub("main");
-    const call = vi.fn<Call>().mockImplementation(async () => {
-      expect(root.textContent).toContain("首批候选");
-      return result({
-        items: [{ ...story, id: 120, title: "完整结果" }],
-        countsByProgress: {},
-      });
-    });
-    const ctx = context(call, ["query_stories", "get_story_progress"]);
+    const readFirstBatch = vi.fn(async () =>
+      result({ items: [{ ...story, id: 119, title: "首批候选" }] }),
+    );
+    const call = vi.fn<Call>().mockImplementation(async (tool) =>
+      tool === "get_my_work"
+        ? result({
+            action: {
+              toReview: [
+                {
+                  ...story,
+                  id: 103,
+                  status: "reviewing",
+                  title: "待审核搜索",
+                },
+              ],
+            },
+          })
+        : result({
+            items: [{ ...story, id: 120, title: "完整结果" }],
+            countsByProgress: { 待移交: 25 },
+            total: 25,
+            page: 1,
+            pageSize: 20,
+            hasMore: true,
+          }),
+    );
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
     await dailyPages.renderCoordination(root, {
       ...ctx,
       serverMode: true,
-      readFirstBatch: async () =>
-        result({ items: [{ ...story, id: 119, title: "首批候选" }] }),
+      readFirstBatch,
     });
+    expect(readFirstBatch).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledWith("query_stories", {
+      type: "story",
+      status: ["unclosed"],
+      progress: expect.any(Array),
+      page: 1,
+      limit: 20,
+    });
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "query_stories"),
+    ).toHaveLength(1);
+    expect(root.textContent).toContain("25 条阶段事项 · 另有 1 条待我审核");
     expect(root.textContent).toContain("完整结果");
+    expect(root.textContent).toContain("待审核搜索");
     expect(root.textContent).not.toContain("首批候选");
+    await button(root, "下一页").emit("click");
+    expect(call).toHaveBeenLastCalledWith(
+      "query_stories",
+      expect.objectContaining({ page: 2, limit: 20 }),
+    );
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty("pageOnly");
   });
 
   it("CR-023 分页交接只显示本页阶段事项，补充个人待审核且不把补充项算到下一页", async () => {
@@ -532,7 +842,9 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
           })
         : result({
             items: [{ ...story, id: 119, title: "交接申请" }],
-            countsByProgress: {},
+            countsByProgress: { 待移交: 25 },
+            total: 25,
+            page: Number(1),
             hasMore: true,
           }),
     );
@@ -543,14 +855,143 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     ]);
     const root = new ElementStub("main");
     await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
-    expect(root.textContent).toContain("本页 1 条阶段事项 · 另有 1 条待我审核");
+    expect(root.textContent).toContain("25 条阶段事项 · 另有 1 条待我审核");
     expect(root.textContent).toContain("待审核搜索");
+    expect(call.mock.calls[0]?.[1]).not.toHaveProperty("pageOnly");
+    expect(call.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ page: 1, limit: 20 }),
+    );
     await button(root, "下一页").emit("click");
-    expect(root.textContent).toContain("本页 1 条阶段事项");
+    expect(root.textContent).toContain("25 条阶段事项");
     expect(root.textContent).not.toContain("待审核搜索");
+    expect(call.mock.calls.at(-1)?.[0]).toBe("query_stories");
+    expect(call.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({ page: 2, limit: 20 }),
+    );
     expect(
       call.mock.calls.filter(([tool]) => tool === "get_my_work"),
     ).toHaveLength(1);
+  });
+
+  it("CR-025 交接页本地分页大量本人待审核，独立页码且不改变阶段分页", async () => {
+    const reviews = Array.from({ length: 600 }, (_, i) => ({
+      ...story,
+      id: 3000 + i,
+      status: "reviewing",
+      title: `待审核·${i + 1}·完`,
+    }));
+    const stageFirst = { ...story, id: 119, title: "第一页交接" };
+    const stageSecond = { ...story, id: 120, title: "第二页交接" };
+    const call = vi.fn<Call>().mockImplementation(async (tool, input) => {
+      if (tool === "get_my_work")
+        return result({ action: { toReview: reviews } });
+      const current = Number(input.page ?? 1);
+      expect(input).toMatchObject({ page: current, limit: 20 });
+      return result({
+        items: [current === 1 ? stageFirst : stageSecond],
+        countsByProgress: { 待移交: 25 },
+        total: 25,
+        page: current,
+        hasMore: current === 1,
+      });
+    });
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
+    expect(root.textContent).toContain("25 条阶段事项 · 另有 600 条待我审核");
+    expect(root.textContent).toContain("待审核·1·完");
+    expect(root.textContent).toContain("待审核·20·完");
+    expect(root.textContent).not.toContain("待审核·21·完");
+    expect(
+      root
+        .find((node) => node.className.includes("review-list"))
+        .children.filter((node) => node.className.includes("neon-row")),
+    ).toHaveLength(20);
+    const reviewPager = () =>
+      root.find((node) => node.className.includes("review-pager"));
+    expect(
+      reviewPager().find((node) => node.className.includes("daily-pager-info"))
+        .textContent,
+    ).toContain("待我审核 第 1 / 30 页（共 600 条）");
+    await reviewPager()
+      .find(
+        (node) => node.tagName === "button" && node.textContent === "下一页",
+      )
+      .emit("click");
+    expect(root.textContent).toContain("待审核·21·完");
+    expect(root.textContent).not.toContain("待审核·1·完");
+    expect(
+      reviewPager().find((node) => node.className.includes("daily-pager-info"))
+        .textContent,
+    ).toContain("待我审核 第 2 / 30 页（共 600 条）");
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "query_stories"),
+    ).toHaveLength(1);
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(1);
+    const stagePager = () =>
+      root.find(
+        (node) =>
+          node.className === "daily-pager" &&
+          node.textContent.includes("第 1 / 2 页"),
+      );
+    await stagePager()
+      .find(
+        (node) => node.tagName === "button" && node.textContent === "下一页",
+      )
+      .emit("click");
+    expect(root.textContent).toContain("第二页交接");
+    expect(root.textContent).not.toContain("待审核·21·完");
+    expect(call.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({ page: 2, limit: 20 }),
+    );
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(1);
+  });
+
+  it("CR-025 待审核本地分页在撤权刷新后清空", async () => {
+    const reviews = Array.from({ length: 25 }, (_, i) => ({
+      ...story,
+      id: 3100 + i,
+      status: "reviewing",
+      title: `待审核·${i + 1}·完`,
+    }));
+    let denied = false;
+    const call = vi.fn<Call>().mockImplementation(async (tool) => {
+      if (tool === "get_my_work")
+        return result({ action: { toReview: reviews } });
+      if (denied)
+        throw Object.assign(new Error("已撤权"), {
+          code: "PERMISSION_DENIED",
+        });
+      return result({ items: [], total: 0 });
+    });
+    const root = new ElementStub("main");
+    const onSync = vi.fn<(load: () => Promise<void>) => void>();
+    await dailyPages.renderCoordination(root, {
+      ...context(call, ["query_stories", "get_story_progress", "get_my_work"]),
+      serverMode: true,
+      onSync,
+    });
+    const reviewPager = () =>
+      root.find((node) => node.className.includes("review-pager"));
+    await reviewPager()
+      .find(
+        (node) => node.tagName === "button" && node.textContent === "下一页",
+      )
+      .emit("click");
+    expect(root.textContent).toContain("待审核·21·完");
+    denied = true;
+    await onSync.mock.calls[0]?.[0]();
+    expect(root.textContent).not.toContain("待审核·21·完");
+    expect(root.textContent).not.toContain("待审核·1·完");
+    expect(root.textContent).toContain("当前范围无法核对协作进展");
   });
 
   it("个人审核读取失败时交接列表仍可核对，不把缺口当作清空", async () => {
@@ -584,7 +1025,8 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
               },
             ],
             hasMore: true,
-            countsByProgress: {},
+            total: 25,
+            countsByProgress: { 待移交: 25 },
           },
           true,
         ),
@@ -601,15 +1043,17 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       "query_stories",
       expect.objectContaining({
         status: ["unclosed"],
-        pageOnly: true,
         progress: expect.arrayContaining([
           "待接收",
           "待评审",
           "待移交",
           "待验收",
         ]),
+        page: 1,
+        limit: 20,
       }),
     );
+    expect(call.mock.calls[0]?.[1]).not.toHaveProperty("pageOnly");
     expect(root.textContent).toContain("读取超时");
     expect(root.textContent).toContain("研发主管");
     expect(button(root, "下一页")).toMatchObject({ disabled: false });
@@ -620,6 +1064,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       "query_stories",
       expect.objectContaining({ progress: ["待接收"], page: 1 }),
     );
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty("pageOnly");
     expect(root.textContent).not.toContain(story.title);
     expect(root.textContent).toContain("暂无");
   });
@@ -761,70 +1206,167 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       expect(allTools.query_stories.input.safeParse(input).success).toBe(true);
   });
 
-  it("集中台账先展示已核实的首批，允许翻页并可单独核对全量", async () => {
-    const slice = result({
-      items: [story],
-      countsByProgress: {},
-      hasMore: true,
-    });
-    const call = vi.fn<Call>().mockResolvedValue({ ...slice, truncated: true });
+  it("CR-025 集中台账一次正常页带 total 和 counts，可翻页且不请求首批", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        items: [story],
+        countsByProgress: { 未就绪: 25 },
+        total: 25,
+        page: 1,
+        pageSize: 20,
+        hasMore: true,
+      }),
+    );
     const root = new ElementStub("main");
     await renderStories(
       root,
       { ...context(call, ["query_stories"]), serverMode: true },
       { tab: "all-stories" },
     );
-    expect(call).toHaveBeenNthCalledWith(1, "query_stories", {
-      status: ["all"],
-      page: 1,
-      limit: 6,
-      pageOnly: true,
-    });
-    expect(call).toHaveBeenNthCalledWith(2, "query_stories", {
+    expect(call).toHaveBeenCalledExactlyOnceWith("query_stories", {
       status: ["all"],
       page: 1,
       limit: 20,
-      pageOnly: true,
     });
-    expect(root.textContent).not.toContain("当前只显示部分结果");
-    expect(root.textContent).not.toContain("共 1 条");
+    expect(root.textContent).toContain("全部需求台账 (25)");
+    expect(root.textContent).toContain("第 1 / 2 页（共 25 条）");
+    expect(root.textContent).toContain(story.title);
+    expect(() => button(root, "核对全部")).toThrow();
     await button(root, "下一页").emit("click");
     expect(call).toHaveBeenLastCalledWith("query_stories", {
       status: ["all"],
       page: 2,
       limit: 20,
-      pageOnly: true,
     });
-    await button(root, "核对全部").emit("click");
-    expect(call).toHaveBeenLastCalledWith("query_stories", {
-      status: ["all"],
-      page: 2,
-      limit: 20,
-    });
+    expect(root.textContent).toContain("第 2 / 2 页（共 25 条）");
   });
-  it("CR-021 补齐本页期间可查看首批，后续拒绝访问则立即移除旧行", async () => {
+
+  it("CR-025 集中台账加载时保持占位，撤权后立即移除旧行", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const call = vi
-      .fn<Call>()
-      .mockResolvedValueOnce(
-        result({ items: [story], hasMore: true, countsByProgress: {} }),
-      )
-      .mockReturnValueOnce(pending.promise);
+    let reload: (() => Promise<void>) | undefined;
+    const call = vi.fn<Call>().mockReturnValueOnce(pending.promise);
     const root = new ElementStub("main");
     const loading = renderStories(
       root,
-      { ...context(call, ["query_stories"]), serverMode: true },
+      {
+        ...context(call, ["query_stories"]),
+        serverMode: true,
+        onSync: (fn: () => Promise<void>) => {
+          reload = fn;
+        },
+      },
       { tab: "all-stories" },
     );
-    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
-    expect(root.textContent).toContain(story.title);
-    expect(root.textContent).toContain("正在核对本页其余需求");
-    pending.reject(
-      Object.assign(new Error("已撤权"), { code: "PERMISSION_DENIED" }),
+    await vi.waitFor(() =>
+      expect(call).toHaveBeenCalledExactlyOnceWith("query_stories", {
+        status: ["all"],
+        page: 1,
+        limit: 20,
+      }),
+    );
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).not.toContain("正在核对本页其余需求");
+    pending.resolve(
+      result({
+        items: [story],
+        countsByProgress: { 未就绪: 1 },
+        total: 1,
+        page: 1,
+        pageSize: 20,
+        hasMore: false,
+      }),
     );
     await loading;
+    expect(root.textContent).toContain(story.title);
+    expect(reload).toBeTypeOf("function");
+    call.mockRejectedValueOnce(
+      Object.assign(new Error("已撤权"), { code: "PERMISSION_DENIED" }),
+    );
+    await reload!();
     expect(root.textContent).not.toContain(story.title);
     expect(root.textContent).toContain("当前范围内没有可显示的需求");
+    expect(root.textContent).not.toContain("正在核对本页其余需求");
+  });
+
+  it("CR-025 设计阶段看板超过 100 条时可分页完整访问", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => ({
+      ...story,
+      id: 1000 + i,
+      title: `设计需求 ${i + 1}`,
+    }));
+    const secondPage = [{ ...story, id: 1100, title: "第 101 条设计需求" }];
+    const call = vi.fn<Call>().mockImplementation(async (_tool, input) => {
+      expect(input).not.toHaveProperty("pageOnly");
+      expect(input).not.toHaveProperty("firstBatch");
+      const page = input.page ?? 1;
+      return result({
+        items: page === 1 ? firstPage : secondPage,
+        countsByProgress: { 待评审: 101 },
+        total: 101,
+        page,
+        pageSize: 100,
+        hasMore: page === 1,
+      });
+    });
+    const root = new ElementStub("main");
+    await renderStories(
+      root,
+      { ...context(call, ["query_stories"]), serverMode: true },
+      { tab: "design-board" },
+    );
+    expect(call).toHaveBeenCalledExactlyOnceWith("query_stories", {
+      status: ["all"],
+      category: "design",
+      page: 1,
+      limit: 100,
+    });
+    expect(root.textContent).toContain("设计需求 1");
+    expect(root.textContent).toContain("第 1 / 2 页（共 101 条）");
+    expect(root.textContent).not.toContain("第 101 条设计需求");
+    await button(root, "下一页").emit("click");
+    expect(call).toHaveBeenLastCalledWith("query_stories", {
+      status: ["all"],
+      category: "design",
+      page: 2,
+      limit: 100,
+    });
+    expect(root.textContent).toContain("第 101 条设计需求");
+    expect(root.textContent).toContain("第 2 / 2 页（共 101 条）");
+    expect(root.textContent).not.toContain("设计需求 1 ");
+    const cards: ElementStub[] = [];
+    const queue = [...root.children];
+    while (queue.length) {
+      const node = queue.shift()!;
+      if (node.className === "story-board-card") cards.push(node);
+      queue.push(...node.children);
+    }
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.textContent).toContain("第 101 条设计需求");
+  });
+
+  it("CR-025 集中提需清单正常读取，不传按页参数", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        items: [story],
+        countsByProgress: { 未就绪: 1 },
+        total: 1,
+      }),
+    );
+    const root = new ElementStub("main");
+    await renderIntake(root, {
+      ...context(call, ["query_stories", "create_story"]),
+      serverMode: true,
+    });
+    const queries = call.mock.calls.filter(
+      ([tool]) => tool === "query_stories",
+    );
+    expect(queries.length).toBeGreaterThan(0);
+    for (const [, input] of queries) {
+      expect(input).not.toHaveProperty("pageOnly");
+      expect(input).toEqual(
+        expect.objectContaining({ type: "requirement", limit: 20 }),
+      );
+    }
   });
 
   it("台账折叠同类缺口，标记当前受影响的需求", async () => {

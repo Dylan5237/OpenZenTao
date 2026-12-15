@@ -2,7 +2,10 @@ import { z } from "zod";
 import { mapWithConcurrency as mapLimit } from "./read-concurrency.ts";
 import { listProductBugs } from "../api/bug.ts";
 import { getCapability } from "../api/capabilities.ts";
-import type { ZentaoReadClient } from "../api/client.ts";
+import {
+  preferDatabaseOverview,
+  type ZentaoReadClient,
+} from "../api/client.ts";
 import { listExecutionsIncludingClosed } from "../api/execution.ts";
 import { getCurrentUser } from "../api/org.ts";
 import { listPlanStories, listProductPlans } from "../api/plan.ts";
@@ -35,7 +38,7 @@ import { walkProductPlans, type ProductPlan } from "../core/dto/plan.ts";
 import type { Story, StoryDetail } from "../core/dto/story.ts";
 import type { Task } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
-import { readGapReason } from "./read-gap.ts";
+import { pageGapReason, readGapReason } from "./read-gap.ts";
 import type { LocalStore, SnapshotWithItems } from "../core/store/index.ts";
 import {
   isDevExecutionInMonth,
@@ -332,7 +335,7 @@ class ManagementRead {
     const page = await this.read(source, load);
     if (page?.truncated) {
       this.truncated = true;
-      this.gap(source, "分页未读完整。");
+      this.gap(source, pageGapReason(source, page));
     }
     return page;
   }
@@ -492,7 +495,9 @@ class ManagementRead {
     const prior = this.details.get(id);
     if (prior) return prior;
     const next = this.read(`story:${id}`, async () => {
-      const row = await getStoryDetail(this.options.client, id);
+      const row = await getStoryDetail(this.options.client, id, {
+        evidenceOnly: true,
+      });
       if (
         row.id !== id ||
         row.deleted ||
@@ -502,6 +507,12 @@ class ManagementRead {
           "ZENTAO_SCHEMA_MISMATCH",
           "需求详情与查询对象不一致。",
         );
+      if (
+        row.unverifiedExecutions ||
+        row.unverifiedSpec ||
+        row.unverifiedRelations
+      )
+        this.gap(`story:${id}`, "部分需求或关联迭代无法核实。");
       return row;
     });
     this.details.set(id, next);
@@ -516,7 +527,9 @@ class ManagementRead {
     const prior = this.taskDetails.get(id);
     if (prior) return prior;
     const next = this.read(`task:${id}`, async () => {
-      const task = await getTaskDetail(this.options.client, id);
+      const task = await getTaskDetail(this.options.client, id, {
+        familyOnly: true,
+      });
       if (task.id !== id)
         throw new BztError(
           "ZENTAO_SCHEMA_MISMATCH",
@@ -1023,16 +1036,24 @@ async function iterationStories(
   if (!executions.length) return [];
   const executionIds = new Set(executions.map(({ id }) => id));
   const productIds = new Set(products.map(({ id }) => id));
-  const taskStoryIds = [...groupTasks(tasks.rows).keys()];
+  const linkedTasks = groupTasks(tasks.rows);
   const stories = (
     await Promise.all(products.map(({ id }) => state.stories(id)))
   ).flat();
-  const ids = [
+  // 全状态产品清单与任务使用同一个授权快照。历史任务中的编号不能替代独立的需求可见性证明。
+  const visible = new Set(stories.map(({ id }) => id));
+  const linked = new Set<number>();
+  for (const [id, rows] of linkedTasks) {
+    if (visible.has(id)) linked.add(id);
+    else if (
+      rows.some((task) => task.product == null || productIds.has(task.product))
+    )
+      state.gap("tasks", "部分任务关联的需求不在当前已核实的产品需求中。");
+  }
+  const details = await mapDetails(state, [
     ...stories.filter(isFeature).map(({ id }) => id),
-    ...taskStoryIds,
-  ];
-  const details = await mapDetails(state, ids);
-  const linked = new Set(taskStoryIds);
+    ...linked,
+  ]);
   for (const row of details)
     if (row.executions.some(({ id }) => executionIds.has(id)))
       linked.add(row.id);
@@ -1189,6 +1210,7 @@ export class ManagementService {
 
   async getPlanProgress(raw: unknown): Promise<GetPlanProgressOutput> {
     const input = parseInput(getPlanProgressInputSchema, raw);
+    preferDatabaseOverview(true);
     const state = new ManagementRead(this.options, input.view === "plan");
     const month = monthOf(input.month, state.today);
     const products = await state.products(input.product);
@@ -1537,7 +1559,7 @@ export class ManagementService {
       .filter(({ id }) => openIds.has(id))
       .sort((a, b) => a.severity - b.severity || a.id - b.id);
     const unlinkedSerious = productBugs.filter(
-      (bug) => bug.story == null && isSerious(bug),
+      (bug) => bug.story == null && !bug.unverifiedStory && isSerious(bug),
     );
     if (
       open.some((bug) => bug.assignedTo) ||
@@ -1555,7 +1577,9 @@ export class ManagementService {
       openSeriousBugs: open.filter(isSerious).map((bug) => state.bugItem(bug)),
       unlinkedSeriousBugs: unlinkedSerious.map((bug) => state.bugItem(bug)),
       unlinkedBugIds: productBugs
-        .filter(({ story }) => story == null)
+        .filter(
+          ({ story, unverifiedStory }) => story == null && !unverifiedStory,
+        )
         .map(({ id }) => id),
       waivers: summary.waivers.map((entry) => ({ ...entry, untrusted: true })),
       releaseWarningStoryIds: warnings,
@@ -2012,6 +2036,7 @@ export class ManagementService {
 
   async getMonthlyDevQueue(raw: unknown): Promise<GetMonthlyDevQueueOutput> {
     const input = parseInput(getMonthlyDevQueueInputSchema, raw);
+    preferDatabaseOverview(true);
     const state = new ManagementRead(this.options);
     const { config, client, directory } = this.options;
     const month = monthOf(input.month, state.today);

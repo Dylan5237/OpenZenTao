@@ -1,9 +1,15 @@
+import { withDatabaseFixture } from "../native-contract.setup.ts";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import {
+  createZentaoReadClient,
+  withDatabaseQuery,
+} from "../../src/api/client.ts";
+import { listProducts } from "../../src/api/product.ts";
 import type { WecomApplicationChannel } from "../../src/api/wecom-application.ts";
 import { openNotificationStore } from "../../src/core/store/notification-store.ts";
 import { taskNotificationControl } from "../../src/core/store/task-notification-control.ts";
@@ -630,4 +636,111 @@ describe("通知中台离线验收", () => {
     }
     expect(fx.send).toHaveBeenCalledTimes(2);
   });
+});
+
+it("CR-025 每次真实 revalidate 使用独立数据库批次并在派发复核失败时延后", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "bzt-notify-db-"));
+  dirs.push(dataDir);
+  const parts: string[] = [];
+  let checks = 0;
+  let failSecondCheck = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      parts.push(part);
+      let revision = "a".repeat(64);
+      if (part === "check") {
+        checks++;
+        if (failSecondCheck && checks === 2) revision = "b".repeat(64);
+      }
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision,
+        complete: true,
+        payload:
+          part === "catalog"
+            ? {
+                incomplete: [],
+                products: [],
+                projects: [],
+                executions: [],
+                modules: [],
+                teams: [],
+              }
+            : {},
+      });
+    }),
+  );
+  const client = withDatabaseFixture(() =>
+    createZentaoReadClient({
+      baseUrl: "https://zentao.invalid/",
+      account: "alice",
+      token: "offline-token",
+      clock: () => 1700000000000,
+      logSink: () => {},
+    }),
+  );
+  let delivered = false;
+  const send = vi.fn<WecomApplicationChannel["send"]>(
+    async (_wecomUserId, _message, _signal, options) => {
+      const blocked = await options?.beforeDispatch?.();
+      if (blocked) return { status: "accepted", retryable: false };
+      delivered = true;
+      return { status: "accepted", retryable: false };
+    },
+  );
+  const localHub = createNotificationHub({
+    dataDir,
+    clock: () => 1700000000000,
+    identityResolver: createWecomIdentityResolver([
+      {
+        instanceId: "primary",
+        zentaoAccount: "alice",
+        wecomUserId: "wx-alice",
+        status: "approved",
+      },
+    ]),
+    channel: { send },
+    alwaysRevalidateBeforeDispatch: () => true,
+    logSink: () => {},
+  });
+  try {
+    const revalidate = async () => {
+      await listProducts(client);
+      return { valid: true as const };
+    };
+    await withDatabaseQuery(async () => {
+      await listProducts(client);
+      const result = await localHub.enqueueAndDeliver(request, { revalidate });
+      expect(result).toMatchObject({ state: "accepted" });
+    });
+    expect(delivered).toBe(true);
+    expect(parts.filter((part) => part === "catalog")).toHaveLength(3);
+    expect(parts.filter((part) => part === "check")).toHaveLength(3);
+
+    parts.length = 0;
+    checks = 0;
+    failSecondCheck = true;
+    delivered = false;
+    const deferred = await localHub.enqueueAndDeliver(
+      { ...request, dedupeKey: "primary:task:31:alice:date:deferred" },
+      { revalidate },
+    );
+    expect(delivered).toBe(false);
+    expect(deferred).toMatchObject({
+      state: "pending",
+      reasonCode: "revalidation_unavailable",
+    });
+    expect(parts.filter((part) => part === "catalog")).toHaveLength(2);
+    expect(parts.filter((part) => part === "check")).toHaveLength(2);
+  } finally {
+    localHub.close();
+  }
 });

@@ -4,6 +4,8 @@
 
 ## 1. 部署定位与安全边界
 
+CR-025 要求先在每个目标禅道安装并验证[只读查询扩展](../ops/zentao-query/README.md)。服务归档不包含禅道扩展。上线前先备份并比对账号范围、查询完整性和响应耗时，验证通过再切换服务。若需联合回退，先切回此前可独立运行的服务版本，再按安装记录处理扩展。登录、实例配置和写操作的预检与回执仍使用原生入口。
+
 - **单进程受控内网部署**：Server 1.0 通过独立命令 `bzt serve --server-config <path>` 启动，复用 Node 24 LTS 与内置 `node:sqlite`（WAL 模式），按 `(instanceHash, canonicalAccountDir)` 物理隔离各账号 `state.db`。
 - **禁止公网暴露与多副本共享盘**：仅支持单进程 + 本地持久化磁盘（禁止多副本共用 NFS/SMB）。启动时通过 `<dataDir>/.server.lock` 防止双进程误挂载同一数据目录。
 - **HTTPS 与上游网络信任边界**：

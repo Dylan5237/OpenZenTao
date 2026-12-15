@@ -9,7 +9,9 @@ export async function nativeStoryLinks(
   client: ZentaoReadClient,
   source: StoryDetail,
 ) {
-  const { story, relations } = await getStoryDetailV2(client, source.id);
+  const { story, relations } = await getStoryDetailV2(client, source.id, {
+    evidenceOnly: true,
+  });
   if (
     story.id !== source.id ||
     story.deleted ||

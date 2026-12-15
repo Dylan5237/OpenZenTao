@@ -23,6 +23,7 @@ import {
 } from "../../services/portal.ts";
 import {
   createServerRuntime,
+  portalBatchTools,
   projectServerError,
   type Clock,
   type ConfigEnv,
@@ -52,6 +53,7 @@ const actionForm = z.strictObject({
   month: portalMonthSchema.optional(),
 });
 
+const pageReads = z.strictObject({ reads: z.array(actionForm).min(2).max(8) });
 const emptyForm = z.strictObject({});
 
 const assets = new Map<string, readonly [string, string]>([
@@ -608,26 +610,19 @@ export async function startServer(options: StartServerOptions) {
       }
     }
 
-    const fields = (agent ? agentCallSchema : actionForm).safeParse(body);
-    if (!fields.success) {
+    const batch = agent ? undefined : pageReads.safeParse(body).data;
+    const fields = batch
+      ? undefined
+      : (agent ? agentCallSchema : actionForm).safeParse(body).data;
+    if (!batch && !fields) {
       return failure(res, 400, "INVALID_INPUT", "表单参数不合法。");
     }
     try {
       const invoke = () =>
-        runtime.invokeTool(sessionId, fields.data, agent ? "agent" : "portal");
-      if (
-        ![
-          "resolve_context",
-          "get_my_work",
-          "query_stories",
-          "get_story_progress",
-          "get_team_work",
-          "get_member_schedule",
-          "get_plan_progress",
-          "get_monthly_dev_queue",
-          "scan_workflow_risks",
-        ].includes(fields.data.tool)
-      )
+        batch
+          ? runtime.invokeReads(sessionId, batch.reads)
+          : runtime.invokeTool(sessionId, fields!, agent ? "agent" : "portal");
+      if (fields && !portalBatchTools.has(fields.tool))
         return reply(res, 200, await invoke());
       const controller = new AbortController();
       const stop = () => controller.abort();

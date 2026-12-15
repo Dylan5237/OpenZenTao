@@ -11,6 +11,8 @@ import {
 } from "../fake-zentao/delete-story.ts";
 import { assertNoSensitiveData } from "../helpers/assert-no-sensitive-data.ts";
 
+// CR-025 让真实路由证明确认时的预检和删除回读不会经过普通业务投影。
+vi.unmock("../../src/api/internal/database-query.ts");
 let homeDir: string;
 beforeEach(async () => {
   homeDir = await mkdtemp(join(tmpdir(), "bzt-delete-service-"));

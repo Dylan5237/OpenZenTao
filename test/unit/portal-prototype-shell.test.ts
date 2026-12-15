@@ -176,6 +176,9 @@ class ShellNodeStub {
   readonly children: ShellNodeStub[] = [];
   readonly attributes = new Map<string, string>();
   readonly dataset: Record<string, string> = {};
+  readonly ownerDocument = {
+    createElement: (tag: string) => new ShellNodeStub(tag),
+  };
   private readonly listeners = new Map<string, ((event: unknown) => void)[]>();
   private text = "";
   parent: ShellNodeStub | null = null;
@@ -418,6 +421,15 @@ function setupShell(feedbackOnly = false) {
   const openRoleTool = vi.fn();
   const openSection = vi.fn();
   const openStory = vi.fn();
+  const call = vi.fn<(tool: string, input: unknown) => Promise<unknown>>(
+    async () => ({
+      ok: true,
+      data: { items: [] },
+      completeness: "complete",
+      truncated: false,
+      gaps: [],
+    }),
+  );
   const active = feedbackOnly ? fbRole : rdRole;
   const shell = createMeridianShell({
     byId: (id: string) => ids.get(id),
@@ -452,11 +464,11 @@ function setupShell(feedbackOnly = false) {
       },
     ],
     openRoleTool,
-    contextFor: () => ({ role: active, call: vi.fn() }),
+    contextFor: () => ({ role: active, call }),
   });
 
   shell.drawSidebar(identity, active);
-  return { shell, ids, openRoleTool, identity, openSection, openStory };
+  return { shell, ids, openRoleTool, identity, openSection, openStory, call };
 }
 
 it("US-FB-02 业务反馈者按受理单编号先查本人反馈，不把受理单当成研发需求", () => {
@@ -475,6 +487,32 @@ it("US-FB-02 业务反馈者按受理单编号先查本人反馈，不把受理�
   results[0]?.click();
   expect(openSection).toHaveBeenCalledWith("workbench", { feedbackId: 120 });
   expect(openStory).not.toHaveBeenCalled();
+});
+
+it("CR-025 快速检索需求不传 pageOnly，保留摘要上限并明确截断", async () => {
+  vi.useFakeTimers();
+  const { ids, call } = setupShell();
+  call.mockResolvedValueOnce({
+    ok: true,
+    data: { items: [{ id: 88, title: "匹配需求" }] },
+    completeness: "complete",
+    truncated: true,
+    gaps: [],
+  });
+  ids.get("command-button")!.click();
+  const dialog = ids
+    .get("portal-shell")!
+    .descendants((node) => node.classList.contains("cmd-palette"))[0]!;
+  dialog
+    .descendants((node) => node.classList.contains("cmd-input"))[0]!
+    .input("需求");
+  await vi.advanceTimersByTimeAsync(260);
+  expect(call).toHaveBeenCalledWith("query_stories", {
+    keyword: "需求",
+    limit: 8,
+  });
+  expect(call.mock.calls[0]?.[1]).not.toHaveProperty("pageOnly");
+  expect(dialog.textContent).toContain("仅显示前 8 条匹配");
 });
 
 it("有提需职责的只读账号仍可起草，移除职责后隐藏入口", () => {
