@@ -152,7 +152,7 @@ export async function listExecutionTasks(
 export async function getTaskDetail(
   client: ZentaoReadClient,
   taskId: number,
-  boundary?: TaskReadBoundary,
+  boundary?: TaskReadBoundary & { readonly familyOnly?: true },
 ): Promise<TaskDetail> {
   const state = getReadClient(client);
   const schema = taskDetail(state);

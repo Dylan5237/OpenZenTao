@@ -2,6 +2,8 @@
 import { createHash } from "node:crypto";
 
 const QUERY_PARTS = new Set([
+  "overview",
+  "progress",
   "check",
   "catalog",
   "directory",
@@ -699,7 +701,15 @@ export function respondDatabase({
     },
   };
 
-  const payload = payloads[part]?.();
+  const group =
+    part === "overview"
+      ? ["catalog", "directory", "plans", "stories", "details"]
+      : part === "progress"
+        ? ["tasks", "bugs"]
+        : undefined;
+  const payload = group
+    ? Object.fromEntries(group.map((key) => [key, payloads[key]()]))
+    : payloads[part]?.();
   if (payload === undefined) return fail(400, "invalid_request");
   return send({
     version: 1,

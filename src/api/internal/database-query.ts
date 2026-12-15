@@ -22,6 +22,20 @@ const batchSchema = z.strictObject({
   payload: z.unknown(),
 });
 export type Part = keyof typeof databasePayload;
+const groups = {
+  overview: z.object({
+    catalog: databasePayload.catalog.nullable(),
+    directory: databasePayload.directory.nullable(),
+    plans: databasePayload.plans.nullable(),
+    stories: databasePayload.stories.nullable(),
+    details: databasePayload.details.nullable(),
+  }),
+  progress: z.object({
+    tasks: databasePayload.tasks.nullable(),
+    bugs: databasePayload.bugs.nullable(),
+  }),
+};
+type Group = keyof typeof groups;
 export type Row = Record<string, unknown>;
 type Transport = <T>(request: ReadRequest, schema: z.ZodType<T>) => Promise<T>;
 export function mismatch(): never {
@@ -109,7 +123,11 @@ class Query {
     )
       throw new BztError("ZENTAO_TIMEOUT", "禅道读取轮次已达到截止时间。");
   }
-  private async load(part: Part, boundary: Boundary, product?: number) {
+  private async request(
+    part: Part | Group,
+    boundary: Boundary,
+    product?: number,
+  ) {
     this.assertCurrent(boundary);
     const answer = await this.transport(
       {
@@ -155,11 +173,36 @@ class Query {
     }
     this.viewer = answer.viewer;
     this.revision = answer.revision;
-    const payload = databasePayload[part].safeParse(answer.payload);
+    return answer.payload;
+  }
+  private async load(part: Part, boundary: Boundary, product?: number) {
+    const payload = databasePayload[part].safeParse(
+      await this.request(part, boundary, product),
+    );
     if (!payload.success) mismatch();
     return new Projection(payload.data);
   }
-  async read<T>(request: ReadRequest, schema: z.ZodType<T>) {
+  private readonly grouped = new Map<
+    Group,
+    Promise<Record<string, Row | null>>
+  >();
+  private async loadMember(group: Group, part: Part, boundary: Boundary) {
+    let pending = this.grouped.get(group);
+    if (!pending) {
+      pending = this.request(group, boundary).then((raw) => {
+        const parsed = groups[group].safeParse(raw);
+        if (!parsed.success) mismatch();
+        return parsed.data;
+      });
+      this.grouped.set(group, pending);
+    }
+    const value = (await pending)[part];
+    if (value === null)
+      throw new BztError("PERMISSION_DENIED", "未授予所需的禅道功能权限。");
+    if (!value) mismatch();
+    return new Projection(value);
+  }
+  async read<T>(request: ReadRequest, schema: z.ZodType<T>, overview: boolean) {
     const { signal, isAuthorized, roundDeadline } = request;
     if (isAuthorized) this.checks.add(isAuthorized);
     if (signal) this.signals.add(signal);
@@ -183,6 +226,14 @@ class Query {
     )
       this.storyProducts.add(productId);
     const part = (kind: Part, product?: number) => {
+      const group = overview
+        ? Object.hasOwn(groups.overview.shape, kind)
+          ? "overview"
+          : Object.hasOwn(groups.progress.shape, kind)
+            ? "progress"
+            : undefined
+        : undefined;
+      if (group) product = undefined;
       if (kind === "details" && product !== undefined) {
         this.storyProducts.add(product);
         if (this.storyProducts.size > 1) product = undefined;
@@ -190,7 +241,9 @@ class Query {
       const key = kind + "." + (product ?? "");
       let pending = this.data.get(key);
       if (!pending) {
-        pending = this.load(kind, boundary, product);
+        pending = group
+          ? this.loadMember(group, kind, boundary)
+          : this.load(kind, boundary, product);
         this.data.set(key, pending);
       }
       return pending;
@@ -222,7 +275,14 @@ const context = new AsyncLocalStorage<{
   queries: Map<Transport, Query>;
   pending: Array<() => void>;
   active: boolean;
+  overview: boolean;
 }>();
+
+// 仅为当前个人工作台请求选择组合。单项查询、写入和采集仍使用各自的最小范围。
+export function preferDatabaseOverview(): void {
+  const batch = context.getStore();
+  if (batch?.active) batch.overview = true;
+}
 
 // 可重建的本地索引只能在整次查询完成复核后更新。取消或迟到的结果不写回。
 export function afterDatabaseCheck(save: () => void): void {
@@ -245,6 +305,7 @@ export function withIsolatedDatabaseQuery<T>(
     queries: new Map<Transport, Query>(),
     pending: new Array<() => void>(),
     active: true,
+    overview: false,
   };
   return withReadCache(() =>
     context.run(batch, async () => {
@@ -266,6 +327,7 @@ export function databaseReader(
   transport: Transport,
   account: string,
   clock: Clock,
+  allowOverview = false,
 ) {
   return async <T>(request: ReadRequest, schema: z.ZodType<T>): Promise<T> => {
     // 登录与配置没有业务集合。写前原生校验和写后回执不参与请求内的投影复用。
@@ -286,7 +348,11 @@ export function databaseReader(
       query = new Query(transport, account, clock);
       cache?.set(transport, query);
     }
-    const value = await query.read(request, schema);
+    const value = await query.read(
+      request,
+      schema,
+      !!cache && allowOverview && !!batch?.overview,
+    );
     if (!cache) await query.verify();
     return value;
   };

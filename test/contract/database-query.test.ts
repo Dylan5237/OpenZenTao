@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createZentaoReadClient,
   createScopedCollectorClient,
+  preferDatabaseOverview,
   withDatabaseQuery,
   afterDatabaseCheck,
   verifyDatabaseQuery,
@@ -27,7 +28,7 @@ import {
   listExecutionsIncludingClosed,
   listProjects,
 } from "../../src/api/execution.ts";
-import { getStoryDetail } from "../../src/api/story.ts";
+import { getStoryDetail, getStoryDetailV2 } from "../../src/api/story.ts";
 import { getCurrentUser } from "../../src/api/org.ts";
 
 vi.unmock("../../src/api/internal/database-query.ts");
@@ -675,3 +676,145 @@ it.each(["", "-empty"])(
     expect(assigned.items.map((v) => v.id)).toEqual(suffix ? [] : [70]);
   },
 );
+
+function grouped(part: string, d: Record<string, unknown>) {
+  const names =
+    part === "overview"
+      ? ["catalog", "directory", "stories", "plans", "details"]
+      : part === "progress"
+        ? ["tasks", "bugs"]
+        : undefined;
+  if (!names) return seed(part, d);
+  const data: Record<string, unknown> = {};
+  for (const name of names) {
+    const sub: Record<string, unknown> = {};
+    seed(name, sub);
+    data[name] = sub.payload;
+  }
+  if (part === "overview")
+    data.plans = {
+      plans: [
+        {
+          id: 23,
+          product: 29,
+          parent: 0,
+          title: "计划",
+          status: "wait",
+          begin: "2026-12-01",
+          end: "2026-12-31",
+          deleted: false,
+        },
+      ],
+      links: [],
+    };
+  if (part === "progress") {
+    data.tasks = {
+      tasks: [
+        { ...task, team: [{ account: "worker", status: "doing" }] },
+        { ...task, id: 71, parent: 70, team: [] },
+      ],
+      incomplete: [],
+    };
+    data.bugs = null;
+  }
+  d.payload = data;
+}
+it("CR-025 完整台账只取两个同会话批次，父子核对不拉全部操作历史，按需获取操作仍有证据", async () => {
+  const { client, calls } = setup(grouped);
+  await withDatabaseQuery(async () => {
+    preferDatabaseOverview();
+    await Promise.all([
+      listProducts(client),
+      listProductStories(client, 29),
+      listProductPlans(client, 29),
+    ]);
+    const family = await getTaskDetail(client, 70, { familyOnly: true });
+    expect(family.team.map((r) => r.account)).toEqual(["worker"]);
+    expect(family.children.map((r) => r.id)).toEqual([71]);
+    expect(family.actionsPresent).toBe(false);
+    expect(calls).toEqual(["overview", "progress"]);
+    expect((await getTaskDetail(client, 70)).actionsPresent).toBe(true);
+  });
+  expect(calls).toEqual(["overview", "progress", "taskDetails", "check"]);
+});
+it("CR-025 合批后单项无权不隐去其他结果，缺键和修订变更仍不能交付", async () => {
+  let testCase = 0;
+  const { client, calls } = setup((part, d) => {
+    grouped(part, d);
+    const payload = d.payload as Record<string, unknown>;
+    if (part === "overview") {
+      if (testCase === 0) payload.plans = null;
+      if (testCase === 1) delete payload.stories;
+    }
+    if (testCase === 2 && part === "progress") d.revision = "b".repeat(64);
+  });
+  await withDatabaseQuery(async () => {
+    preferDatabaseOverview();
+    expect((await listProducts(client)).items).toHaveLength(1);
+    await expect(listProductPlans(client, 29)).rejects.toMatchObject({
+      code: "PERMISSION_DENIED",
+    });
+  });
+  expect(calls).toEqual(["overview", "check"]);
+  testCase = 1;
+  await expect(
+    withDatabaseQuery(async () => {
+      preferDatabaseOverview();
+      return listProducts(client);
+    }),
+  ).rejects.toMatchObject({ code: "ZENTAO_SCHEMA_MISMATCH" });
+  testCase = 2;
+  await expect(
+    withDatabaseQuery(async () => {
+      preferDatabaseOverview();
+      await listProducts(client);
+      await listExecutionTasks(client, 81).catch(() => {});
+    }),
+  ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+});
+
+it("CR-025 v1 需求使用原生用户字段映射，v2 与个人工作保留本身的账号口径", async () => {
+  const { client } = setup((part, d) => {
+    seed(part, d);
+    if (part === "stories")
+      d.payload = {
+        types: [{ type: "story" }],
+        stories: [
+          {
+            ...story,
+            assignedTo: "closed",
+            reviewedBy: ",worker",
+            v1Accounts: {
+              id: 999,
+              product: 199,
+              assignedTo: null,
+              reviewedBy: "worker",
+              extra: "hidden",
+            },
+          },
+        ],
+      };
+  });
+  await withDatabaseQuery(async () => {
+    const list = await listProductStories(client, 29);
+    expect(list.items[0]).toMatchObject({
+      id: 15,
+      product: 29,
+      assignedTo: null,
+      reviewedBy: "worker",
+    });
+    expect(await getStoryDetail(client, 15)).toMatchObject({
+      id: 15,
+      product: 29,
+      assignedTo: null,
+      reviewedBy: "worker",
+    });
+    const raw = await getStoryDetailV2(client, 15);
+    expect(raw.story).toMatchObject({
+      id: 15,
+      product: 29,
+      assignedTo: "closed",
+      reviewedBy: ",worker",
+    });
+  });
+});

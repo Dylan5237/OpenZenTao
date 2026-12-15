@@ -23,14 +23,19 @@ const story = row(
   "id type version product branch title status module parent isParent plan category source feedbackBy pri stage assignedTo openedBy closedBy lastEditedBy reviewedBy changedBy openedDate assignedDate closedDate lastEditedDate reviewedDate closedReason keywords deleted fromStory linkStories linkRequirements estimate unverifiedRelations",
   {
     parent: z.union([scalar, z.array(z.int().positive())]).optional(),
+    v1Accounts: row(
+      "openedBy assignedTo reviewedBy lastEditedBy closedBy",
+    ).optional(),
     utc: row(
       "openedDate assignedDate reviewedDate lastEditedDate closedDate",
     ).optional(),
   },
 );
+const taskTeam = list(row("account estimate consumed left status order"));
 const task = row(
   "id project execution module story parent isParent name desc type mode status pri assignedTo openedBy finishedBy closedReason estStarted deadline estimate consumed left openedDate assignedDate realStarted finishedDate closedDate lastEditedDate deleted product storyTitle delayed unverifiedParent",
   {
+    team: taskTeam,
     utc: row(
       "openedDate assignedDate realStarted finishedDate closedDate lastEditedDate",
     ).optional(),
@@ -62,7 +67,7 @@ const detail = row(
   },
 );
 const taskDetail = row("id story execution desc", {
-  team: list(row("account estimate consumed left status order")),
+  team: taskTeam,
   actions: list(action),
 });
 

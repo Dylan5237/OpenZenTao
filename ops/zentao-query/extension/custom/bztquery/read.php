@@ -14,7 +14,7 @@ final class BztQuery
 {
     use BztQueryAccess, BztQueryCatalog, BztQueryStories, BztQueryTasks, BztQueryQuality;
 
-    private const PARTS = ['check', 'catalog', 'directory', 'plans', 'stories', 'details', 'tasks', 'taskDetails', 'bugs', 'releases', 'mine'];
+    private const PARTS = ['overview', 'progress', 'check', 'catalog', 'directory', 'plans', 'stories', 'details', 'tasks', 'taskDetails', 'bugs', 'releases', 'mine'];
     private readonly string $account;
     private array $scopes = [];
     private array $privileges = [];
@@ -123,6 +123,30 @@ final class BztQuery
         return $ids;
     }
 
+    // 完整页面的两个固定组合分别提交同一授权快照。单个功能无权时保留 null，
+    // 不影响已授权的其他来源。SQL 错误、超限和权限变化仍使整批失败。
+    private function grouped(array $names): array
+    {
+        $result = [];
+        foreach ($names as $name) {
+            try {
+                $result[$name] = match ($name) {
+                    'catalog'   => $this->catalog(),
+                    'directory' => $this->directory(),
+                    'plans'     => $this->plans(),
+                    'stories'   => $this->stories(),
+                    'details'   => $this->details(0),
+                    'tasks'     => $this->taskList(true),
+                    'bugs'      => $this->qualityScope(),
+                };
+            } catch (BztQueryDenied $error) {
+                if ($error->getCode() !== 403) throw $error;
+                $result[$name] = null;
+            }
+        }
+        return $result;
+    }
+
     private function batch(string $part, int $product): array
     {
         $db = $this->app->dbh;
@@ -142,6 +166,8 @@ final class BztQuery
                     " WHERE id IN ($sprints) AND project IN ($projects) ORDER BY id"), 'id'));
             }
             $payload = match ($part) {
+                'overview'    => $this->grouped(['directory', 'catalog', 'plans', 'stories', 'details']),
+                'progress'    => $this->grouped(['tasks', 'bugs']),
                 'check'       => [],
                 'catalog'     => $this->catalog(),
                 'directory'   => $this->directory(),

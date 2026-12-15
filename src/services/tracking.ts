@@ -1,4 +1,8 @@
-import { afterDatabaseCheck, verifyDatabaseQuery } from "../api/client.ts";
+import {
+  afterDatabaseCheck,
+  preferDatabaseOverview,
+  verifyDatabaseQuery,
+} from "../api/client.ts";
 import type { StoryReadIndex } from "../core/store/story-read-index.ts";
 import { currentReadSignal } from "../core/read-cache.ts";
 import { z } from "zod";
@@ -1143,7 +1147,9 @@ class TrackingRead {
     const pending =
       this.taskDetails.get(id) ??
       this.read(`task:${id}`, async () => {
-        const detail = await getTaskDetail(this.options.client, id);
+        const detail = await getTaskDetail(this.options.client, id, {
+          familyOnly: true,
+        });
         const original = this.tasks.get(id);
         const expectedProduct = product ?? original?.product;
         if (
@@ -2598,6 +2604,7 @@ export class TrackingService {
         "INVALID_INPUT",
         "个人首页视图不能指定分组或推进已读。",
       );
+    if (input.homeView === "full") preferDatabaseOverview();
     const state = new TrackingRead(this.options, horizonDays);
     const range = month ? monthDateRange(month) : undefined;
     const { client, store } = this.options;
@@ -3248,6 +3255,7 @@ export class TrackingService {
         ...(hasMore || preview ? { truncated: true } : {}),
       };
     };
+    if (!product && !preview && !input.pageOnly) preferDatabaseOverview();
     const [scope, me] = await Promise.all([
       this.resolveScope(state, { product, module, plan, month }),
       (role || maintainerTeam) && !who ? state.me() : undefined,

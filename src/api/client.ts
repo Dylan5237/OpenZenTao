@@ -14,11 +14,15 @@ import {
 
 import {
   afterDatabaseCheck as afterCheck,
+  preferDatabaseOverview as preferOverview,
   withDatabaseQuery as runQuery,
   withIsolatedDatabaseQuery as runIsolatedQuery,
   verifyDatabaseQuery as verifyQuery,
 } from "./internal/database-query.ts";
 
+export function preferDatabaseOverview(): void {
+  preferOverview();
+}
 export function afterDatabaseCheck(save: () => void) {
   afterCheck(save);
 }

@@ -94,6 +94,8 @@ final class TasksHarness
         return $this->mine();
     }
 
+    public function readFamily(): array { return $this->taskList(true); }
+
     public function readTaskList(): array
     {
         return $this->taskList();
@@ -255,6 +257,7 @@ function tasksStoryRow(array $overrides = []): array
 function tasksResponder(array $tables): callable
 {
     return static function (string $sql, array $params) use ($tables): array {
+        if (str_contains($sql, 'SELECT task,account,estimate')) return $tables['members'] ?? [];
         if (str_contains($sql, 'SELECT task,status FROM ' . TABLE_TASKTEAM)) return $tables['team'] ?? [];
         if (str_contains($sql, 'SELECT DISTINCT r.story FROM ' . TABLE_STORYREVIEW)) return $tables['reviews'] ?? [];
         if (str_contains($sql, 'SELECT b.status, b.assignedTo, b.openedBy FROM ')) return $tables['bugProbe'] ?? [];
@@ -313,6 +316,20 @@ function tasksTaskIds(array $rows): array
 {
     return array_map(static fn(array $row): int => (int)$row['id'], $rows);
 }
+
+tasksTest('family batch returns visible team steps without requiring task action history', function (): void {
+    $h = new TasksHarness(
+        ['products' => [11], 'projects' => [21], 'sprints' => [31]],
+        ['task.view' => true],
+        tasksResponder(['tasks' => [tasksTaskRow(['id'=>90]), tasksTaskRow(['id'=>91])],
+            'members' => [['task'=>90, 'account'=>'reader', 'status'=>'doing']]])
+    );
+    $result = $h->readFamily();
+    tasksSame([['account'=>'reader','status'=>'doing']], $result['tasks'][0]['team'] ?? null);
+    tasksSame([], $result['tasks'][1]['team']);
+    tasksSame(2, count($h->executedSql));
+    tasksTrue(!str_contains(implode(' ', $h->executedSql), 'zt_action'), 'no historical actions in the family query');
+});
 
 tasksTest('taskList keeps independent tasks and multi-product visibility, masks hidden parent with a gap, and preserves task.view independent of execution.task', function (): void {
     $tasks = [

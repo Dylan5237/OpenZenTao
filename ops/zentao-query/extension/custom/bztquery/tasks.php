@@ -64,13 +64,27 @@ trait BztQueryTasks
         return [$tasks, array_values($incomplete)];
     }
 
-    private function taskList(): array
+    private function taskTeams(string $ids): array
+    {
+        $team = [];
+        foreach ($this->rows('SELECT task,account,estimate,consumed,`left`,status,`order` FROM ' . TABLE_TASKTEAM .
+            " WHERE task IN ($ids) ORDER BY task,`order`,id") as $member) {
+            $task = $member['task'];
+            unset($member['task']);
+            $team[$task][] = $member;
+        }
+        return $team;
+    }
+
+    private function taskList(bool $family = false): array
     {
         [$rows, $incomplete] = $this->taskRows();
+        $teams = $family ? $this->taskTeams($this->ids(array_keys($rows))) : [];
         $gaps = [];
         foreach ($incomplete as $gap) $gaps[(int)$gap['execution']] = ['execution' => (int)$gap['execution']];
         foreach ($rows as &$row) {
             $this->addUtcTimes($row, ['openedDate','assignedDate','realStarted','finishedDate','closedDate','lastEditedDate']);
+            if ($family) $row['team'] = $teams[$row['id']] ?? [];
             $parent = (int)$row['parent'];
             if ($parent && !isset($rows[$parent])) {
                 $row['parent'] = 0;
@@ -89,13 +103,7 @@ trait BztQueryTasks
         $ids = $this->ids(array_keys($tasks));
         unset($tasks);
         $rows = $this->rows('SELECT id,execution,story,`desc` FROM ' . TABLE_TASK . " WHERE id IN ($ids) ORDER BY id");
-        $team = [];
-        foreach ($this->rows('SELECT task,account,estimate,consumed,`left`,status,`order` FROM ' . TABLE_TASKTEAM .
-            " WHERE task IN ($ids) ORDER BY task,`order`,id") as $member) {
-            $task = $member['task'];
-            unset($member['task']);
-            $team[$task][] = $member;
-        }
+        $team = $this->taskTeams($ids);
         $actions = $this->actions('task', $ids);
         foreach ($rows as &$row) {
             $row['team'] = $team[$row['id']] ?? [];

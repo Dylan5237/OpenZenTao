@@ -259,6 +259,14 @@ export function fakeZentao() {
   };
   function bztQueryPayload(part: string, productId?: number): unknown {
     switch (part) {
+      case "overview":
+      case "progress":
+        return Object.fromEntries(
+          (part === "overview"
+            ? ["catalog", "directory", "plans", "stories", "details"]
+            : ["tasks", "bugs"]
+          ).map((key) => [key, bztQueryPayload(key)]),
+        );
       case "check":
         return {};
       case "catalog":
@@ -307,6 +315,8 @@ export function fakeZentao() {
     }
   }
   const bztParts = new Set([
+    "overview",
+    "progress",
     "check",
     "catalog",
     "directory",

@@ -82,7 +82,43 @@ trait BztQueryStories
             if ($row['type'] === 'story') $this->addUtcTimes($row, ['openedDate','assignedDate','reviewedDate','lastEditedDate','closedDate']);
         }
         unset($row);
+        $this->addV1Accounts($rows);
         return ['stories' => $rows, 'types' => $types];
+    }
+
+    // 22.6 entries-stories/story 均对同一个 format 串执行 openedBy/assignedTo/reviewedBy/
+    // lastEditedBy/closedBy:user。原版先 trim 两端逗号，再按整串账号表查找；多账号
+    // reviewedBy 不是 userList，查不到即 null。仅 SELECT account 核实出现过的值。
+    private function addV1Accounts(array &$rows): void
+    {
+        $fields = ['openedBy', 'assignedTo', 'reviewedBy', 'lastEditedBy', 'closedBy'];
+        $candidates = [];
+        foreach ($rows as $row) {
+            if ($row['type'] !== 'story') continue;
+            foreach ($fields as $field) {
+                $value = trim((string)($row[$field] ?? ''), ',');
+                if ($value === '' || $value === '0') continue;
+                $candidates[$value] = $value;
+            }
+        }
+        $found = [];
+        if ($candidates) {
+            $accounts = array_values($candidates);
+            $placeholders = implode(',', array_fill(0, count($accounts), '?'));
+            foreach ($this->rows('SELECT account FROM ' . TABLE_USER . " WHERE account IN ($placeholders)", $accounts) as $user) {
+                if (isset($user['account'])) $found[(string)$user['account']] = true;
+            }
+        }
+        foreach ($rows as &$row) {
+            if ($row['type'] !== 'story') continue;
+            $projected = [];
+            foreach ($fields as $field) {
+                $value = trim((string)($row[$field] ?? ''), ',');
+                $projected[$field] = $value !== '' && $value !== '0' && isset($found[$value]) ? $value : null;
+            }
+            $row['v1Accounts'] = $projected;
+        }
+        unset($row);
     }
 
     // 22.6 framework/api/entry.class.php 的 v1 time 使用当前原生时区转成 UTC。

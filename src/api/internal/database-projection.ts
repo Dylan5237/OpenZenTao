@@ -18,7 +18,12 @@ function positive(value: unknown) {
 }
 function nativeV1(row: Row) {
   // utc 经过数据库 DTO 的日期字段白名单，不能覆盖对象编号、权限或归属。
-  return row.utc && typeof row.utc === "object" ? { ...row, ...row.utc } : row;
+  const times = row.utc && typeof row.utc === "object" ? row.utc : undefined;
+  const accounts =
+    row.v1Accounts && typeof row.v1Accounts === "object"
+      ? row.v1Accounts
+      : undefined;
+  return times || accounts ? { ...row, ...times, ...accounts } : row;
 }
 function tree(rows: Row[], key: "items" | "children") {
   const nodes = new Map<number, Row>();
@@ -242,11 +247,17 @@ export async function databaseProjection(
     }
     case "/api.php/v1/tasks/{id}":
     case "/api.php/v2/task/view": {
-      const [all, details] = await Promise.all([
-        part("tasks"),
-        part("taskDetails"),
-      ]);
+      const all = await part("tasks");
       const base = all.one("tasks", id());
+      // 父子核对只用当前已验证的任务、说明和团队，不用全实例任务操作历史。
+      if (
+        request.familyOnly &&
+        path.endsWith("{id}") &&
+        Array.isArray(base.team)
+      ) {
+        return nativeV1({ ...base, children: all.by("tasks", "parent", id()) });
+      }
+      const details = await part("taskDetails");
       const detail = details.one("details", id());
       if (
         Number(detail.execution) !== Number(base.execution) ||

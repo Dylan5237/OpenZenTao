@@ -12,6 +12,7 @@ if (!defined('TABLE_BUG')) define('TABLE_BUG', 'zt_bug');
 if (!defined('TABLE_MODULE')) define('TABLE_MODULE', 'zt_module');
 if (!defined('TABLE_ACTION')) define('TABLE_ACTION', 'zt_action');
 if (!defined('TABLE_HISTORY')) define('TABLE_HISTORY', 'zt_history');
+if (!defined('TABLE_USER')) define('TABLE_USER', 'zt_user');
 
 if (!trait_exists('BztQueryStories')) require __DIR__ . '/../extension/custom/bztquery/stories.php';
 
@@ -31,6 +32,7 @@ final class StoryHarness
     public array $perms;
     public array $deniedProjects = [];
     public array $executedSql = [];
+    public array $executedParams = [];
     public array $failed = [];
     private $responder;
 
@@ -58,6 +60,7 @@ final class StoryHarness
     public function rows(string $sql, array $params = []): array
     {
         $this->executedSql[] = $sql;
+        $this->executedParams[] = $params;
         return ($this->responder)($sql, $params);
     }
 
@@ -90,6 +93,11 @@ final class StoryHarness
     public function readDetails(int $product = 0): array
     {
         return $this->details($product);
+    }
+
+    public function readStoryList(): array
+    {
+        return $this->stories();
     }
 }
 
@@ -128,6 +136,7 @@ function storyTrue(bool $condition, string $message): void
 function storyResponder(array $tables): callable
 {
     return static function (string $sql, array $params) use ($tables): array {
+        if (str_contains($sql, 'FROM ' . TABLE_USER)) return $tables['users'] ?? [];
         if (str_contains($sql, 'FROM ' . TABLE_STORYREVIEW)) return $tables['reviews'] ?? [];
         if (str_contains($sql, 'FROM ' . TABLE_RELATION)) return $tables['links'] ?? [];
         if (str_contains($sql, 'FROM ' . TABLE_PROJECTSTORY)) return $tables['projectStories'] ?? [];
@@ -658,6 +667,119 @@ storyTest('storyWork hides unauthorized bugs and marks relation gaps', function 
     foreach (['802', '803', '804', 'SECRET-BUG-PROJECT', 'SECRET-BUG-EXECUTION', 'SECRET-BUG-PRODUCT', 'secretstatus'] as $leak) {
         storyTrue(!str_contains($encoded, $leak), 'hidden bug leaked ' . $leak);
     }
+});
+
+storyTest('stories projects v1 accounts for story rows only with one account-only query', function (): void {
+    $rows = [
+        storyListRow([
+            'id' => 101, 'path' => ',101,', 'openedBy' => 'po', 'assignedTo' => 'dev',
+            'reviewedBy' => ',dev,', 'lastEditedBy' => 'dev', 'closedBy' => '',
+            'changedBy' => 'editor', 'feedbackBy' => 'fb',
+        ]),
+        storyListRow([
+            'id' => 102, 'path' => ',102,', 'openedBy' => 'ghost', 'assignedTo' => 'closed',
+            'reviewedBy' => ',dev,po', 'lastEditedBy' => '0', 'closedBy' => 'po',
+        ]),
+        storyListRow(['id' => 103, 'type' => 'requirement', 'path' => ',103,',
+            'assignedTo' => 'reqonly', 'openedBy' => 'reqonly']),
+        storyListRow(['id' => 104, 'type' => 'epic', 'path' => ',104,',
+            'assignedTo' => 'reqonly', 'openedBy' => 'reqonly']),
+    ];
+    $harness = new StoryHarness(
+        ['products' => [11]],
+        storyPerms(),
+        storyResponder([
+            'stories' => $rows,
+            'users' => [['account' => 'po'], ['account' => 'dev']],
+        ])
+    );
+    $result = $harness->readStoryList();
+    $byId = [];
+    foreach ($result['stories'] as $row) $byId[$row['id']] = $row;
+    storySame([
+        'openedBy' => 'po',
+        'assignedTo' => 'dev',
+        'reviewedBy' => 'dev',
+        'lastEditedBy' => 'dev',
+        'closedBy' => null,
+    ], $byId[101]['v1Accounts']);
+    storySame([
+        'openedBy' => null,
+        'assignedTo' => null,
+        'reviewedBy' => null,
+        'lastEditedBy' => null,
+        'closedBy' => 'po',
+    ], $byId[102]['v1Accounts']);
+    storyTrue(!array_key_exists('v1Accounts', $byId[103]), 'requirement rows keep no v1 account projection');
+    storyTrue(!array_key_exists('v1Accounts', $byId[104]), 'epic rows keep no v1 account projection');
+    storySame('editor', $byId[101]['changedBy']);
+    storySame('fb', $byId[101]['feedbackBy']);
+    storySame('reqonly', $byId[103]['assignedTo']);
+    storyTrue(isset($byId[101]['utc']['openedDate'])
+        && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $byId[101]['utc']['openedDate']) === 1,
+        'utc projection remains present');
+    storySame([['type' => 'story'], ['type' => 'requirement'], ['type' => 'epic']], $result['types']);
+
+    $userSql = [];
+    $userParams = [];
+    foreach ($harness->executedSql as $index => $sql) {
+        if (!str_contains($sql, 'FROM ' . TABLE_USER)) continue;
+        $userSql[] = $sql;
+        $userParams[] = $harness->executedParams[$index];
+    }
+    storySame(1, count($userSql), 'at most one batch account query');
+    storySame('SELECT account FROM ' . TABLE_USER . ' WHERE account IN (?,?,?,?,?)', $userSql[0]);
+    foreach (['*', 'id', 'realname', 'password', 'avatar', 'role', 'dept'] as $forbidden) {
+        storyTrue(!str_contains(strtolower($userSql[0]), $forbidden), 'account query must not select ' . $forbidden);
+    }
+    storySame(['po', 'dev', 'ghost', 'closed', 'dev,po'], $userParams[0]);
+    storyTrue(!in_array('reqonly', $userParams[0], true), 'non-story account values are never verified');
+});
+
+storyTest('stories skips account query when no story account token needs verification', function (): void {
+    $rows = [
+        storyListRow([
+            'id' => 101, 'path' => ',101,', 'openedBy' => '', 'assignedTo' => '0',
+            'reviewedBy' => ',', 'lastEditedBy' => '', 'closedBy' => ',',
+        ]),
+        storyListRow(['id' => 103, 'type' => 'requirement', 'path' => ',103,', 'openedBy' => 'reqonly']),
+    ];
+    $harness = new StoryHarness(
+        ['products' => [11]],
+        storyPerms(),
+        storyResponder(['stories' => $rows])
+    );
+    $result = $harness->readStoryList();
+    storySame([
+        'openedBy' => null,
+        'assignedTo' => null,
+        'reviewedBy' => null,
+        'lastEditedBy' => null,
+        'closedBy' => null,
+    ], $result['stories'][0]['v1Accounts']);
+    foreach ($harness->executedSql as $sql) {
+        storyTrue(!str_contains($sql, TABLE_USER), 'no account query should run without candidates');
+    }
+    storySame(1, count($harness->executedSql));
+});
+
+storyTest('stories resolves closed only when it is an actual account like native :user', function (): void {
+    $rows = [
+        storyListRow(['id' => 101, 'path' => ',101,', 'assignedTo' => 'closed', 'openedBy' => ',po,']),
+    ];
+    $harness = new StoryHarness(
+        ['products' => [11]],
+        storyPerms(),
+        storyResponder(['stories' => $rows, 'users' => [['account' => 'closed'], ['account' => 'po']]])
+    );
+    $result = $harness->readStoryList();
+    storySame([
+        'openedBy' => 'po',
+        'assignedTo' => 'closed',
+        'reviewedBy' => null,
+        'lastEditedBy' => null,
+        'closedBy' => null,
+    ], $result['stories'][0]['v1Accounts']);
 });
 
 if ($GLOBALS['story_failed_count'] > 0) {

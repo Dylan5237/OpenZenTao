@@ -87,6 +87,7 @@ export function registerReadClient(
     (request, schema) => nativeRead(request, schema),
     config.account,
     config.clock,
+    true,
   );
   function read<T>(request: ReadRequest, schema: z.ZodType<T>): Promise<T>;
   function read<T>(
