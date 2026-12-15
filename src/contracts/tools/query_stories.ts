@@ -70,6 +70,7 @@ export const queryStoriesInputSchema = z
     type: z.enum(["story", "requirement"]).optional(),
     unlinked: z.boolean().optional(),
     keyword: text.optional(),
+    pageOnly: z.boolean().optional(),
     page: z.int().positive().optional(),
     limit: z.int().positive().optional(),
   })
