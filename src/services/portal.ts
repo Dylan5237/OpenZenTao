@@ -28,6 +28,7 @@ export const portalUpdateRequest = z.strictObject({
   section: z
     .enum([
       "home",
+      "agenda",
       "workbench",
       "intake",
       "stories",
