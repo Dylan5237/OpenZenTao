@@ -260,14 +260,46 @@ function cutOff(result, paged = true) {
     !(paged && result.data?.hasMore && result.data?.total != null)
   );
 }
+function taskGaps(result) {
+  const ids = new Set();
+  for (const { source } of result.gaps ?? []) {
+    const match = /^story:(\d+):tasks$/u.exec(source);
+    if (match) ids.add(Number(match[1]));
+  }
+  return ids;
+}
+
 function statusOf(parent, result, paged = false) {
   if (result.completeness === "partial") {
     const box = put(parent, "div", undefined, "bzt-alert tone-warn daily-gap");
     box.setAttribute("role", "status");
-    put(box, "strong", "部分数据未读取");
-    const list = put(box, "ul");
-    for (const { source, reason } of result.gaps ?? [])
-      put(list, "li", `${source} · ${reason}`);
+    const count = taskGaps(result).size;
+    const details = count ? put(box, "details") : box;
+    if (count)
+      put(
+        details,
+        "summary",
+        `部分数据未读取 · ${count} 条需求的任务待核对，进度可能不准确`,
+      );
+    else put(box, "strong", "部分数据未读取");
+    const list = put(details, "ul");
+    const groups = new Map();
+    for (const { source, reason } of result.gaps ?? []) {
+      const match = /^story:(\d+):tasks$/u.exec(source);
+      if (!match) {
+        put(
+          list,
+          "li",
+          `${source === "executions" ? "关联迭代" : source} · ${reason}`,
+        );
+        continue;
+      }
+      const ids = groups.get(reason) ?? [];
+      ids.push("#" + match[1]);
+      groups.set(reason, ids);
+    }
+    for (const [reason, ids] of groups)
+      put(list, "li", `${reason} ${ids.join("、")}`);
   }
   if (cutOff(result, paged))
     notice(parent, "当前只显示部分结果，请缩小查询范围后核对。", "warn");
@@ -1103,7 +1135,7 @@ function ledgerBody(parent) {
   return put(table, "tbody");
 }
 
-function ledger(parent, ctx, items, complete, onClear) {
+function ledger(parent, ctx, items, complete, incompleteTasks, onClear) {
   const body = ledgerBody(parent);
   if (!items.length) {
     const cell = put(put(body, "tr"), "td", undefined, "empty-inline");
@@ -1134,6 +1166,7 @@ function ledger(parent, ctx, items, complete, onClear) {
       "ledger-title title-link-btn",
     );
     storyLink.setAttribute("aria-label", `#${item.id} ${item.title}`);
+    if (incompleteTasks.has(item.id)) pill(title, "任务待核对", "warn");
     if (item.version) pill(title, item.version);
     put(
       main,
@@ -1744,6 +1777,7 @@ export async function renderStories(container, ctx, initial = {}) {
       ctx,
       items,
       ledgerResult.completeness !== "partial" && !cutOff(ledgerResult),
+      taskGaps(ledgerResult),
       keyword || filter || roleFilter || statusFilter !== "all"
         ? () => {
             clearTimeout(searchTimer);

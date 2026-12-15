@@ -640,6 +640,31 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       expect(allTools.query_stories.input.safeParse(input).success).toBe(true);
   });
 
+  it("台账折叠同类缺口，标记当前受影响的需求", async () => {
+    const call = vi.fn<Call>().mockResolvedValue({
+      ...result({ items: [story], countsByProgress: {} }, true),
+      gaps: [
+        { source: "story:72:tasks", reason: "关联任务不完整" },
+        { source: "story:79:tasks", reason: "关联任务不完整" },
+        { source: "executions", reason: "关联迭代无法核实" },
+      ],
+    });
+    const root = new ElementStub("main");
+    await renderStories(root, context(call, ["query_stories"]), {
+      tab: "all-stories",
+    });
+    expect(
+      root.find(
+        (n) => n.tagName === "summary" && n.textContent.includes("2 条需求"),
+      ),
+    ).toBeTruthy();
+    expect(root.find((n) => n.tagName === "tbody").textContent).toContain(
+      "任务待核对",
+    );
+    expect(root.textContent).not.toContain("story:72:tasks");
+    expect(root.textContent).toContain("关联迭代无法核实");
+  });
+
   it("从快捷入口直接打开全部研发需求及阶段筛选，并支持分页翻页", async () => {
     const call = vi.fn<Call>().mockResolvedValue(
       result({
