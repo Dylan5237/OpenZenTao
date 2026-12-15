@@ -5,12 +5,21 @@ import {
   type ServerResponse,
 } from "node:http";
 import { z } from "zod";
+import {
+  agentCallSchema,
+  agentLoginSchema,
+  agentPaths,
+} from "../../contracts/central-agent.ts";
 import { notificationAdminActions } from "../../services/notification-admin.ts";
+import { peopleAdminRoutes } from "../../services/people-admin.ts";
 import {
   deadlineChangeRequestId,
   taskDeadlineAdjustReplayInput,
 } from "../../services/task-deadline-adjust.ts";
-import { portalMonthSchema } from "../../services/portal.ts";
+import {
+  portalMonthSchema,
+  portalUpdateRequest,
+} from "../../services/portal.ts";
 import {
   createServerRuntime,
   projectServerError,
@@ -42,17 +51,6 @@ const actionForm = z.strictObject({
   month: portalMonthSchema.optional(),
 });
 
-const updateForm = z.strictObject({
-  role: z.string().min(1).max(16),
-  section: z
-    .enum(["workbench", "intake", "stories", "schedule", "release-risks"])
-    .optional(),
-  acknowledge: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
-});
-
 const emptyForm = z.strictObject({});
 
 const assets = new Map<string, readonly [string, string]>([
@@ -71,6 +69,10 @@ const assets = new Map<string, readonly [string, string]>([
     "management-skeleton",
     "meridian-home-native",
     "meridian-home-controls",
+    "plan-members",
+    "personal-home",
+    "workbench-feedback",
+    "neon-today",
     "daily-pages",
     "management-pages",
     "workbench-page",
@@ -99,6 +101,9 @@ const assets = new Map<string, readonly [string, string]>([
     "workbench-page",
     "task-deadline",
     "notification-admin",
+    "neon",
+    "workbench-feedback",
+    "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
     [name + ".css", "text/css"],
@@ -182,19 +187,20 @@ export async function startServer(options: StartServerOptions) {
   });
 
   let cookieName = isHttps ? "__Host-bzt_session" : "";
+  let agentCookieName = isHttps ? "__Host-bzt_agent_session" : "";
 
-  function setSessionCookie(res: ServerResponse, value: string): void {
-    const cookie = isHttps
-      ? `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict`
-      : `${cookieName}=${value}; Path=/api/; HttpOnly; SameSite=Strict`;
-    res.setHeader("Set-Cookie", cookie);
-  }
-
-  function clearSessionCookie(res: ServerResponse): void {
-    const cookie = isHttps
-      ? `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`
-      : `${cookieName}=; Path=/api/; HttpOnly; SameSite=Strict; Max-Age=0`;
-    res.setHeader("Set-Cookie", cookie);
+  function setSessionCookie(
+    res: ServerResponse,
+    name: string,
+    value: string,
+  ): void {
+    const attributes = isHttps
+      ? "Path=/; HttpOnly; Secure; SameSite=Strict"
+      : "Path=/api/; HttpOnly; SameSite=Strict";
+    res.setHeader(
+      "Set-Cookie",
+      `${name}=${value}; ${attributes}${value ? "" : "; Max-Age=0"}`,
+    );
   }
 
   function setSecurityHeaders(res: ServerResponse): void {
@@ -219,14 +225,35 @@ export async function startServer(options: StartServerOptions) {
   ): Promise<void> {
     setSecurityHeaders(res);
     const rawPath = req.url ?? "";
-    const path = rawPath.startsWith("/?") ? "/" : rawPath;
-    const adminAction = notificationAdminActions.find(
-      (action) => path === "/api/admin/notifications/" + action,
-    );
+    const contextPath = "/api/tasks/deadline-context";
+    const previewPath = "/api/notifications/preview";
+    const previewView =
+      rawPath === previewPath + "?view=home"
+        ? "home"
+        : rawPath === previewPath + "?view=personal"
+          ? "personal"
+          : undefined;
+    const path = previewView
+      ? previewPath
+      : rawPath.startsWith(contextPath + "?")
+        ? contextPath
+        : rawPath.startsWith("/?")
+          ? "/"
+          : rawPath;
+    const agent = Object.values(agentPaths).some((entry) => entry === path);
+    const peopleAction = Object.entries(peopleAdminRoutes).find(
+      ([route]) => path === "/api/admin/people/" + route,
+    )?.[1];
+    const adminAction =
+      peopleAction ??
+      notificationAdminActions.find(
+        (action) => path === "/api/admin/notifications/" + action,
+      );
     const adminGet =
       adminAction === "state" ||
       adminAction === "catalog" ||
-      adminAction === "bugs";
+      adminAction === "bugs" ||
+      adminAction === "directory";
     if (req.method === "GET" && path === "/healthz") {
       return reply(res, 200, { ok: true, mode: "server" });
     }
@@ -266,15 +293,19 @@ export async function startServer(options: StartServerOptions) {
 
     if (
       !adminAction &&
+      !(agent && config.centralAgent) &&
       ![
         "/api/startup",
         "/api/login",
         "/api/logout",
         "/api/session",
         "/api/call",
+        "/api/workbench-feedback",
         "/api/updates",
         "/api/roles",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-adjust",
         "/api/tasks/deadline-notifications",
         "/api/tasks/deadline-notifications/remediate",
@@ -289,7 +320,9 @@ export async function startServer(options: StartServerOptions) {
       [
         "/api/session",
         "/api/startup",
+        "/api/intake/catalog",
         "/api/tasks/deadline-candidates",
+        contextPath,
         "/api/tasks/deadline-notifications",
         "/api/notifications/preview",
       ].includes(path)
@@ -324,9 +357,10 @@ export async function startServer(options: StartServerOptions) {
       return reply(res, 200, runtime.startup());
     }
 
-    if (path === "/api/login") {
+    const sessionCookie = agent ? agentCookieName : cookieName;
+    if (path === "/api/login" || path === agentPaths.login) {
       const body = await readJsonBody(req);
-      const fields = loginForm.safeParse(body);
+      const fields = (agent ? agentLoginSchema : loginForm).safeParse(body);
       if (!fields.success) {
         return failure(
           res,
@@ -336,21 +370,55 @@ export async function startServer(options: StartServerOptions) {
         );
       }
       try {
-        const previousSessionId = readCookie(req.headers.cookie, cookieName);
-        const { sessionId, identity } = await runtime.login({
-          ...fields.data,
-          previousSessionId,
-        });
-        setSessionCookie(res, sessionId);
-        return reply(res, 200, identity);
+        const { sessionId, identity } = await runtime.login(
+          {
+            ...fields.data,
+            previousSessionId: readCookie(req.headers.cookie, sessionCookie),
+          },
+          "baseUrl" in fields.data && typeof fields.data.baseUrl === "string"
+            ? { baseUrl: fields.data.baseUrl }
+            : undefined,
+        );
+        setSessionCookie(res, sessionCookie, sessionId);
+        return reply(
+          res,
+          200,
+          agent
+            ? {
+                account: identity.account,
+                instanceId: identity.instanceId,
+                csrfToken: identity.csrfToken,
+              }
+            : identity,
+        );
       } catch (error) {
         return businessError(res, runtime.projectError(error));
       }
     }
 
-    const sessionId = readCookie(req.headers.cookie, cookieName);
+    const sessionId = readCookie(req.headers.cookie, sessionCookie);
     if (!sessionId) {
       return failure(res, 401, "AUTH_FAILED", "请先登录。");
+    }
+    try {
+      runtime.assertSessionChannel(sessionId, agent ? "agent" : "portal");
+    } catch (error) {
+      return businessError(res, runtime.projectError(error));
+    }
+    if (path === "/api/workbench-feedback") {
+      try {
+        runtime.verifyCsrf(sessionId, readHeader(req.headers["x-bzt-csrf"]));
+        return reply(
+          res,
+          200,
+          await runtime.submitWorkbenchFeedback(
+            sessionId,
+            await readJsonBody(req),
+          ),
+        );
+      } catch (error) {
+        return businessError(res, runtime.projectError(error));
+      }
     }
     if (adminAction) {
       try {
@@ -359,7 +427,15 @@ export async function startServer(options: StartServerOptions) {
         return reply(
           res,
           200,
-          await runtime.notificationAdminAction(sessionId, adminAction, body),
+          adminAction === "directory" ||
+            adminAction === "roles" ||
+            adminAction === "roles/save"
+            ? await runtime.peopleAdminAction(sessionId, adminAction, body)
+            : await runtime.notificationAdminAction(
+                sessionId,
+                adminAction,
+                body,
+              ),
         );
       } catch (error) {
         return businessError(res, runtime.projectError(error));
@@ -375,17 +451,66 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (
+      path === "/api/intake/catalog" ||
+      path === contextPath ||
       path === "/api/tasks/deadline-candidates" ||
       path === "/api/notifications/preview"
     ) {
       try {
         const csrf = readHeader(req.headers["x-bzt-csrf"]);
         if (csrf !== undefined) runtime.verifyCsrf(sessionId, csrf);
-        const value =
-          path === "/api/notifications/preview"
-            ? await runtime.getNotificationPreview(sessionId)
-            : await runtime.getDeadlineCandidates(sessionId);
-        return reply(res, 200, value);
+        if (path === "/api/intake/catalog")
+          return reply(res, 200, await runtime.getIntakeCatalog(sessionId));
+        if (path === contextPath) {
+          const params = new URLSearchParams(rawPath.slice(path.length + 1));
+          const fields = z
+            .strictObject({
+              taskId: z
+                .string()
+                .regex(/^[1-9]\d*$/u)
+                .transform(Number)
+                .pipe(z.int()),
+              role: z.string().min(1),
+            })
+            .safeParse(Object.fromEntries(params));
+          if (params.size !== 2 || !fields.success)
+            return failure(
+              res,
+              400,
+              "INVALID_INPUT",
+              "请核对任务编号和当前职责。",
+            );
+          return reply(
+            res,
+            200,
+            await runtime.getDeadlineContext(sessionId, fields.data),
+          );
+        }
+        if (path === previewPath) {
+          const preview = await runtime.getNotificationPreview(
+            sessionId,
+            previewView,
+          );
+          if (previewView === "home") {
+            const { taskDeadline, effectivePolicy } = preview;
+            return reply(res, 200, {
+              taskDeadline: {
+                mode: taskDeadline.mode,
+                statusNote: taskDeadline.statusNote,
+                summary: taskDeadline.summary,
+                digest: taskDeadline.digest,
+                completeness: taskDeadline.completeness,
+                gaps: taskDeadline.gaps,
+              },
+              effectivePolicy: {
+                conflicted: effectivePolicy.conflicted,
+                digestRunAt: effectivePolicy.digestRunAt,
+              },
+            });
+          }
+          return reply(res, 200, preview);
+        }
+        return reply(res, 200, await runtime.getDeadlineCandidates(sessionId));
       } catch (error) {
         return businessError(res, runtime.projectError(error));
       }
@@ -452,13 +577,13 @@ export async function startServer(options: StartServerOptions) {
       }
     }
 
-    if (path === "/api/logout") {
+    if (path === "/api/logout" || path === agentPaths.logout) {
       if (!emptyForm.safeParse(body).success) {
         return failure(res, 400, "INVALID_INPUT", "退出参数不合法。");
       }
       try {
         runtime.logout(sessionId);
-        clearSessionCookie(res);
+        setSessionCookie(res, sessionCookie, "");
         return reply(res, 200, { ok: true });
       } catch (error) {
         return businessError(res, runtime.projectError(error));
@@ -466,7 +591,7 @@ export async function startServer(options: StartServerOptions) {
     }
 
     if (path === "/api/updates") {
-      const fields = updateForm.safeParse(body);
+      const fields = portalUpdateRequest.safeParse(body);
       if (!fields.success) {
         return failure(res, 400, "INVALID_INPUT", "同步检查参数不合法。");
       }
@@ -481,12 +606,20 @@ export async function startServer(options: StartServerOptions) {
       }
     }
 
-    const fields = actionForm.safeParse(body);
+    const fields = (agent ? agentCallSchema : actionForm).safeParse(body);
     if (!fields.success) {
       return failure(res, 400, "INVALID_INPUT", "表单参数不合法。");
     }
     try {
-      return reply(res, 200, await runtime.invokeTool(sessionId, fields.data));
+      return reply(
+        res,
+        200,
+        await runtime.invokeTool(
+          sessionId,
+          fields.data,
+          agent ? "agent" : "portal",
+        ),
+      );
     } catch (error) {
       // 不在工具请求上清 Cookie：旧请求可能在新标签页重新登录后才返回 401，
       // 它对同名 Cookie 的 Max-Age=0 会覆盖浏览器里刚签发的新会话。
@@ -524,6 +657,7 @@ export async function startServer(options: StartServerOptions) {
   }
   if (!isHttps) {
     cookieName = `bzt_session_${address.port}`;
+    agentCookieName = `bzt_agent_session_${address.port}`;
   }
 
   const timer = setInterval(() => {

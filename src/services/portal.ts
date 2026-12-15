@@ -22,6 +22,25 @@ import {
   type WorkbenchRuntime,
 } from "./workbench.ts";
 
+// 今日工作和各职责看板各自记录已读进度，两种部署使用同一组页面标识。
+export const portalUpdateRequest = z.strictObject({
+  role: z.string().min(1).max(16),
+  section: z
+    .enum([
+      "home",
+      "workbench",
+      "intake",
+      "stories",
+      "schedule",
+      "release-risks",
+    ])
+    .optional(),
+  acknowledge: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
+});
+
 const personal = [
   "get_my_work",
   "get_story_progress",
@@ -118,6 +137,20 @@ interface RolePage {
 
 const roleIds = Object.keys(rolePages).filter(isRole);
 const roleChoices = roleIds.map((id) => ({ id, label: rolePages[id].label }));
+export const portalRoleChoices = Object.freeze(roleChoices);
+
+/** 写入类入口不做请求级读取缓存：发送前复核与写后回读必须实时。 */
+export const portalWriteTools: ReadonlySet<string> = new Set([
+  "create_story",
+  "import_stories",
+  "handoff_story",
+  "decompose_stories",
+  "assign_story",
+  "reschedule_story",
+  "close_stories",
+  "set_story_meta",
+  "confirm_operation",
+]);
 
 export function portalRoles(
   table: TeamConfig["roles"],
@@ -272,7 +305,10 @@ export function runPortalAction(
     const data = fields.data;
     if (name === "get_my_work") {
       data.markSeen = false;
-      if (role === "FB") data.groups = ["raised"];
+      if (role === "FB") {
+        delete data.homeView;
+        data.groups = ["raised"];
+      }
     }
     if (name === "get_team_work" && role === "RD") {
       if (data.view !== "all_open") return denied();
@@ -381,6 +417,12 @@ export async function loginPortal(
       runtime.clock,
       sampleActivity,
     );
+    // O-11：登录前可能已撤权或降权，上一会话留下的报表与需求缓存不能直接复用。
+    try {
+      snapshots.invalidate();
+    } catch {
+      // 清理失败时已禁用当前会话的报表和需求缓存，普通查询继续实时取数。
+    }
     let linkProjector:
       Promise<ReturnType<typeof portalLinkProjector>> | undefined;
     async function linkSettings() {

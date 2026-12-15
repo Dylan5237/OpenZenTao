@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { actionDtoFor } from "./action.ts";
+import { actionDtoFor, actionWithActor } from "./action.ts";
 import {
   brandDto,
   dateTimeSchema,
@@ -15,6 +15,25 @@ import {
 
 const taskBrand: unique symbol = Symbol("Task");
 const taskDetailBrand: unique symbol = Symbol("TaskDetail");
+const taskAccountsBrand: unique symbol = Symbol("TaskActionAccounts");
+export const taskActionAccountsDto = z
+  .object({
+    task: z.object({
+      id: zId,
+      execution: zId,
+      project: zNullableId.optional(),
+      product: zNullableId.optional(),
+      story: zNullableId,
+      deleted: zBool,
+    }),
+    actions: zCollection(
+      z.object({ id: zId, action: z.string(), actor: zAccount }),
+      true,
+    ),
+  })
+  .transform(({ task, actions }) =>
+    brandDto({ ...task, actions }, taskAccountsBrand),
+  );
 const taskTeamMemberBrand: unique symbol = Symbol("TaskTeamMember");
 
 const taskStatus = z.enum([
@@ -71,6 +90,21 @@ export function taskDtoFor(timezone: string) {
   return taskFieldsFor(timezone).transform((task) => brandDto(task, taskBrand));
 }
 
+// 22.6 仅在 my/work 任务列表把工时显示为小时字符串。
+const workHours = z.preprocess(
+  (value) =>
+    typeof value === "string" && /^\d+(?:\.\d+)?h$/u.test(value)
+      ? value.slice(0, -1)
+      : value,
+  zHours,
+);
+
+export function myTaskDtoFor(timezone: string) {
+  return taskFieldsFor(timezone)
+    .extend({ estimate: workHours, consumed: workHours, left: workHours })
+    .transform((task) => brandDto(task, taskBrand));
+}
+
 export type Task = z.output<ReturnType<typeof taskDtoFor>>;
 
 // docs/06 §4 Q6 目录按账号解析姓名，team.realname 是团队记录 ID。
@@ -111,6 +145,22 @@ export function taskDetailDtoFor(timezone: string) {
 }
 
 export type TaskDetail = z.output<ReturnType<typeof taskDetailDtoFor>>;
+
+export function taskDetailWithActors(
+  task: TaskDetail,
+  actors: ReadonlyMap<number, string>,
+): TaskDetail {
+  return brandDto(
+    {
+      ...task,
+      actions: task.actions.map((action) => {
+        const actor = actors.get(action.id);
+        return actor ? actionWithActor(action, actor) : action;
+      }),
+    },
+    taskDetailBrand,
+  );
+}
 
 export function taskDetailWithProduct(
   task: TaskDetail,

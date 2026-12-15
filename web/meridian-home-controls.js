@@ -1,6 +1,23 @@
 import { icon } from "./meridian-icons.js";
 import { skeletonBlock } from "./skeleton.js";
 
+export const stageLabels = {
+  design: "方案设计",
+  review: "方案评审",
+  handoff: "传递设计方案",
+  dev: "功能研发",
+  interface: "接口联调",
+  test: "功能测试",
+  acceptance: "产品验收",
+  delivery: "交付使用",
+};
+
+// 交接状态不能充当接收或开工的证据。三个入口共用同一条提示。
+export const transferHint = (value) =>
+  value === "待接收" || value === "已移交"
+    ? "请核对接收人和适用阶段的任务拆解"
+    : "";
+
 export const go = (ctx, view, tab) => () =>
   tab ? ctx.navigate(view, { tab }) : ctx.navigate(view);
 const writeTools = new Set([
@@ -208,6 +225,8 @@ export function filterControls(
     fields,
     search,
     onChange,
+    initialSearch = "",
+    matchNumber,
     placeholder = "关键词 / #ID…",
     native = false,
     unit = "项",
@@ -247,6 +266,7 @@ export function filterControls(
   }
   const input = add(bar, "input", undefined, prefix + "-input");
   input.type = "search";
+  input.value = initialSearch;
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.addEventListener("input", onChange);
@@ -286,8 +306,11 @@ export function filterControls(
     },
     matches(row) {
       const keyword = input.value.trim().toLowerCase();
+      const number = matchNumber && /^#?(\d+)$/u.exec(keyword);
       return (
-        (!keyword || search(row).toLowerCase().includes(keyword)) &&
+        (number
+          ? matchNumber(row) === Number(number[1])
+          : !keyword || search(row).toLowerCase().includes(keyword)) &&
         controls.every(
           ({ select, value }) =>
             !select.value || String(value(row)) === select.value,

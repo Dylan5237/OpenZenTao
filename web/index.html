@@ -13,6 +13,9 @@
     <link rel="stylesheet" href="/daily-pages.css" />
     <link rel="stylesheet" href="/management-pages.css" />
     <link rel="stylesheet" href="/skeleton.css" />
+    <link rel="stylesheet" href="/neon-forms.css" />
+    <link rel="stylesheet" href="/neon.css" />
+    <link rel="stylesheet" href="/workbench-feedback.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -132,55 +135,34 @@
       <a class="skip-link" href="#work-area">跳到工作区</a>
       <header class="bzt-topbar">
         <div class="bzt-brand">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 28 28"
-            fill="none"
-            aria-hidden="true"
-          >
-            <rect
-              width="28"
-              height="28"
-              rx="7"
-              fill="currentColor"
-              fill-opacity=".08"
-            />
-            <circle
-              cx="14"
-              cy="14"
-              r="8.25"
-              stroke="currentColor"
-              stroke-opacity=".26"
-              stroke-width="1.4"
-            />
+          <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="var(--accent)" />
             <path
-              d="M7.5 19.2C9.8 13.1 14.5 8.8 20.5 8.8"
-              stroke="var(--accent)"
-              stroke-width="2.3"
+              d="M8 9h16L8 23h16"
+              fill="none"
+              stroke="#fff"
+              stroke-width="3"
+              stroke-linejoin="round"
               stroke-linecap="round"
-            />
-            <circle cx="20.5" cy="8.8" r="2.2" fill="var(--accent)" />
-            <circle
-              cx="9.2"
-              cy="18.2"
-              r="1.4"
-              fill="currentColor"
-              fill-opacity=".65"
             />
           </svg>
           <div class="bzt-brand-text">
             <div class="bzt-brand-title">
-              <span>better-zentao</span>
+              <span>Better ZenTao</span>
             </div>
             <div id="brand-sub" class="bzt-brand-sub">禅道协作工作台</div>
           </div>
         </div>
-        <nav
-          id="role-tabs"
-          class="role-switcher"
-          aria-label="当前账号的角色视角"
-        ></nav>
+        <button
+          type="button"
+          class="quick-search-pill"
+          id="command-button"
+          aria-label="搜索需求或操作"
+          title="搜索需求或操作 (Ctrl+K)"
+        >
+          <span class="quick-search-text">搜索需求、编号或操作</span
+          ><kbd>Ctrl K</kbd>
+        </button>
         <div class="bzt-topbar-actions">
           <button
             type="button"
@@ -189,14 +171,6 @@
             hidden
           >
             通知配置管理
-          </button>
-          <button
-            type="button"
-            id="notification-preview-button"
-            class="btn-secondary btn-sm"
-            hidden
-          >
-            通知预览
           </button>
           <div id="toolbar-data-group" class="toolbar-data-group" hidden>
             <div id="report-period" class="report-period" hidden>
@@ -233,6 +207,24 @@
             aria-label="切换深浅主题"
             title="切换深浅主题 (T)"
           ></button>
+          <button
+            type="button"
+            id="notification-preview-button"
+            class="icon-btn-subtle"
+            aria-label="我的企微提醒"
+            title="我的企微提醒"
+            hidden
+          ></button>
+          <button
+            type="button"
+            id="quick-intake"
+            class="btn-primary"
+            aria-label="提需求"
+            title="提需求"
+            hidden
+          >
+            <span>提需求</span>
+          </button>
           <div id="account-menu-wrap" class="account-menu-wrap">
             <button
               type="button"
@@ -308,16 +300,6 @@
           <div class="sidebar-top-row">
             <button
               type="button"
-              class="quick-search-pill"
-              id="command-button"
-              aria-label="快速检索 / 命令"
-              title="全局命令与快速检索 (⌘K)"
-            >
-              <span class="quick-search-text">快速检索 / 命令</span
-              ><kbd>⌘K</kbd>
-            </button>
-            <button
-              type="button"
               class="icon-btn-subtle"
               id="collapse-button"
               aria-label="收起导航栏"
@@ -325,11 +307,11 @@
             ></button>
           </div>
           <div class="sidebar-scroll">
-            <div class="nav-group-label" id="nav-heading">工作导航</div>
+            <div class="nav-group-label" id="nav-heading">日常工作</div>
             <nav id="role-nav" aria-labelledby="nav-heading"></nav>
             <div id="notify-nav-section" class="notify-nav-section" hidden>
               <div class="nav-group-label" id="notify-nav-heading">
-                <span>通知管理</span><span class="nav-ro-tag">仅管理员</span>
+                <span>企微通知</span>
               </div>
               <nav id="notify-nav" aria-labelledby="notify-nav-heading"></nav>
             </div>
@@ -338,7 +320,7 @@
             </div>
           </div>
           <div class="sidebar-footer">
-            <span class="sidebar-footer-note">权限按角色与禅道账号收口</span
+            <span class="sidebar-footer-note">按本人禅道与职责授权显示</span
             ><button
               type="button"
               class="icon-btn-subtle"
@@ -350,6 +332,7 @@
         </aside>
         <main id="work-area" class="bzt-main" tabindex="-1">
           <p id="session-status" class="notice" role="status" hidden></p>
+          <nav id="section-tabs" aria-label="工作内容" hidden></nav>
           <div id="workspace"></div>
         </main>
       </div>
@@ -383,7 +366,9 @@
             </div>
             <div class="about-meta-row">
               <dt>权限与写入</dt>
-              <dd>严格遵循禅道 ACL；提需与拆解由本地 Agent 预览确认执行</dd>
+              <dd>
+                仅显示本人获准使用的功能。提需与拆解可在工作台预览并确认。
+              </dd>
             </div>
           </dl>
         </div>

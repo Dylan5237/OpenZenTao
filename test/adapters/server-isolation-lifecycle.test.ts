@@ -296,9 +296,15 @@ it.each(["cached", "default"])(
 );
 
 it("SRV-ISO-03 query_stories 在途时上游撤销 ACL，迟到报表不返回也不留给缓存读取", async () => {
-  const client = browser(await fixture.start());
+  const server = await fixture.start();
+  const client = browser(server);
+  const observer = browser(server);
   await login(client);
+  await login(observer);
   const upstream = fixture.upstream();
+  const [clientToken, observerToken] = upstream.tokens();
+  expect(observerToken).toBeTypeOf("string");
+  expect(observerToken).not.toBe(clientToken);
   const { initialTitle } = upstream.instances.instanceA;
   const slow = upstream.pauseNextDetail();
   const pending = client.call(report);
@@ -311,10 +317,18 @@ it("SRV-ISO-03 query_stories 在途时上游撤销 ACL，迟到报表不返回�
     ]);
     upstream.fail("instanceA", "alice", reportPath, 403);
     const before = upstream.requests.length;
-    // 改用显式产品筛选，让另一条报表请求实际观察到同一上游端点的拒绝。
-    await client.call({ ...report, input: { product: "29", limit: 1 } });
+    // 用本人第二个会话观察拒绝，避免在暂停请求持有的 Token 队列中等待。
+    const observed = await observer.call({
+      ...report,
+      input: { product: "29", limit: 1 },
+    });
+    expect(JSON.stringify(observed.body)).not.toContain(initialTitle);
     expect(upstream.requests.slice(before)).toContainEqual(
-      expect.objectContaining({ account: "alice", path: reportPath }),
+      expect.objectContaining({
+        account: "alice",
+        path: reportPath,
+        token: observerToken,
+      }),
     );
   } finally {
     slow.release();
@@ -394,6 +408,16 @@ it("Gate A 禅道外部编辑能发生，确认时重新核对预览目标", asy
   expect(stale.status).toBe(409);
   expect(stale.body).toMatchObject({ code: "PLAN_STALE" });
   expect(upstream.writes()).toEqual([]);
+});
+
+it("SRV-LIFE-01 今日工作可独立检查更新，未知页面仍然拒绝", async () => {
+  const client = browser(await fixture.start());
+  await login(client);
+  const probe = (section: string) =>
+    client.send("/api/updates", { role: "RM", section });
+  expect((await probe("home")).status).toBe(200);
+  expect((await probe("workbench")).status).toBe(200);
+  expect((await probe("unknown")).status).toBe(400);
 });
 
 it("SRV-LIFE-01 8 小时空闲期限不被后台更新探测延长", async () => {
@@ -539,8 +563,16 @@ it.each([
     expect((await client.call(detail)).status).toBe(200);
 
     upstream.fail("instanceA", "alice", storyPath, 401);
-    upstream.fail("instanceA", "alice", viewerPath, fault);
+    // 先放行集中端的身份前置核验。对象返回 401 后的复核只发一次。
+    upstream.fail("instanceA", "alice", viewerPath, fault, 1);
+    const start = upstream.requests.length;
     const rejected = await client.call(detail);
+    expect(
+      upstream.requests
+        .slice(start)
+        .map(({ path }) => path)
+        .filter((path) => path === viewerPath || path === storyPath),
+    ).toEqual([viewerPath, storyPath, viewerPath]);
     expect(rejected.status).toBe(503);
     expect(rejected.body).toMatchObject({ code, retryable: true });
     expect(JSON.stringify(rejected.body)).not.toContain(initialTitle);
@@ -565,8 +597,15 @@ it("SRV-LIFE-02 复核 /user 也 401 时撤销受影响会话，不自动重登"
   const { initialTitle, story } = upstream.instances.instanceA;
   expectReport(await alice.call(report), initialTitle);
   upstream.fail("instanceA", "alice", reportPath, 401);
-  upstream.fail("instanceA", "alice", viewerPath, 401);
+  upstream.fail("instanceA", "alice", viewerPath, 401, 1);
+  const start = upstream.requests.length;
   const expired = await alice.call({ ...report, readMode: "sync" });
+  expect(
+    upstream.requests
+      .slice(start)
+      .map(({ path }) => path)
+      .filter((path) => path === viewerPath || path === reportPath),
+  ).toEqual([viewerPath, reportPath, viewerPath]);
   expect(expired.status).toBe(401);
   expect(expired.body).toMatchObject({ code: "AUTH_FAILED" });
   expect(JSON.stringify(expired.body)).not.toContain(initialTitle);

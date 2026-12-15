@@ -30,7 +30,7 @@ const explanations = {
   unknown: "无法确认接口处理结果，禁止自动重发。",
   cancelled: "该条发送已取消。",
 };
-const scenarios = {
+export const scenarios = {
   task_due_soon: "任务即将到期",
   task_due_today: "任务今日到期",
   task_overdue: "任务已逾期",

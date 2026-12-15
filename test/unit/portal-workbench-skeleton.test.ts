@@ -261,7 +261,9 @@ describe("WEB-03 工作台按角色与档位加载", () => {
         nodes(scene, "hybrid-filter-bar").map(
           (bar) => nodes(bar, "hybrid-select").length,
         ),
-      ).toEqual(mode === "hybrid" ? role.fields : []);
+      ).toEqual(mode === "hybrid" ? role.fields : id === "FB" ? [0] : []);
+      if (id === "FB" && mode === "meridian")
+        expect(first(scene, "hybrid-input").tag).toBe("span");
       if (id === "QA" || id === "PM")
         expect(nodes(scene, "gate-hero")).toHaveLength(1);
       if (id === "PM") expect(nodes(scene, "l3-dist-wrap")).toHaveLength(1);
@@ -274,6 +276,8 @@ describe("WEB-03 工作台按角色与档位加载", () => {
     expect(nodes(root, "fb-quick-bar")[0]).toBe(feedbackForm);
     expect(body.children).not.toContain(scene);
     expect(body.getAttribute("aria-busy")).toBeNull();
+    if (id === "FB" && mode === "meridian")
+      expect(first(body, "hybrid-input").tag).toBe("input");
     expect(
       nodes(body, mode === "zentao" ? "zt-table" : "vp-card"),
     ).toHaveLength(mode === "zentao" ? 1 : role.panels);

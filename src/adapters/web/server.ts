@@ -6,7 +6,10 @@ import {
   type ServerResponse,
 } from "node:http";
 import { z } from "zod";
-import { portalMonthSchema } from "../../services/portal.ts";
+import {
+  portalMonthSchema,
+  portalUpdateRequest,
+} from "../../services/portal.ts";
 import { projectToolError } from "../../services/workbench.ts";
 import type { PortalReadMode } from "../../services/portal-snapshots.ts";
 
@@ -81,16 +84,6 @@ const action = z.strictObject({
   readMode: z.enum(["default", "cached", "sync"]).optional(),
   month: portalMonthSchema.optional(),
 });
-const updateRequest = z.strictObject({
-  role: z.string().min(1).max(16),
-  section: z
-    .enum(["workbench", "intake", "stories", "schedule", "release-risks"])
-    .optional(),
-  acknowledge: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
-});
 const empty = z.strictObject({});
 const assets = new Map<string, readonly [string, string]>([
   ["/", ["index.html", "text/html"]],
@@ -108,6 +101,10 @@ const assets = new Map<string, readonly [string, string]>([
     "management-skeleton",
     "meridian-home-native",
     "meridian-home-controls",
+    "plan-members",
+    "personal-home",
+    "workbench-feedback",
+    "neon-today",
     "daily-pages",
     "management-pages",
     "workbench-page",
@@ -136,6 +133,9 @@ const assets = new Map<string, readonly [string, string]>([
     "workbench-page",
     "task-deadline",
     "notification-admin",
+    "neon",
+    "workbench-feedback",
+    "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
     [name + ".css", "text/css"],
@@ -390,7 +390,7 @@ export async function startPortal({
       const body = await json(req);
       if (session !== active) return ended();
       if (path === "/api/updates") {
-        const fields = updateRequest.safeParse(body);
+        const fields = portalUpdateRequest.safeParse(body);
         if (!fields.success || !active.connection.checkUpdates)
           return failure(res, 400, "INVALID_INPUT", "同步检查参数不合法。");
         return respond(

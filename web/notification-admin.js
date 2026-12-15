@@ -14,6 +14,70 @@ const pages = new Map([
   ["notify-bugs", renderBugsPage],
   ["notify-records", renderRecordsPage],
 ]);
+const groups = [
+  [
+    "规则与卡片预览",
+    ["notify-policy", "任务与事件"],
+    ["notify-bugs", "Bug 通知"],
+  ],
+  [
+    "人员与产品范围",
+    ["notify-people", "人员与授权"],
+    ["notify-scopes", "试点产品与主管范围"],
+  ],
+  [
+    "模拟试跑与结果",
+    ["notify-overview", "试跑与运行概览"],
+    ["notify-records", "通知记录"],
+  ],
+];
+
+function navigation(ctx) {
+  const active =
+    groups.find(([, a, b]) => [a[0], b[0]].includes(ctx.pageId)) ?? groups[0];
+  const link = (id, label, selected) =>
+    el(
+      "button",
+      {
+        type: "button",
+        "aria-current": selected ? "page" : null,
+        onclick: () => {
+          if (id !== ctx.pageId) ctx.navigatePage(id);
+        },
+      },
+      label,
+    );
+  return el(
+    "header",
+    { class: "na-management" },
+    el(
+      "div",
+      { class: "na-head" },
+      el("h1", null, "通知管理"),
+      ctx.helpers.openPersonalPreview
+        ? el(
+            "button",
+            {
+              type: "button",
+              class: "btn-secondary",
+              onclick: () => ctx.helpers.openPersonalPreview(),
+            },
+            "我的企微提醒",
+          )
+        : null,
+    ),
+    el(
+      "nav",
+      { class: "na-groups", "aria-label": "通知管理分组" },
+      groups.map((group) => link(group[1][0], group[0], group === active)),
+    ),
+    el(
+      "nav",
+      { class: "na-subpages", "aria-label": active[0] },
+      active.slice(1).map(([id, label]) => link(id, label, id === ctx.pageId)),
+    ),
+  );
+}
 const mounts = new WeakMap();
 
 function sidebarBadges(state, catalog) {
@@ -55,6 +119,7 @@ export async function renderNotificationAdminPage(
   const current = () => mounts.get(container) === mount && scope.current();
   let state;
   let catalog;
+  let unifiedPeople = false;
   let loads = 0;
   const ctx = {
     scope,
@@ -68,8 +133,19 @@ export async function renderNotificationAdminPage(
     get catalog() {
       return catalog;
     },
+    get unifiedPeople() {
+      return unifiedPeople;
+    },
     async request(action, body) {
       if (!current()) throw new Error("通知管理页面已切换。");
+      if (
+        unifiedPeople &&
+        ["people/roles", "people/roles/save"].includes(action)
+      ) {
+        if (state.canManagePeople !== true)
+          throw new Error("当前账号无权维护人员授权。");
+        return scope.requestRoles(action.slice("people/".length), body);
+      }
       return body === undefined
         ? scope.request(action)
         : scope.request(action, body);
@@ -96,22 +172,52 @@ export async function renderNotificationAdminPage(
   async function refresh({ render: redraw = true } = {}) {
     if (!current()) return;
     const load = ++loads;
-    const [nextState, nextCatalog] = await Promise.all([
-      scope.request("state"),
-      scope.request("catalog"),
-    ]);
+    let directory;
+    if (pageId === "notify-people" && scope.peopleDirectory) {
+      try {
+        directory = await scope.peopleDirectory();
+      } catch (error) {
+        if (error?.status !== 404 || error.code !== "NOT_FOUND") throw error;
+        if (scope.canManageNotifications !== true)
+          throw new Error("此 Server 版本尚未开放独立人员管理入口。");
+      }
+    }
     if (!current() || load !== loads) return;
-    state = nextState;
+    const canManageNotifications = directory
+      ? directory.canManageNotifications === true &&
+        scope.canManageNotifications === true
+      : true;
+    const [nextState, nextCatalog] = canManageNotifications
+      ? await Promise.all([scope.request("state"), scope.request("catalog")])
+      : [{}, {}];
+    if (!current() || load !== loads) return;
+    unifiedPeople = Boolean(directory);
+    state = directory
+      ? { ...nextState, ...directory, canManageNotifications }
+      : nextState;
     catalog = nextCatalog;
-    helpers?.updateNotifyBadges?.(sidebarBadges(state, catalog));
-    if (redraw && current()) await render(container, ctx);
+    if (canManageNotifications)
+      helpers?.updateNotifyBadges?.(sidebarBadges(state, catalog));
+    if (redraw && current()) {
+      if (canManageNotifications) {
+        const body = el("div", { class: "na-management-body" });
+        container.replaceChildren(navigation(ctx), body);
+        await render(body, ctx);
+      } else await render(container, ctx);
+    }
     return { state, catalog };
   }
 
   async function mountPage() {
     if (!current()) return;
     container.replaceChildren(
-      el("p", { class: "na-muted", role: "status" }, "正在读取通知管理配置…"),
+      el(
+        "p",
+        { class: "na-muted", role: "status" },
+        pageId === "notify-people"
+          ? "正在读取人员与授权…"
+          : "正在读取通知管理配置…",
+      ),
     );
     try {
       await refresh();

@@ -13,6 +13,8 @@ export const tokenPath = "/api.php/v1/tokens";
 export const storyPath = "/api.php/v1/stories/101";
 export const reportPath = "/api.php/v1/products/29/stories";
 export const assignmentPath = storyPath + "/assign";
+const secondStoryPath = "/api.php/v1/stories/102";
+const secondAssignmentPath = secondStoryPath + "/assign";
 export const report = { role: "RM", tool: "query_stories", input: {} };
 export const detail = {
   role: "RM",
@@ -73,7 +75,8 @@ function fakeInstance(id: InstanceId) {
     openedDate: "2026-11-25 09:00:00",
     spec: `<h3>本次实现范围</h3><p>${initialTitle}</p>`,
   };
-  return { baseUrl, initialTitle, people, story };
+  const secondStory = { ...story, id: 102 };
+  return { baseUrl, initialTitle, people, story, secondStory };
 }
 
 function fakeZentao() {
@@ -93,15 +96,18 @@ function fakeZentao() {
     account: Account;
   }[] = [];
   const faults = new Map<string, number | "network" | "timeout">();
+  const passBeforeFault = new Map<string, number>();
   const unexpected: string[] = [];
-  let wrongViewer = false;
+  let wrongViewer: boolean | number = false;
   let redirectViewer = false;
   let malformedToken = false;
   let rejectAssignment = false;
+  let hideAssignmentReadback = false;
   let serial = 0;
   let nextPause:
     | {
         path: string;
+        skip: number;
         started: () => void;
         release: Promise<void>;
       }
@@ -110,6 +116,35 @@ function fakeZentao() {
   function rejectRequest(path: string): never {
     unexpected.push(path);
     throw new Error("离线夹具收到未登记请求。");
+  }
+
+  async function pauseResponse(
+    path: string,
+    result: Response,
+  ): Promise<Response> {
+    const pause = nextPause;
+    if (pause?.path === path) {
+      if (pause.skip > 0) {
+        pause.skip--;
+        return result;
+      }
+      nextPause = undefined;
+      pause.started();
+      await pause.release;
+    }
+    return result;
+  }
+
+  function pauseNext(path: string, skip = 0) {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    nextPause = {
+      path,
+      skip,
+      started: started.resolve,
+      release: release.promise,
+    };
+    return { started: started.promise, release: release.resolve };
   }
 
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
@@ -171,7 +206,10 @@ function fakeZentao() {
         headers: { Location: "https://unregistered.invalid/redirect" },
       });
     }
-    const fault = faults.get(`${instanceId}:${account}:${path}`);
+    const faultKey = `${instanceId}:${account}:${path}`;
+    const remaining = passBeforeFault.get(faultKey) ?? 0;
+    if (remaining > 0) passBeforeFault.set(faultKey, remaining - 1);
+    const fault = remaining > 0 ? undefined : faults.get(faultKey);
     if (fault === "network") throw new TypeError("Fixture network failure");
     if (fault === "timeout") {
       const { signal } = init ?? {};
@@ -189,7 +227,10 @@ function fakeZentao() {
         { status: fault },
       );
 
-    if (method === "POST" && path === assignmentPath) {
+    if (
+      method === "POST" &&
+      (path === assignmentPath || path === secondAssignmentPath)
+    ) {
       const body: unknown = JSON.parse(String(init?.body));
       if (
         typeof body !== "object" ||
@@ -203,24 +244,39 @@ function fakeZentao() {
           { result: "fail", message: "没有创建需求的权限" },
           { status: 200 },
         );
-      instance.story.assignedTo = body.assignedTo;
-      return Response.json({ id: 101 }, { status: 200 });
+      const target =
+        path === assignmentPath ? instance.story : instance.secondStory;
+      target.assignedTo = body.assignedTo;
+      if (hideAssignmentReadback)
+        faults.set(
+          `${instanceId}:${account}:/api.php/v1/stories/${target.id}`,
+          "network",
+        );
+      return pauseResponse(
+        path,
+        Response.json({ id: target.id }, { status: 200 }),
+      );
     }
     if (method !== "GET") return rejectRequest(method + " " + path);
 
     switch (path) {
       case viewerPath:
-        return Response.json({
-          profile: {
-            ...instance.people.find((person) =>
-              wrongViewer
-                ? person.account !== account
-                : person.account === account,
-            ),
-            password: "synthetic-upstream-password-hash",
-            users: { privateAccount: "synthetic-upstream-directory-value" },
-          },
-        });
+        return pauseResponse(
+          path,
+          Response.json({
+            profile: {
+              ...instance.people.find((person) =>
+                wrongViewer === true ||
+                (typeof wrongViewer === "number" &&
+                  token?.endsWith("-" + wrongViewer))
+                  ? person.account !== account
+                  : person.account === account,
+              ),
+              password: "synthetic-upstream-password-hash",
+              users: { privateAccount: "synthetic-upstream-directory-value" },
+            },
+          }),
+        );
       case "/api.php/v2/users":
         return Response.json({ users: instance.people, total: 2 });
       case "/api.php/v1/products":
@@ -240,34 +296,52 @@ function fakeZentao() {
           { stories: [instance.story], total: 1 },
           { status: 201 },
         );
-        const pause = nextPause;
-        if (pause?.path === path) {
-          nextPause = undefined;
-          pause.started();
-          await pause.release;
-        }
-        return result;
+        return pauseResponse(path, result);
       }
-      case storyPath: {
-        const result = Response.json(instance.story);
-        const pause = nextPause;
-        if (pause?.path === path) {
-          nextPause = undefined;
-          pause.started();
-          await pause.release;
-        }
-        return result;
-      }
+      case "/api.php/v1/products/29/plans":
+        return Response.json({
+          plans: [
+            {
+              id: 12,
+              product: 29,
+              parent: 10,
+              title: "本月计划",
+              status: "wait",
+              begin: "2026-11-01",
+              end: "2026-11-30",
+              deleted: false,
+            },
+          ],
+        });
+      case "/api.php/v2/productplan/view":
+        return Response.json({
+          plan: { id: 12, product: 29, deleted: false },
+          planStories: [instance.story],
+        });
+      case storyPath:
+      case secondStoryPath:
+        return pauseResponse(
+          path,
+          Response.json(
+            path === storyPath ? instance.story : instance.secondStory,
+          ),
+        );
+      case "/api.php/v1/products/30/bugs":
       case "/api.php/v1/products/29/bugs":
         return Response.json({ bugs: [], total: 0 });
+      case "/api.php/v1/executions":
+        return Response.json({ executions: [], total: 0 });
       case "/api.php/v2/my/contribute":
       case "/api.php/v2/my/work":
-        return Response.json({
-          stories: [],
-          tasks: [],
-          pager: { recTotal: 0 },
-          todoCount: {},
-        });
+        return pauseResponse(
+          path,
+          Response.json({
+            stories: [],
+            tasks: [],
+            pager: { recTotal: 0 },
+            todoCount: {},
+          }),
+        );
       default:
         return rejectRequest(path);
     }
@@ -279,9 +353,12 @@ function fakeZentao() {
     requests,
     unexpected,
     tokens: () => [...sessions.keys()],
-    writes: () => requests.filter(({ path }) => path === assignmentPath),
-    mismatchViewer: () => {
-      wrongViewer = true;
+    writes: () =>
+      requests.filter(
+        ({ path }) => path === assignmentPath || path === secondAssignmentPath,
+      ),
+    mismatchViewer: (issuedIndex?: number) => {
+      wrongViewer = issuedIndex ?? true;
     },
     redirectViewer: () => {
       redirectViewer = true;
@@ -292,26 +369,25 @@ function fakeZentao() {
     rejectAssignment: () => {
       rejectAssignment = true;
     },
+    hideAssignmentReadback: () => {
+      hideAssignmentReadback = true;
+    },
     fail(
       instanceId: InstanceId,
       account: Account,
       path: string,
       status?: number | "network" | "timeout",
+      skip = 0,
     ) {
       const key = `${instanceId}:${account}:${path}`;
+      passBeforeFault.set(key, skip);
       if (status === undefined) faults.delete(key);
       else faults.set(key, status);
     },
-    pauseNextDetail() {
-      const started = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      nextPause = {
-        path: storyPath,
-        started: started.resolve,
-        release: release.promise,
-      };
-      return { started: started.promise, release: release.resolve };
-    },
+    pauseNextDetail: () => pauseNext(storyPath),
+    pauseNext,
+    pauseSecondStoryDetail: (skip: number) => pauseNext(secondStoryPath, skip),
+    pauseNextAssignment: () => pauseNext(assignmentPath),
   };
 }
 
@@ -358,6 +434,7 @@ export function useServerFixture() {
   return {
     root: () => root,
     upstream: () => upstream,
+    clock: () => now,
     teamPath: (id: InstanceId) => join(root, id + ".json"),
     advance: (ms: number) => {
       now += ms;

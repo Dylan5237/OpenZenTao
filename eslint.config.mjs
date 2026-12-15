@@ -374,6 +374,38 @@ export default [
   { ignores: ["dist/**", "coverage/**"] },
   ...tseslint.configs.recommended,
   {
+    // 浏览器直接运行这些 JS 文件，tsc 不会发现已删除的界面控件仍被引用。
+    files: ["web/**/*.js"],
+    languageOptions: {
+      globals: {
+        AbortController: "readonly",
+        Blob: "readonly",
+        BroadcastChannel: "readonly",
+        Event: "readonly",
+        FormData: "readonly",
+        Node: "readonly",
+        TextEncoder: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        clearInterval: "readonly",
+        clearTimeout: "readonly",
+        crypto: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        history: "readonly",
+        localStorage: "readonly",
+        location: "readonly",
+        navigator: "readonly",
+        sessionStorage: "readonly",
+        setInterval: "readonly",
+        setTimeout: "readonly",
+        structuredClone: "readonly",
+        window: "readonly",
+      },
+    },
+    rules: { "no-undef": "error" },
+  },
+  {
     files: ["src/**/*.ts", "scripts/**/*.ts"],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: basePath },
@@ -484,7 +516,11 @@ export default [
     },
   },
   {
-    files: ["src/adapters/web/server.ts", "src/adapters/server/http.ts"],
+    files: [
+      "src/adapters/web/server.ts",
+      "src/adapters/server/http.ts",
+      "src/adapters/colleague/server.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -513,7 +549,20 @@ export default [
     },
   },
   {
-    files: ["src/services/credential-file-access.ts"],
+    // 仅允许两个内网工作台客户端使用 fetch。禅道与企微请求仍经 api/internal。
+    files: [
+      "src/adapters/mcp/central-client.ts",
+      "src/adapters/colleague/client.ts",
+    ],
+    rules: {
+      "no-restricted-globals": restrictedGlobals(nonFetchNetworkGlobals),
+    },
+  },
+  {
+    files: [
+      "src/services/credential-file-access.ts",
+      "src/adapters/setup/command.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -538,7 +587,7 @@ export default [
     },
   },
   {
-    files: ["src/adapters/setup/command.ts"],
+    files: ["src/adapters/web/open-local-page.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -548,7 +597,7 @@ export default [
             "node:process",
             {
               name: "node:child_process",
-              allowImportNames: ["execFile", "spawn"],
+              allowImportNames: ["spawn"],
             },
           ],
           patterns: [

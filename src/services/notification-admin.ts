@@ -28,6 +28,7 @@ import {
 } from "../core/store/notification-admin-config-store.ts";
 import type { RecipientGrantStore } from "../core/store/recipient-grant-store.ts";
 import { isWecomOnlyPrincipalKey } from "../core/principal.ts";
+import { buildPeopleDirectory } from "./people-directory.ts";
 import {
   deadlineChangeRequestId,
   deadlineReviewInput,
@@ -91,6 +92,8 @@ export const notificationAdminActions = [
   "simulate",
   "collector/rotate",
   "collector/revoke",
+  "people/roles",
+  "people/roles/save",
 ] as const;
 export type NotificationAdminAction = (typeof notificationAdminActions)[number];
 const text = z.string().trim().min(1).max(128);
@@ -193,6 +196,9 @@ interface AdminContext {
   readonly wecomChannelConfigured: boolean;
   readonly readWecomDirectory?: () => Promise<WecomDirectorySyncResult>;
   readonly workbenchUrl?: string;
+  readonly previewRecipients: (
+    evidence: NotificationEvidence,
+  ) => ReadonlyMap<string, TaskDeadlineScope> | undefined;
   readonly readDirectory: () => Promise<readonly RecipientDirectoryEntry[]>;
   readonly evidence: (
     fresh: boolean,
@@ -211,6 +217,7 @@ interface AdminContext {
 
 export function createNotificationAdmin(options: {
   readonly admins: readonly string[];
+  readonly peopleAdmins: readonly string[];
   readonly settings: NotificationAdminConfigStore;
   readonly grants: RecipientGrantStore;
   readonly authorization: ReturnType<typeof createRecipientAuthorization>;
@@ -219,7 +226,10 @@ export function createNotificationAdmin(options: {
   const { settings, grants, hub, authorization } = options;
   return async (
     context: AdminContext,
-    action: NotificationAdminAction,
+    action: Exclude<
+      NotificationAdminAction,
+      "people/roles" | "people/roles/save"
+    >,
     body: unknown,
   ) => {
     const { scope } = context;
@@ -383,6 +393,7 @@ export function createNotificationAdmin(options: {
         return {
           instanceId,
           capabilities: available,
+          canManagePeople: options.peopleAdmins.includes(account),
           collector: context.collector?.status() ?? {
             state: "unconfigured",
             scope: { products: [], projects: [] },
@@ -390,6 +401,7 @@ export function createNotificationAdmin(options: {
           recentCollectorEvents: context.recentCollectorEvents,
           gaps: context.recentGaps,
           grants: grants.list(instanceId),
+          people: buildPeopleDirectory(scope.team, grants.list(instanceId)),
           managerScopes: settings.listManagerScopes(instanceId),
           pilotScope: settings.getPilotScope(instanceId),
           policy,
@@ -731,31 +743,38 @@ export function createNotificationAdmin(options: {
           settings.saveTaskPolicy(instanceId, account, policy);
           return { saved: true, conflicts };
         }
+        // 冲突校验覆盖所有成员。卡片则沿用试跑的成员、试点和授权产品交集。
+        const recipients = evidence && context.previewRecipients(evidence);
         const members = evidence?.members ?? [];
         const tasksById = new Map(
           evidence?.inventory.tasks.map((task) => [task.id, task]),
         );
         const people = summarizeTaskPolicyForMembers(policy, members).map(
           ({ account, schedule, ...summary }) => {
+            const recipient = recipients?.get(account);
             const personMembers = members.filter(
               (row) => row.account === account,
             );
-            const tasks = [
-              ...new Set(personMembers.map(({ taskId }) => taskId)),
-            ].flatMap((id) => {
-              const task = id === undefined ? undefined : tasksById.get(id);
-              return task ? [task] : [];
-            });
+            const tasks =
+              recipient?.inventory?.tasks ??
+              [...new Set(personMembers.map(({ taskId }) => taskId))].flatMap(
+                (id) => {
+                  const task = id === undefined ? undefined : tasksById.get(id);
+                  return task ? [task] : [];
+                },
+              );
             const preview =
               schedule &&
+              (!recipients || recipient) &&
               previewTaskDigest(
                 {
                   ...scope,
                   account,
-                  membership: personMembers[0],
+                  membership: recipient?.membership ?? personMembers[0],
                   notificationPolicy: policy,
                 },
-                tasks,
+                // 派发和个人预览按任务编号排序。卡片只展示前三条，不能用采集顺序截断。
+                [...tasks].sort((a, b) => a.id - b.id),
                 context.workbenchUrl,
               );
             return {

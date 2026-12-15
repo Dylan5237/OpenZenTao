@@ -11,7 +11,11 @@ const { renderReleaseRisks, renderSchedule } = (await import(
 const reviewModule = "../../web/review-page.js";
 const { sectionsFor, renderReview, renderGuide, renderShortcuts } =
   (await import(reviewModule)) as {
-    sectionsFor: (role: { id: string; actions: string[] }) => {
+    sectionsFor: (
+      role: { id: string; actions: string[] },
+      serverReadOnly?: boolean,
+      serverMode?: boolean,
+    ) => {
       id: string;
       enabled: boolean;
       readOnly: boolean;
@@ -324,9 +328,10 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     expect(root.textContent).toContain("逾期任务");
     expect(root.textContent).toContain("未排期任务");
     expect(root.textContent).toContain("12-17 ~ 12-23");
+    expect(root.textContent).not.toContain("月度待研发与批量拆解");
     expect(
-      root.button("月度待研发与批量拆解").attributes.get("aria-pressed"),
-    ).toBe("false");
+      root.button("月度排期与人选试算").attributes.get("aria-pressed"),
+    ).toBe("true");
     root.get((node) => node.name === "estimateHours").value = "5.5";
     root.get((node) => node.name === "deadline").value = "2026-12-04";
     root
@@ -402,7 +407,7 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     });
   });
 
-  it("空版本保持待查询，QA 风险页显示真实缺口及其他视图的权限说明", async () => {
+  it("FB-006 空版本保持待查询，QA 风险页保留真实缺口并隐藏无权标签", async () => {
     const pm = new ElementStub("main");
     const pmCtx = context("PM", ["get_plan_progress"], () => {
       throw new Error("空版本不应调用查询");
@@ -428,11 +433,8 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     });
     expect(qa.textContent).toContain("无法确认全量风险");
     expect(qa.textContent).not.toContain("模拟");
-    qa.button("版本发布门禁").emit("click");
-    expect(qa.textContent).toContain("当前职责没有发布门禁读取权限");
-    qa.button("L3 计划与承诺").emit("click");
-    expect(qa.textContent).toContain(
-      "L3 月度计划与承诺由产品管理和项目管理查询",
+    expect(qa.textContent).not.toMatch(
+      /版本发布门禁|L3 计划与承诺|没有发布门禁读取权限/u,
     );
     expect(qaCtx.call).toHaveBeenCalledTimes(1);
   });
@@ -464,8 +466,7 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     await vi.waitFor(() => expect(root.textContent).toContain("门禁待核实"));
     expect(root.textContent).toContain("产品缺陷读取超时");
     expect(root.textContent).not.toContain("绿灯通过");
-    expect(root.button("仅产品管理可批准例外").disabled).toBe(true);
-    expect(root.textContent).toContain("L3 计划与承诺");
+    expect(root.textContent).not.toMatch(/仅产品管理可批准例外|L3 计划与承诺/u);
     root.button("风险与卡点").emit("click");
     await vi.waitFor(() =>
       expect(root.textContent).toContain("当前筛选范围暂未发现卡点"),
@@ -544,9 +545,18 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
       ),
     );
     renderReleaseRisks(root, ctx, { tab: "plans" });
+    await vi.waitFor(() => expect(root.textContent).toContain("50%（2 / 4）"));
+    expect(ctx.call).toHaveBeenCalledOnce();
+    expect(ctx.call).toHaveBeenCalledWith("get_plan_progress", {
+      view: "plan",
+      groupBy: "module",
+      includeMembers: true,
+    });
+    root.button("查看月度承诺与迭代").emit("click");
     await vi.waitFor(() =>
       expect(root.textContent).toContain("缺少月初承诺快照"),
     );
+    expect(ctx.call).toHaveBeenCalledTimes(3);
     expect(root.textContent).toContain("50%（2 / 4）");
     expect(root.textContent).toContain("75%（3 / 4）");
     expect(root.textContent).toContain("#29");
@@ -554,10 +564,15 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
 });
 
 describe("v11 评审与说明抽屉", () => {
-  it("业务反馈者只显示两个入口，其余职责按职责标记只读", () => {
+  it("业务反馈者本地保留两个入口，集中模式增加个人待办", () => {
     expect(
       sectionsFor({ id: "FB", actions: ["create_story"] }).map(({ id }) => id),
     ).toEqual(["workbench", "intake"]);
+    expect(
+      sectionsFor({ id: "FB", actions: ["create_story"] }, false, true).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["home", "workbench", "intake"]);
     const dm = sectionsFor({
       id: "DM",
       actions: ["query_stories", "create_story"],
@@ -654,6 +669,11 @@ describe("v11 评审与说明抽屉", () => {
     );
     expect(() => scheduleRoot.button("一键建齐阶段任务")).toThrow();
     expect(() => scheduleRoot.button("挪至下月")).toThrow();
+    expect(scheduleRoot.textContent).toContain("核对接收人和缺少的阶段任务");
+    expect(scheduleRoot.textContent).not.toContain("月度排期与人选试算");
+    expect(scheduleRoot.textContent).not.toMatch(
+      /一站式建齐|一键建齐|仅研发主管|批量拆解|临时指派/u,
+    );
 
     const releaseCtx = {
       ...context("PM", ["get_plan_progress", "set_story_meta"], () =>

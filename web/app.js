@@ -1,14 +1,106 @@
 import { icon } from "./meridian-icons.js";
 import {
   createMeridianShell,
+  managementSectionsFor,
   notificationAdminSections,
+  workGroup,
 } from "./meridian-shell.js";
 import { beginSkeleton, skeletonBlock } from "./skeleton.js";
 import { querySkeleton, roleOptionsSkeleton } from "./portal-skeleton.js";
+import { renderPersonalHome, renderAgenda } from "./personal-home.js";
 import { sectionsFor as prototypeSections } from "./review-page.js";
+import { feedbackEnabled, mountFeedback } from "./workbench-feedback.js";
 
-const sectionsFor = (role, readOnly = false) =>
-  prototypeSections(role, readOnly).filter(({ id }) => id !== "review-board");
+// 入口来自会话中的一项完整授权。禁止将甲职责的功能与乙职责的产品范围拼接。
+const dashboardLabels = {
+  FB: "我的反馈",
+  DS: "设计进展",
+  DM: "团队评审",
+  RD: "研发任务",
+  RM: "研发接收",
+  QA: "测试进展",
+  PM: "产品计划",
+  PJ: "项目进展",
+};
+export function sectionsFor(role, readOnly = false, serverMode = false) {
+  const has = (name) => role.actions.includes(name);
+  return prototypeSections(role, readOnly, serverMode).filter(({ id }) => {
+    switch (id) {
+      case "home":
+        return true;
+      case "workbench":
+        return has("get_my_work");
+      case "intake":
+        return has("create_story");
+      case "stories":
+        return has("query_stories") && has("get_story_progress");
+      case "schedule":
+        return has("get_monthly_dev_queue") || has("get_member_schedule");
+      case "release-risks":
+        return has("get_plan_progress") || has("scan_workflow_risks");
+      default:
+        return false;
+    }
+  });
+}
+
+// 多职责账号只有一个首页。各业务页使用能办理对应事务的职责，原有专属看板按业务名称保留。
+export function accountSections(identity) {
+  const choices = (identity?.roles ?? []).flatMap((role) =>
+    sectionsFor(
+      role,
+      Boolean(identity.readOnly),
+      Boolean(identity.serverMode),
+    ).map((section) => ({ ...section, roleId: role.id, role })),
+  );
+  const result = [];
+  for (const id of [
+    "home",
+    "workbench",
+    "intake",
+    "stories",
+    "schedule",
+    "release-risks",
+  ]) {
+    const available = choices.filter((s) => s.id === id);
+    if (!available.length) continue;
+    if (id === "workbench" && available.length > 1) {
+      for (const section of available)
+        result.push({
+          ...section,
+          id: "workbench:" + section.roleId,
+          view: "workbench",
+          label: dashboardLabels[section.roleId],
+        });
+      continue;
+    }
+    const preference =
+      {
+        home: ["DM", "DS", "RM", "RD", "QA", "PM", "PJ", "FB"],
+        intake: ["DM", "DS", "RD", "FB"],
+        stories: ["DM", "DS", "RM"],
+        schedule: ["RM", "DM", "PJ", "PM", "RD", "QA", "DS"],
+        "release-risks": ["PM", "PJ", "RM"],
+      }[id] ?? [];
+    const candidates =
+      id === "home" &&
+      available.some((s) => s.role.actions.includes("get_my_work"))
+        ? available.filter((s) => s.role.actions.includes("get_my_work"))
+        : available;
+    const section =
+      preference
+        .map((r) => candidates.find((s) => s.roleId === r))
+        .find(Boolean) ?? candidates[0];
+    result.push(id === "home" ? { ...section, label: "首页" } : section);
+    if (
+      id === "home" &&
+      section.roleId !== "FB" &&
+      section.role.actions.includes("get_my_work")
+    )
+      result.push({ ...section, id: "agenda", label: "我的日程" });
+  }
+  return result;
+}
 const notificationSectionIds = new Set(
   notificationAdminSections.map(({ id }) => id),
 );
@@ -297,6 +389,80 @@ export function navigationFor(role, readOnly = false) {
   });
 }
 
+export function aggregatedNavigation(roles, readOnly = false) {
+  const items = roles.flatMap((role) =>
+    navigationFor(role, readOnly).map((item) => ({
+      ...item,
+      roleId: role.id,
+      roleLabel: role.label,
+    })),
+  );
+  const counts = new Map();
+  for (const item of items)
+    counts.set(item.tool, (counts.get(item.tool) ?? 0) + 1);
+  return items.map((item) => ({
+    ...item,
+    shared: (counts.get(item.tool) ?? 0) > 1,
+  }));
+}
+
+// 工作入口按实际办理范围去重，每个入口始终携带完整的单项授权。
+function actionScope(tool, role) {
+  const id = role.id;
+  if (Array.isArray(role.products)) return "产品 #" + role.products.join("、#");
+  switch (tool) {
+    case "get_my_work":
+      return roleHome[id]?.title;
+    case "create_story":
+      return id === "FB" ? "提诉求" : id === "RD" ? "补录需求" : "登记需求";
+    case "get_story_progress":
+    case "query_stories":
+      return id === "FB" ? "我的反馈" : "可见需求";
+    case "get_team_work":
+      return id === "RD" ? "我的未完成任务" : "团队任务";
+    case "get_member_schedule":
+      return ["QA", "RD"].includes(id) ? "我的排期" : "团队排期";
+    case "get_plan_progress":
+      return ["PM", "PJ"].includes(id) ? "计划与交付" : "发布门禁";
+    case "scan_workflow_risks":
+      return ["DM", "DS", "RD", "QA"].includes(id) ? "我的风险" : "团队风险";
+    case "decompose_stories":
+      return id === "RM" ? "研发拆解" : "设计拆解";
+    default:
+      return "可见范围";
+  }
+}
+
+const personalEntryDescriptions = {
+  我的未完成任务: "按需求或迭代查看分配给自己的未完成任务",
+  我的排期: "按周或按日查看自己的计划和工作量",
+  发布门禁: "核对当前可见版本的发布条件和未完成事项",
+  我的风险: "查看与本人有关的逾期、阻塞和待协调事项",
+};
+export function accountNavigation(roles, readOnly = false) {
+  const order = ["DM", "RM", "PM", "PJ", "RD", "QA", "DS", "FB"];
+  const sorted = [...roles].sort(
+    (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
+  );
+  const entries = new Map();
+  for (const item of aggregatedNavigation(sorted, readOnly)) {
+    const role = sorted.find((r) => r.id === item.roleId);
+    const scopeLabel = actionScope(item.tool, role);
+    const key = item.tool + "/" + scopeLabel;
+    if (!entries.has(key)) entries.set(key, { ...item, scopeLabel });
+  }
+  const list = [...entries.values()];
+  return list.map((item) => {
+    const shared = list.some(
+      (other) => other !== item && other.tool === item.tool,
+    );
+    const summary = personalEntryDescriptions[item.scopeLabel];
+    return !shared && summary
+      ? { ...item, shared, label: item.scopeLabel, summary }
+      : { ...item, shared };
+  });
+}
+
 export function initialAction(role) {
   const items = navigationFor(role);
   const preferred = roleHome[role.id]?.view
@@ -312,8 +478,10 @@ function defaults(tool, role) {
       if (role === "FB") return { format: "card" };
       return {};
     case "get_plan_progress":
-      if (role === "QA") return { view: "release" };
+      if (!["PM", "PJ"].includes(role)) return { view: "release" };
       return { view: roleHome[role]?.view ?? "plan" };
+    case "get_team_work":
+      return role === "RD" ? { view: "all_open" } : {};
     case "get_monthly_dev_queue":
       return { includeNotReady: true };
     default:
@@ -330,7 +498,26 @@ function listed(value) {
 
 function readFields(tool, role) {
   return reads[tool].fields.filter(({ name }) => {
-    if (role === "QA" && name === "mine") return false;
+    if (["DM", "DS", "QA", "RD"].includes(role) && name === "mine")
+      return false;
+    if (
+      tool === "get_team_work" &&
+      role === "RD" &&
+      ["team", "members", "view"].includes(name)
+    )
+      return false;
+    if (
+      tool === "get_member_schedule" &&
+      ["RD", "QA"].includes(role) &&
+      [
+        "members",
+        "team",
+        "estimateHours",
+        "earliestStart",
+        "deadline",
+      ].includes(name)
+    )
+      return false;
     return (
       role !== "FB" ||
       tool !== "query_stories" ||
@@ -347,6 +534,8 @@ export function buildReadInput(tool, role, values = {}) {
     !["storyId", "intakeId", "requirementId"].includes(lookup)
   )
     return null;
+  if (tool === "get_plan_progress" && !["PM", "PJ"].includes(role))
+    values = { ...values, view: "release" };
   const selections = { ...input, ...values, lookup };
   for (const field of readFields(tool, role)) {
     const { name, type, min, step, when, required } = field;
@@ -383,7 +572,7 @@ export function buildReadInput(tool, role, values = {}) {
         team,
         module,
         month,
-        mine: role === "QA" ? true : mine,
+        mine: ["QA", "DS", "DM", "RD"].includes(role) ? true : mine,
       }).filter(([, value]) => value !== undefined),
     );
     const ruleList = listed(rules);
@@ -440,24 +629,37 @@ async function requestJson(
   if (launch) headers["X-Bzt-Launch"] = launch;
   if (csrfToken) headers["X-Bzt-Csrf"] = csrfToken;
   if (body !== undefined || json) headers["Content-Type"] = "application/json";
-  const response = await send(url, {
+  // 确认和改期可能已经在禅道生效。断网或网关返回非 JSON 时不能建议再次提交。
+  const lostResponse =
+    body?.tool === "confirm_operation"
+      ? "未收到执行结果。请先按原操作编号查询回执，不要重复提交。"
+      : url === "/api/tasks/deadline-adjust"
+        ? "未收到改期结果。请先核对原任务的截止日期和调整记录，不要重复提交。"
+        : "未能连接工作台，请检查网络连接后重试。";
+  const options = {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
+    // 仅保留同源校验所需的来源，避免发送业务路径和查询参数。
+    ...(url === "/api/workbench-feedback" && { referrerPolicy: "origin" }),
     cache: "no-store",
     headers,
     signal,
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  };
+  let response;
+  try {
+    response = await send(url, options);
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof TypeError)) throw error;
+    throw new Error(lostResponse);
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok || data === null) {
-    throw Object.assign(
-      new Error(data?.message || "本地服务未返回可用结果，请重试。"),
-      {
-        status: response.status,
-        code: data?.code,
-        details: data?.details,
-      },
-    );
+    throw Object.assign(new Error(data?.message || lostResponse), {
+      status: response.status,
+      code: data?.code,
+      details: data?.details,
+    });
   }
   return data;
 }
@@ -510,6 +712,15 @@ export function clearDeadlineLocation(location, history) {
   return changed;
 }
 
+export function clearNotificationPreviewLocation(location, history) {
+  const url = new URL(location.href);
+  if (url.hash === "#notifications-preview") url.hash = "";
+  if (url.searchParams.get("view") === "notifications-preview")
+    url.searchParams.delete("view");
+  if (url.href !== location.href && history?.replaceState)
+    history.replaceState(history.state, "", url.href);
+}
+
 export function aboutModeText(identity) {
   if (identity.readOnly) return "集中只读工作台";
   if (identity.instanceId) return "团队集中工作台";
@@ -519,7 +730,7 @@ export function aboutModeText(identity) {
 export function loginModeNoteText(info, canSetBaseUrl, needsBaseUrl) {
   if (Array.isArray(info?.instances)) {
     return info.readOnly
-      ? "当前为团队集中只读工作台；提需、拆解与流转请在本地 Agent 或禅道完成。"
+      ? "查看个人待办和协作进度，也可以在本页起草需求。工作台只读，正式操作请在禅道按本人权限办理。"
       : "当前为团队集中工作台，请使用本人禅道账号登录。";
   }
   if (canSetBaseUrl || !needsBaseUrl) {
@@ -574,10 +785,16 @@ export function createPortalSession(send = fetch) {
 
   function setIdentity(next, preferred) {
     identity = next;
+    const retained =
+      identity.account === preferred?.account &&
+      (identity.instanceId ?? "") === (preferred?.instanceId ?? "")
+        ? identity.roles.find(({ id }) => id === preferred.role)
+        : undefined;
     role =
-      (identity.account === preferred?.account &&
-        (identity.instanceId ?? "") === (preferred?.instanceId ?? "") &&
-        identity.roles.find(({ id }) => id === preferred.role)) ||
+      retained ??
+      (identity.serverMode === true
+        ? identity.roles.find(({ id }) => id !== "FB")
+        : undefined) ??
       identity.roles[0];
   }
 
@@ -628,11 +845,28 @@ export function createPortalSession(send = fetch) {
         (next?.instanceId ?? "") === (identity?.instanceId ?? "")
           ? next?.roles.find(({ id }) => id === role?.id)
           : undefined;
+      // 集中工作台展示所有已授予的入口。任一职责、范围或管理权限改变后旧表单均不可继续使用。
       const preserveForm =
         retained &&
-        JSON.stringify(retained.actions) === JSON.stringify(role.actions);
+        JSON.stringify(retained.actions) === JSON.stringify(role.actions) &&
+        (!next.serverMode ||
+          (JSON.stringify(next.roles) === JSON.stringify(identity.roles) &&
+            [
+              "readOnly",
+              "peopleAdmin",
+              "notificationAdmin",
+              "taskDeadlineAdjust",
+              "notificationPreview",
+              "workbenchFeedback",
+              "csrfToken",
+            ].every((key) => next[key] === identity[key])));
       identity = next;
-      role = retained ?? next?.roles[0];
+      role =
+        retained ??
+        (next?.serverMode === true
+          ? next.roles.find(({ id }) => id !== "FB")
+          : undefined) ??
+        next?.roles[0];
       if (preserveForm) return "roles";
       ++version;
       return "workspace";
@@ -671,6 +905,14 @@ export function createPortalSession(send = fetch) {
       ++version;
       setIdentity(next, { account, instanceId, role: role?.id });
     },
+    async submitFeedback(body, signal) {
+      if (!feedbackEnabled(identity)) throw new StalePortalRequest();
+      return requestJson(send, "/api/workbench-feedback", {
+        body,
+        csrfToken: identity.csrfToken,
+        signal,
+      });
+    },
     async logout() {
       const account = identity?.account;
       const csrfToken = identity?.csrfToken;
@@ -689,12 +931,12 @@ export function createPortalSession(send = fetch) {
       role = next;
       return true;
     },
-    scope(signal) {
+    scope(signal, roleOverride) {
       const versionAtOpen = version;
       const accountAtOpen = identity?.account;
       const instanceAtOpen = identity?.instanceId ?? "";
       const csrfAtOpen = identity?.csrfToken;
-      const roleAtOpen = role;
+      const roleAtOpen = roleOverride ?? role;
       const current = () =>
         Boolean(roleAtOpen && version === versionAtOpen && !signal?.aborted);
       function check() {
@@ -702,6 +944,16 @@ export function createPortalSession(send = fetch) {
       }
       return {
         current,
+        async intakeCatalog() {
+          check();
+          const result = await requestJson(send, "/api/intake/catalog", {
+            csrfToken: csrfAtOpen,
+            account: accountAtOpen,
+            signal,
+          });
+          check();
+          return result;
+        },
         async refreshIfRevoked() {
           check();
           const latest = await requestJson(send, "/api/session", { signal });
@@ -715,10 +967,14 @@ export function createPortalSession(send = fetch) {
               code: "AUTH_FAILED",
             });
           }
-          if (latest.roles.some(({ id }) => id === roleAtOpen.id)) return false;
+          if (
+            latest.roles.some(({ id }) => id === roleAtOpen.id) &&
+            (!latest.serverMode ||
+              JSON.stringify(latest.roles) === JSON.stringify(identity.roles))
+          )
+            return false;
           ++version;
-          identity = latest;
-          role = latest.roles[0];
+          setIdentity(latest);
           return true;
         },
         async call(tool, input, readMode, month) {
@@ -770,6 +1026,18 @@ export function createPortalSession(send = fetch) {
     },
     deadlineScope(signal) {
       const initial = identity;
+      const reader =
+        initial?.roles.find(
+          (r) =>
+            r.id !== "FB" &&
+            !Array.isArray(r.products) &&
+            r.actions.includes("get_story_progress"),
+        ) ??
+        initial?.roles.find(
+          (r) =>
+            !Array.isArray(r.products) &&
+            r.actions.includes("get_story_progress"),
+        );
       const current = () =>
         identity === initial &&
         Boolean(initial?.taskDeadlineAdjust) &&
@@ -787,25 +1055,51 @@ export function createPortalSession(send = fetch) {
       return {
         current,
         candidates: () => request("/api/tasks/deadline-candidates"),
+        ...(reader && {
+          context: (taskId) =>
+            request(
+              "/api/tasks/deadline-context?taskId=" +
+                encodeURIComponent(taskId) +
+                "&role=" +
+                encodeURIComponent(reader.id),
+            ),
+        }),
         submit: (body) => request("/api/tasks/deadline-adjust", body),
       };
     },
-    notificationAdminScope(signal) {
+    notificationAdminScope(signal, { people = false } = {}) {
       const initial = identity;
+      const canManageNotifications = initial?.notificationAdmin === true;
+      const canManagePeople = initial?.peopleAdmin === true;
       const current = () =>
         identity === initial &&
-        initial?.notificationAdmin === true &&
+        (canManageNotifications || (people && canManagePeople)) &&
         !signal.aborted;
+      function request(path, body) {
+        if (!current()) throw new Error("管理会话已结束。");
+        return requestJson(send, path, {
+          body,
+          json: true,
+          csrfToken: initial.csrfToken,
+          signal,
+        });
+      }
       return {
         current,
+        canManageNotifications,
+        peopleDirectory:
+          people && initial?.serverMode === true
+            ? () => request("/api/admin/people/directory")
+            : undefined,
+        requestRoles(action, body) {
+          if (!people || !canManagePeople)
+            throw new Error("当前账号无权维护人员授权。");
+          return request("/api/admin/people/" + action, body);
+        },
         request(action, body) {
-          if (!current()) throw new Error("管理会话已结束。");
-          return requestJson(send, "/api/admin/notifications/" + action, {
-            body,
-            json: true,
-            csrfToken: initial.csrfToken,
-            signal,
-          });
+          if (!canManageNotifications)
+            throw new Error("当前账号无权维护通知授权。");
+          return request("/api/admin/notifications/" + action, body);
         },
       };
     },
@@ -818,13 +1112,18 @@ export function createPortalSession(send = fetch) {
       return {
         signal,
         current,
-        notificationAdmin: initial?.notificationAdmin === true,
-        async preview() {
+        notificationAdmin: false,
+        async preview(view = "personal") {
           if (!current()) throw new StalePortalRequest();
-          const result = await requestJson(send, "/api/notifications/preview", {
-            csrfToken: initial.csrfToken,
-            signal,
-          });
+          const result = await requestJson(
+            send,
+            "/api/notifications/preview?view=" +
+              (view === "home" ? "home" : "personal"),
+            {
+              csrfToken: initial.csrfToken,
+              signal,
+            },
+          );
           if (!current()) throw new StalePortalRequest();
           return result;
         },
@@ -847,6 +1146,8 @@ function notice(text, error = false) {
 }
 
 function queryError(tool, error) {
+  if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error.code))
+    return make("p", "当前范围内没有可显示的结果。", "empty-inline");
   const message = notice(
     error.status ? error.message : "查询失败，请检查本机服务后重试。",
     true,
@@ -906,7 +1207,7 @@ function queryForm(tool, role, preset = {}) {
     if (field.options) {
       for (const [value, text] of field.options) {
         if (
-          role === "QA" &&
+          !["PM", "PJ"].includes(role) &&
           tool === "get_plan_progress" &&
           field.name === "view" &&
           value !== "release"
@@ -966,8 +1267,10 @@ function mountPortal(
     renderRead,
     renderWrite,
     renderWorkbench,
-    renderIntake,
     renderStories,
+    renderCoordination,
+    renderIntakeSources,
+    renderLocalDraft,
     renderStoryDrawer,
     renderSchedule,
     renderReleaseRisks,
@@ -992,11 +1295,9 @@ function mountPortal(
   const startup = byId("startup");
   const portal = byId("portal-shell");
   const accountDisplay = byId("session-account");
-  const roleTabs = byId("role-tabs");
   const toolbarDataGroup = byId("toolbar-data-group");
   const notificationPreview = byId("notification-preview-button");
   const notificationAdmin = byId("notification-admin-button");
-  if (notificationPreview) notificationPreview.textContent = "我的通知预览";
   const reportPeriod = byId("report-period");
   const reportMonth = byId("report-month");
   const reportMonthReset = byId("report-month-reset");
@@ -1025,6 +1326,21 @@ function mountPortal(
   let editingRoles = false;
   let pendingLaunch;
   let currentSection = "workbench";
+  let removeFeedback;
+  function clearFeedback() {
+    removeFeedback?.();
+    removeFeedback = undefined;
+  }
+
+  function feedbackPage() {
+    if (currentSection === "notifications-preview") return "我的企微提醒";
+    return (
+      [
+        ...accountSections(session.identity),
+        ...managementSectionsFor(session.identity),
+      ].find(({ id }) => id === currentSection)?.label ?? "工作台"
+    );
+  }
   let currentInitial = {};
   let activeStory;
   let pendingReturnStory;
@@ -1065,8 +1381,8 @@ function mountPortal(
 
   function loadBadges() {
     badgeReads = new AbortController();
-    const ctx = viewContext(badgeReads.signal);
-    badgeTimer = setTimeout(() => void readNavCounts(ctx), 1000);
+    const signal = badgeReads.signal;
+    badgeTimer = setTimeout(() => void readNavCounts(signal), 1000);
   }
 
   function changeMonth(value) {
@@ -1082,9 +1398,10 @@ function mountPortal(
     openSection(currentSection, {
       ...filters,
       ...(tab &&
-        !workspace.querySelector(
-          ".management-tab-body, .daily-story-results",
-        ) && { tab }),
+        (currentSection === "release-risks" ||
+          !workspace.querySelector(
+            ".management-tab-body, .daily-story-results",
+          )) && { tab }),
     });
     loadBadges();
   }
@@ -1096,6 +1413,7 @@ function mountPortal(
     if (toolbarDataGroup)
       toolbarDataGroup.hidden =
         notificationSectionIds.has(currentSection) ||
+        currentSection === "notifications-preview" ||
         (reportPeriod.hidden && syncButton.hidden && updateLabel.hidden);
   }
 
@@ -1133,7 +1451,9 @@ function mountPortal(
     if (document.hidden || !activityScope?.current() || !currentView?.canSync())
       return;
     const scope = activityScope;
-    const section = currentSection;
+    const section = currentSection.startsWith("workbench:")
+      ? "workbench"
+      : currentSection;
     const view = currentView;
     try {
       const next = await scope.checkUpdates(section, acknowledge);
@@ -1209,8 +1529,7 @@ function mountPortal(
   const shell = createMeridianShell({
     byId,
     session,
-    sectionsFor: (role) =>
-      sectionsFor(role, Boolean(session.identity?.readOnly)),
+    sectionsFor: () => accountSections(session.identity),
     openSection,
     openStory,
     openTool,
@@ -1219,11 +1538,28 @@ function mountPortal(
       if (accountPopover) accountPopover.hidden = false;
       accountMenu?.setAttribute("aria-expanded", "true");
     },
-    selectRole: (id) => {
-      if (session.selectRole(id)) showSession();
-    },
     toolsFor: (role, readOnly) => navigationFor(role, readOnly),
-    contextFor: viewContext,
+    allToolsFor: (identity) =>
+      accountNavigation(identity.roles ?? [], Boolean(identity.readOnly)),
+    openRoleTool: (roleId, tool, initial) => {
+      const target = session.identity?.roles.find(({ id }) => id === roleId);
+      if (target) openTool(tool, initial, { role: target });
+    },
+    contextFor: (signal) => {
+      const reader =
+        session.identity?.roles.find(
+          (r) =>
+            r.id !== "FB" &&
+            r.actions.includes("get_story_progress") &&
+            r.actions.includes("query_stories"),
+        ) ??
+        session.identity?.roles.find(
+          (r) =>
+            r.actions.includes("get_story_progress") &&
+            r.actions.includes("query_stories"),
+        );
+      return reader ? viewContext(signal, false, reader) : undefined;
+    },
   });
 
   function openPendingLaunch() {
@@ -1247,13 +1583,13 @@ function mountPortal(
     viewSavedAt = undefined;
     activity = undefined;
     showDataStatus();
+    byId("section-tabs").replaceChildren();
+    byId("section-tabs").hidden = true;
     workspace.replaceChildren();
   }
 
   function showRoleOptions(identity, role) {
-    shell.drawRoles(identity, role);
     shell.drawAccount(identity, role);
-    roleTabs.hidden = !role;
     roleSettings.hidden = !identity.roleSetup || !role;
     reportPeriod.hidden = !role;
     syncToolbarGroup();
@@ -1281,7 +1617,8 @@ function mountPortal(
     }
   }
 
-  function showSession(message = "") {
+  function showSession(message = "", { signedIn = false } = {}) {
+    clearFeedback();
     const { identity, role } = session;
     if (identity) {
       launch = undefined;
@@ -1294,9 +1631,13 @@ function mountPortal(
     portal.hidden = !identity;
     if (notificationPreview)
       notificationPreview.hidden = !identity?.notificationPreview;
-    if (notificationAdmin)
+    const managementSections = managementSectionsFor(identity);
+    if (notificationAdmin) {
       notificationAdmin.hidden =
-        identity?.notificationAdmin !== true || Boolean(role);
+        managementSections.length === 0 || Boolean(role);
+      notificationAdmin.textContent =
+        identity?.notificationAdmin === true ? "通知配置管理" : "人员与授权";
+    }
     loginStatus.textContent = identity ? "" : message;
     sessionStatus.textContent = identity ? message : "";
     sessionStatus.hidden = !sessionStatus.textContent;
@@ -1314,89 +1655,97 @@ function mountPortal(
       periodAccount = nextPeriodKey;
     }
     if (!identity) {
-      openedPreviewLocation = undefined;
       closeAccountMenu();
       accountDisplay.textContent = "";
       if (aboutMode) aboutMode.textContent = "禅道协作工作台";
-      roleTabs.replaceChildren();
       openPendingLaunch();
       return;
     }
     accountDisplay.textContent = "当前账号 · " + identity.account;
+    if (feedbackEnabled(identity)) {
+      removeFeedback = mountFeedback({
+        toolbar: byId("theme-button"),
+        getPage: feedbackPage,
+        submit: session.submitFeedback,
+        expired: () => restore("反馈权限或会话已更新，请核对当前账号。"),
+      });
+    }
     if (aboutMode) {
       aboutMode.textContent = aboutModeText(identity);
     }
     passwordInput.value = "";
     showRoleOptions(identity, role);
     showPeriod();
-    sidebar.hidden = !role;
+    sidebar.hidden = !role && !managementSections.length;
     nav.hidden = !role;
     const requestedAdminSection = notificationSectionFromLocation();
+    const allowedAdminSection = (id) =>
+      managementSections.some((section) => section.id === id);
+    shell.drawSidebar(identity, role);
     if (role) {
-      shell.drawSidebar(identity, role);
-      const saved = readSavedSection();
+      const sections = accountSections(identity);
+      // 主动登录从首页开始。刷新仍可回到原页，通知链接在下面单独处理。
+      const saved =
+        signedIn && identity.serverMode ? undefined : readSavedSection();
       const restored =
         saved?.id &&
-        (notificationSectionIds.has(saved.id) ||
-          sectionsFor(role, Boolean(identity.readOnly)).some(
-            (s) => s.id === saved.id && s.enabled,
-          ))
+        saved.id !== "intake" &&
+        ((saved.id === "notifications-preview" &&
+          identity.notificationPreview) ||
+          allowedAdminSection(saved.id) ||
+          sections.some((s) => s.id === saved.id && s.enabled))
           ? saved
-          : { id: "workbench" };
-      if (requestedAdminSection) openSection(requestedAdminSection);
-      else openSection(restored.id, restored.tab ? { tab: restored.tab } : {});
+          : sections[0];
+      if (allowedAdminSection(requestedAdminSection))
+        openSection(requestedAdminSection);
+      else if (restored)
+        openSection(restored.id, restored.tab ? { tab: restored.tab } : {});
       loadBadges();
-      activityScope = session.scope();
       activityTimer = setInterval(() => void checkActivity(), 5 * 60_000);
-    } else if (requestedAdminSection && identity.notificationAdmin === true) {
-      openSection(requestedAdminSection);
+    } else if (managementSections.length) {
+      openSection(
+        allowedAdminSection(requestedAdminSection)
+          ? requestedAdminSection
+          : identity.notificationAdmin
+            ? "notify-policy"
+            : managementSections[0].id,
+      );
     } else if (identity.roleSetup) {
       showRoleSetup();
     } else {
       showEmpty(
         "当前账号尚未配置职责",
-        "请让团队配置维护者在角色表中加入此账号，保存后退出并重新登录。可用 bzt config-ui 打开配置编辑器。",
+        identity.serverMode
+          ? "请联系团队管理员核对账号和职责，开通后重新登录。"
+          : "请让团队配置维护者在角色表中加入此账号，保存后退出并重新登录。可用 bzt config-ui 打开配置编辑器。",
       );
     }
     openDeadlineFromLocation();
     openPreviewFromLocation();
   }
 
-  let openedPreviewLocation;
   function openPreviewFromLocation() {
     const location = new URL(window.location.href);
     if (
       location.hash !== "#notifications-preview" &&
       location.searchParams.get("view") !== "notifications-preview"
     ) {
-      openedPreviewLocation = undefined;
       return;
     }
-    const identity = session.identity;
-    if (!identity?.notificationPreview) return;
-    const marker = JSON.stringify([
-      identity.instanceId,
-      identity.account,
-      location.href,
-    ]);
-    if (openedPreviewLocation === marker) return;
-    openedPreviewLocation = marker;
+    clearNotificationPreviewLocation(location, window.history);
+    if (!session.identity?.notificationPreview) {
+      shell.toast(
+        "当前工作台未启用通知预览，可在个人待办核对任务。",
+        "warning",
+      );
+      return;
+    }
     openNotificationPreview();
   }
 
   function openNotificationPreview() {
-    if (!session.identity?.notificationPreview) return;
-    openOverlay(
-      "我的通知预览",
-      true,
-      async (content, scope) => {
-        content.classList.add("notification-preview-body");
-        const { renderNotificationPreview } =
-          await import("./notification-preview.js");
-        if (scope.current()) await renderNotificationPreview(content, scope);
-      },
-      { createContext: session.notificationPreviewScope },
-    );
+    if (session.identity?.notificationPreview)
+      openSection("notifications-preview");
   }
 
   let openedDeadlineLocation;
@@ -1450,23 +1799,40 @@ function mountPortal(
     const scope = session.deadlineScope(controller.signal);
     void runView(
       (content, ctx) =>
-        renderTaskDeadline(content, ctx, taskId, {
-          onClose: () => {
-            closeOverlay();
-            finishDeadlineModal();
+        renderTaskDeadline(
+          content,
+          {
+            ...ctx,
+            ownerName: session.identity.displayName || session.identity.account,
+            openStory: session.identity.roles.some((r) =>
+              r.actions.includes("get_story_progress"),
+            )
+              ? (id) => openStory(id)
+              : undefined,
+            onDeadlineChanged: () => {
+              if (ctx.current()) needsSectionRefresh = true;
+            },
           },
-          onAdjusted(receipt) {
-            needsSectionRefresh = true;
-            closeOverlay({ readMode: "sync" });
-            finishDeadlineModal();
-            shell.toast(
-              deadlineReceiptMessage(receipt),
-              ["accepted", "simulated"].includes(receipt.notifyState)
-                ? "success"
-                : "warning",
-            );
+          taskId,
+          {
+            onClose: () => {
+              closeOverlay();
+              finishDeadlineModal();
+            },
+            onAdjusted(receipt) {
+              if (!scope.current()) return;
+              needsSectionRefresh = true;
+              closeOverlay({ readMode: "sync" });
+              finishDeadlineModal();
+              shell.toast(
+                deadlineReceiptMessage(receipt),
+                ["accepted", "simulated"].includes(receipt.notifyState)
+                  ? "success"
+                  : "warning",
+              );
+            },
           },
-        }),
+        ),
       body,
       scope,
     );
@@ -1480,7 +1846,6 @@ function mountPortal(
     editingRoles = true;
     sidebar.hidden = true;
     nav.hidden = true;
-    roleTabs.hidden = true;
     reportPeriod.hidden = true;
     syncToolbarGroup();
     roleSettings.hidden = true;
@@ -1633,6 +1998,7 @@ function mountPortal(
   }
 
   async function showLogin(message, settings) {
+    clearFeedback();
     discardPage();
     loginPage.hidden = true;
     portal.hidden = true;
@@ -1684,6 +2050,7 @@ function mountPortal(
   }
 
   async function restore(message, launched = false) {
+    clearFeedback();
     discardPage();
     loginPage.hidden = true;
     portal.hidden = true;
@@ -1772,8 +2139,8 @@ function mountPortal(
         setBadge("stories", data.countsByProgress["待移交"] ?? 0, revision);
     }
   }
-  async function readNavCounts(ctx) {
-    if (ctx.role.id === "FB") return;
+  async function readNavCounts(signal) {
+    const sections = accountSections(session.identity);
     const queries = [
       ["schedule", "get_monthly_dev_queue", {}],
       ["release-risks", "scan_workflow_risks", { scope: {} }],
@@ -1783,7 +2150,9 @@ function mountPortal(
         {
           type: "requirement",
           unlinked: true,
-          ...(ctx.role.id === "DS" ? { role: "assigned" } : {}),
+          ...(sections.some((s) => s.id === "intake" && s.roleId === "DS")
+            ? { role: "assigned" }
+            : {}),
           limit: 1,
         },
       ],
@@ -1794,8 +2163,16 @@ function mountPortal(
       ],
     ];
     for (const [id, tool, input] of queries) {
-      if (!ctx.current()) return;
-      if (badges.has(id) || !ctx.role.actions.includes(tool)) continue;
+      if (signal.aborted) return;
+      const grant = sections.find((s) => s.id === id)?.role;
+      if (
+        !grant ||
+        grant.id === "FB" ||
+        badges.has(id) ||
+        !grant.actions.includes(tool)
+      )
+        continue;
+      const ctx = viewContext(signal, false, grant);
       const target = nav.querySelector(`[data-view="${id}"]`);
       if (!target || target.disabled) continue;
       const slot = make("span", undefined, "sk-nav-slot");
@@ -1828,18 +2205,21 @@ function mountPortal(
       const shouldRefresh = needsSectionRefresh;
       pendingReturnStory = undefined;
       needsSectionRefresh = false;
-      if (shouldRefresh && session.role) {
+      if (
+        shouldRefresh &&
+        (session.role || currentSection === "notifications-preview")
+      ) {
         openSection(currentSection, currentInitial, { readMode });
       }
       if (returnStory && session.role) {
-        openStory(returnStory.id, returnStory.tab);
+        openStory(returnStory.id, returnStory.tab, returnStory.role);
       }
     }
   }
 
   function openOverlay(
     label,
-    drawer,
+    storyDetail,
     render,
     { provideHeader = true, createContext = viewContext } = {},
   ) {
@@ -1848,7 +2228,7 @@ function mountPortal(
     const dialog = make(
       "dialog",
       undefined,
-      drawer ? "bzt-drawer portal-drawer" : "write-modal portal-dialog",
+      storyDetail ? "portal-dialog story-modal" : "write-modal portal-dialog",
     );
     const controller = new AbortController();
     overlay = { dialog, controller };
@@ -1869,28 +2249,16 @@ function mountPortal(
     });
     let content = dialog;
     if (provideHeader) {
-      const head = make(
-        "div",
-        undefined,
-        drawer ? "drawer-head" : "modal-head modal-header",
-      );
+      const head = make("div", undefined, "modal-head modal-header");
       const close = make("button", undefined, "icon-btn-subtle");
       close.setAttribute("aria-label", "关闭");
       close.append(icon("X", 16));
       close.type = "button";
       close.addEventListener("click", closeOverlay);
-      const heading = make(
-        "div",
-        undefined,
-        drawer ? "drawer-head-left" : "modal-head-title",
-      );
+      const heading = make("div", undefined, "modal-head-title");
       heading.append(make("strong", label));
       head.append(heading, close);
-      content = make(
-        "div",
-        undefined,
-        drawer ? "management-drawer-body" : "modal-body",
-      );
+      content = make("div", undefined, "modal-body");
       dialog.append(head, content);
     }
     portal.append(dialog);
@@ -1912,20 +2280,28 @@ function mountPortal(
       });
   }
 
-  function openStory(id, tab) {
-    if (!session.role?.actions.includes("get_story_progress")) return;
+  function openStory(id, tab, preferred = currentView?.role) {
+    const reader = preferred?.actions.includes("get_story_progress")
+      ? preferred
+      : session.identity?.roles.find((r) =>
+          r.actions.includes("get_story_progress"),
+        );
+    if (!reader) return;
     openOverlay(
       "需求详情",
       true,
       (content, ctx) => renderStoryDrawer(content, ctx, id, tab),
-      { provideHeader: false },
+      {
+        provideHeader: false,
+        createContext: (signal) => viewContext(signal, false, reader),
+      },
     );
-    activeStory = { id, tab };
+    activeStory = { id, tab, role: reader };
   }
 
-  function viewContext(signal, pageView = false) {
-    const scope = session.scope(signal);
-    const role = session.role;
+  function viewContext(signal, pageView = false, roleOverride) {
+    const scope = session.scope(signal, roleOverride);
+    const role = roleOverride ?? session.role;
     const month = selectedMonth ?? currentMonth();
     function recoverSession(error) {
       if (!scope.current()) return;
@@ -1934,6 +2310,19 @@ function mountPortal(
     }
     let reload;
     let syncing;
+    let storyChanged;
+    async function refreshAccess(error) {
+      if (scope.current() && error.status === 403) {
+        try {
+          if (await scope.refreshIfRevoked())
+            showSession("当前职责已撤销，已刷新工作台。");
+        } catch (sessionError) {
+          recoverSession(sessionError);
+        }
+      } else {
+        recoverSession(error);
+      }
+    }
     const call = async (name, input, mode) => {
       const revision = ++readRevision;
       const batch = Object.hasOwn(reads, name) ? syncing : undefined;
@@ -1945,6 +2334,14 @@ function mountPortal(
           Object.hasOwn(reads, name) ? month : undefined,
         );
         if (scope.current()) {
+          if (
+            !pageView &&
+            name === "get_story_progress" &&
+            currentSection === "home" &&
+            (mode === "sync" ||
+              currentView?.changedSinceHome?.(input.storyId, result))
+          )
+            needsSectionRefresh = true;
           if (pageView && result.snapshot?.savedAt !== undefined) {
             viewSavedAt = Math.min(
               viewSavedAt ?? Infinity,
@@ -1964,22 +2361,41 @@ function mountPortal(
         return result;
       } catch (error) {
         if (batch) batch.failed = true;
-        if (scope.current() && error.status === 403) {
-          try {
-            if (await scope.refreshIfRevoked())
-              showSession("当前职责已撤销，已刷新工作台。");
-          } catch (sessionError) {
-            recoverSession(sessionError);
-          }
-        } else {
-          recoverSession(error);
-        }
+        if (
+          !pageView &&
+          scope.current() &&
+          name === "get_story_progress" &&
+          currentSection === "home"
+        )
+          needsSectionRefresh = true;
+        await refreshAccess(error);
         throw error;
       }
     };
     return {
       role,
+      roles: session.identity.roles,
+      dashboardLabel: dashboardLabels[role.id],
+      navigation: accountNavigation(
+        session.identity.roles,
+        Boolean(session.identity?.readOnly),
+      ),
+      openRoleTool: (roleId, tool, initial) => {
+        const target = session.identity.roles.find(({ id }) => id === roleId);
+        if (!target) return;
+        openTool(tool, initial, { role: target });
+      },
       month,
+      bindHomeSections: shell.bindHomeSections,
+      isCurrentMonth: month === currentMonth(),
+      readNotificationPreview:
+        session.identity.notificationPreview && pageView
+          ? () => session.notificationPreviewScope(signal).preview("home")
+          : undefined,
+      openNotificationPreview: session.identity.notificationPreview
+        ? openNotificationPreview
+        : undefined,
+      serverMode: session.identity?.serverMode === true,
       readOnly: Boolean(session.identity?.readOnly),
       account: session.identity.account,
       displayName: session.identity.displayName || session.identity.account,
@@ -1994,22 +2410,27 @@ function mountPortal(
       developmentTeams: ["DM", "PM", "PJ", "RM"].includes(role.id)
         ? session.identity.developmentTeams
         : undefined,
-      mode: shell.mode(),
-      setMode: shell.setMode,
-      canSwitchRole: (id) => session.identity.roles.some((r) => r.id === id),
-      switchRole: (id, view, initial) => {
-        if (!session.selectRole(id)) return;
-        showSession();
-        if (view && view !== "workbench") openSection(view, initial);
-      },
       intakeCatalog: session.identity.intakeCatalog,
+      loadIntakeCatalog: session.identity.serverMode
+        ? async () => {
+            try {
+              return await scope.intakeCatalog();
+            } catch (error) {
+              await refreshAccess(error);
+              throw error;
+            }
+          }
+        : undefined,
       current: scope.current,
       signal,
       call,
-      onSync(callback) {
+      onSync(callback, compareStory) {
         reload = callback;
+        storyChanged = compareStory;
         if (pageView) showDataStatus();
       },
+      changedSinceHome: (id, result) =>
+        scope.current() && storyChanged?.(id, result),
       canSync: () => Boolean(reload),
       isSyncing: () => Boolean(syncing),
       async sync() {
@@ -2034,14 +2455,26 @@ function mountPortal(
           syncing = undefined;
         }
       },
-      navigate: openSection,
-      openTool,
-      openStory,
+      navigate: (id, initial, options) =>
+        openSection(
+          id,
+          initial,
+          id === "intake" && role.actions.includes("create_story")
+            ? { ...options, intakeRole: role.id }
+            : options,
+        ),
+      openTool: (tool, initial, options) =>
+        openTool(tool, initial, { ...options, role }),
+      openStory: role.actions.includes("get_story_progress")
+        ? (id, tab) => openStory(id, tab, role)
+        : undefined,
       openDeadlineAdjust: session.identity.taskDeadlineAdjust
         ? openDeadlineAdjust
         : undefined,
       close: closeOverlay,
-      toast: shell.toast,
+      toast: (message, tone) => {
+        if (scope.current()) shell.toast(message, tone);
+      },
       setBadge: (id, count) => {
         if (scope.current()) setBadge(id, count);
       },
@@ -2055,43 +2488,173 @@ function mountPortal(
           role.id,
           session.identity.account,
           initial,
-          { ...options, signal },
+          {
+            ...options,
+            signal,
+            writeNotification: session.identity.serverMode
+              ? Boolean(
+                  session.identity.writeNotificationEvents?.includes(
+                    {
+                      handoff_story: "handoff",
+                      decompose_stories: "decompose",
+                      assign_story: "assign_other",
+                    }[tool],
+                  ),
+                )
+              : undefined,
+          },
         ),
     };
   }
 
-  function openSection(id, initial = {}, { readMode } = {}) {
+  function canReviewHandoffs(entry) {
+    return (
+      session.identity?.serverMode &&
+      (entry.view ?? entry.id) === "workbench" &&
+      ["DS", "DM"].includes(entry.roleId) &&
+      entry.role.actions.includes("query_stories") &&
+      entry.role.actions.includes("get_story_progress")
+    );
+  }
+  function drawSectionTabs(routes, route, initial) {
+    if (!route) return;
+    const group = workGroup(route);
+    if (!["team", "schedule"].includes(group)) return;
+    const related = routes.filter(
+      (entry) => entry.enabled && workGroup(entry) === group,
+    );
+    const design = related.find(canReviewHandoffs);
+    const bar = byId("section-tabs");
+    function addTab(entry, name, tab, active) {
+      const button = make("button", name, "neon-tab");
+      button.type = "button";
+      if (entry.id === route.id && active)
+        button.setAttribute("aria-current", "page");
+      button.onclick = () => openSection(entry.id, tab ? { tab } : {});
+      bar.append(button);
+    }
+    if (design)
+      addTab(design, "交接与评审", "handoffs", initial.tab !== "design-team");
+    for (const entry of related) {
+      if (entry.id === "release-risks") {
+        const hasPlan = entry.role.actions.includes("get_plan_progress");
+        const hasRisks = entry.role.actions.includes("scan_workflow_risks");
+        const risks = initial.tab === "risks" || !hasPlan;
+        const plans =
+          initial.tab === "plans" && ["PM", "PJ"].includes(entry.roleId);
+        if (hasPlan)
+          addTab(
+            entry,
+            ["PM", "PJ"].includes(entry.roleId) ? "版本发布" : "计划与发布",
+            "release",
+            !risks && !plans,
+          );
+        if (hasPlan && ["PM", "PJ"].includes(entry.roleId))
+          addTab(entry, "计划进展", "plans", plans);
+        if (hasRisks) addTab(entry, "阻塞与风险", "risks", risks);
+      } else if (entry === design) {
+        if (entry.roleId === "DM")
+          addTab(
+            entry,
+            "设计分工",
+            "design-team",
+            initial.tab === "design-team",
+          );
+      } else {
+        const name =
+          entry.id === "schedule"
+            ? "团队排期"
+            : entry.id === "workbench"
+              ? (dashboardLabels[entry.roleId] ?? entry.label)
+              : entry.label;
+        addTab(entry, name, undefined, true);
+      }
+    }
+    bar.hidden = bar.childElementCount < 2;
+  }
+
+  function openSection(id, initial = {}, { readMode, intakeRole } = {}) {
     if (
       notificationSectionIds.has(id) &&
-      session.identity?.notificationAdmin !== true
+      !managementSectionsFor(session.identity).some(
+        (section) => section.id === id,
+      )
     ) {
-      id = "workbench";
-      initial = {};
+      return;
     }
     const adminPage = notificationSectionIds.has(id);
-    if (
-      !adminPage &&
-      (!session.role ||
-        !sectionsFor(session.role, Boolean(session.identity?.readOnly)).find(
-          (section) => section.id === id,
-        )?.enabled)
-    )
-      return;
+    const personalPreview =
+      id === "notifications-preview" &&
+      Boolean(session.identity?.notificationPreview);
+    const sections = accountSections(session.identity);
+    const route =
+      sections.find((section) => section.id === id) ??
+      (id === "workbench"
+        ? sections.find((section) => section.view === id)
+        : undefined);
+    if (!adminPage && !personalPreview && !route?.enabled) return;
+    const requested =
+      id === "intake" && intakeRole
+        ? session.identity.roles.find(
+            (r) => r.id === intakeRole && r.actions.includes("create_story"),
+          )
+        : undefined;
+    if (intakeRole && !requested) return;
+    if (id === "intake") {
+      const role = requested ?? route.role;
+      if (session.identity.readOnly) {
+        // 对原有提需职责保留只在本页整理、复制草稿的能力。这里不读取目录或挂载写表单。
+        return openOverlay("起草需求", false, renderLocalDraft, {
+          createContext: (signal) => viewContext(signal, false, role),
+        });
+      }
+      return openTool("create_story", initial, { role });
+    }
+    if (route) id = route.id;
+    const changed =
+      currentSection !== id ||
+      currentInitial?.tab !== initial.tab ||
+      initial.feedbackId !== undefined;
     discardPage();
     currentSection = id;
+    if (changed || (id === "home" && !readMode)) {
+      byId("work-area").scrollTop = 0;
+      if (window.scrollY) window.scrollTo(0, 0);
+    }
     currentInitial = initial;
     saveSection(id, initial);
     page = new AbortController();
-    for (const item of nav.querySelectorAll("[data-view]")) {
-      const active = item.dataset.view === id;
-      item.classList.toggle("is-active", active);
-      if (active) item.setAttribute("aria-current", "page");
-      else item.removeAttribute("aria-current");
-    }
     shell.setActiveSection(id);
+    drawSectionTabs(sections, route, initial);
+    if (personalPreview) {
+      showDataStatus();
+      const scope = session.notificationPreviewScope(page.signal);
+      return runView(
+        async (content, context) => {
+          const { renderNotificationPreview } =
+            await import("./notification-preview.js");
+          if (context.current())
+            await renderNotificationPreview(content, {
+              ...context,
+              page: true,
+              openDeadline: session.identity?.taskDeadlineAdjust
+                ? openDeadlineAdjust
+                : undefined,
+              openAdmin: session.identity?.notificationAdmin
+                ? () => openSection("notify-policy")
+                : undefined,
+              reload: openNotificationPreview,
+            });
+        },
+        workspace,
+        scope,
+      );
+    }
     if (adminPage) {
       showDataStatus();
-      const adminScope = session.notificationAdminScope(page.signal);
+      const adminScope = session.notificationAdminScope(page.signal, {
+        people: id === "notify-people",
+      });
       return runView(
         async (content, scope) => {
           const { renderNotificationAdminPage } =
@@ -2099,6 +2662,9 @@ function mountPortal(
           if (scope.current())
             await renderNotificationAdminPage(content, scope, id, initial, {
               navigatePage: (targetId, opts) => openSection(targetId, opts),
+              openPersonalPreview: session.identity?.notificationPreview
+                ? openNotificationPreview
+                : undefined,
               updateNotifyBadges: (badges) => {
                 if (scope.current()) shell.updateNotifyBadges(badges);
               },
@@ -2112,13 +2678,22 @@ function mountPortal(
       );
     }
     const renderer = {
-      workbench: (content, ctx) => renderWorkbench(content, ctx, readMode),
-      intake: renderIntake,
+      home: renderPersonalHome,
+      workbench:
+        canReviewHandoffs(route) &&
+        initial.tab !== "design-team" &&
+        route === sections.find(canReviewHandoffs)
+          ? renderCoordination
+          : (content, ctx) => renderWorkbench(content, ctx, readMode),
+      agenda: renderAgenda,
       stories: renderStories,
       schedule: renderSchedule,
       "release-risks": renderReleaseRisks,
-    }[id];
-    const ctx = viewContext(page.signal, true);
+    }[route.view ?? id];
+    const ctx = viewContext(page.signal, true, requested ?? route.role);
+    if (route.roleId === "FB") ctx.feedbackId = initial.feedbackId;
+    if (id === "release-risks") ctx.flatTeamNavigation = true;
+    activityScope = session.scope(page.signal, ctx.role);
     currentView = ctx;
     showDataStatus();
     void runView(renderer, workspace, ctx, initial).finally(() => {
@@ -2131,10 +2706,11 @@ function mountPortal(
   }
 
   function openTool(tool, initial = {}, options = {}) {
-    if (!session.role?.actions.includes(tool)) return;
+    const targetRole = options.role ?? currentView?.role ?? session.role;
+    if (!targetRole?.actions.includes(tool)) return;
     if (session.identity?.readOnly && Object.hasOwn(writes, tool)) {
       shell.toast?.(
-        "当前为集中只读模式，请在本地 Agent 或禅道执行写入操作。",
+        "当前为集中只读模式，正式操作请在禅道按本人权限办理。",
         "warning",
       );
       return;
@@ -2144,22 +2720,97 @@ function mountPortal(
     const fromStory = activeStory;
     if (fromStory) pendingReturnStory = fromStory;
     closeOverlay({ preserveReturn: true });
-    openOverlay(action.label, false, (body, ctx) => {
-      if (Object.hasOwn(writes, tool))
-        return ctx.renderWrite(body, tool, initial, {
-          ...options,
-          inModal: true,
-          onClose: () => closeOverlay(),
-          onReceipt: (receipt) => {
-            options.onReceipt?.(receipt);
-            if (receipt?.status === "confirmed") {
-              needsSectionRefresh = true;
-              shell.toast?.("操作已完成", "success");
+    const overlayOptions = options.role
+      ? {
+          createContext: (signal) => viewContext(signal, false, options.role),
+        }
+      : {};
+    openOverlay(
+      tool === "create_story"
+        ? targetRole.id === "FB"
+          ? "提诉求"
+          : "提需求"
+        : tool === "handoff_story"
+          ? "需求移交"
+          : (accountNavigation([targetRole]).find(
+              (entry) => entry.tool === tool,
+            )?.label ?? action.label),
+      false,
+      async (body, ctx) => {
+        if (Object.hasOwn(writes, tool)) {
+          body.classList.add("neon-write-body");
+          let catalog = ctx.intakeCatalog;
+          const intake = tool === "create_story" || tool === "import_stories";
+          if (intake && ctx.loadIntakeCatalog) {
+            const loading = make(
+              "p",
+              "正在读取可用产品和模块…",
+              "neon-catalog-status",
+            );
+            body.append(loading);
+            try {
+              catalog = await ctx.loadIntakeCatalog();
+              if (!ctx.current()) return;
+              if (catalog.completeness !== "partial") loading.remove();
+              else
+                loading.textContent = "产品目录未读全，可手动填写产品和模块。";
+            } catch (error) {
+              if (!ctx.current() || error.status === 401) return;
+              if (
+                ["PERMISSION_DENIED", "NOT_FOUND"].includes(error.code) ||
+                error.status === 403
+              ) {
+                loading.textContent = "当前没有可用的提需入口。";
+                return;
+              }
+              catalog = undefined;
+              loading.textContent = "产品目录读取失败，可手动填写产品和模块。";
             }
-          },
-        });
-      renderQuery(body, ctx, tool, initial);
-    });
+          }
+          const { mode, rawText, ...fields } = initial;
+          if (tool === "create_story" && rawText && !fields.spec?.background)
+            fields.spec = { ...fields.spec, background: rawText };
+          return ctx.renderWrite(
+            body,
+            tool,
+            tool === "create_story" ? fields : initial,
+            {
+              ...options,
+              modal: true,
+              inModal: true,
+              intakeMode: mode === "backfill" ? "backfilled" : mode,
+              intakeCatalog: catalog,
+              renderSources:
+                tool === "create_story" &&
+                ["DS", "DM"].includes(targetRole.id) &&
+                targetRole.actions.includes("query_stories")
+                  ? (container, prefill) =>
+                      renderIntakeSources(container, ctx, prefill)
+                  : undefined,
+              closeModal: () => closeOverlay(),
+              onClose: () => closeOverlay(),
+              openCreated: ctx.openStory
+                ? (id) => {
+                    pendingReturnStory = undefined;
+                    closeOverlay();
+                    openStory(id, "full", targetRole);
+                  }
+                : undefined,
+              onReceipt: (receipt) => {
+                options.onReceipt?.(receipt);
+                if (receipt?.status === "confirmed") {
+                  if (tool === "handoff_story") pendingReturnStory = undefined;
+                  needsSectionRefresh = true;
+                  shell.toast?.("操作已完成", "success");
+                }
+              },
+            },
+          );
+        }
+        renderQuery(body, ctx, tool, initial);
+      },
+      overlayOptions,
+    );
   }
 
   function renderQuery(body, ctx, tool, initial) {
@@ -2170,6 +2821,20 @@ function mountPortal(
     if (initial.requirementId) values.lookup = "requirementId";
     if (initial.intakeId) values.lookup = "intakeId";
     const { form, submit } = queryForm(tool, role.id, values);
+    if (tool === "query_stories" && Array.isArray(role.products)) {
+      const product = form.elements.namedItem("product");
+      const list = make("select");
+      list.name = "product";
+      list.required = true;
+      for (const id of role.products) {
+        const item = make("option", "产品 #" + id);
+        item.value = String(id);
+        list.append(item);
+      }
+      if (role.products.includes(Number(initial.product)))
+        list.value = String(initial.product);
+      product.replaceWith(list);
+    }
     const refresh = make("button", "刷新结果", "btn-secondary btn-sm");
     refresh.type = "button";
     refresh.disabled = true;
@@ -2249,7 +2914,7 @@ function mountPortal(
         baseUrl: baseUrlInput.disabled ? undefined : baseUrlInput.value.trim(),
         launch,
       });
-      showSession();
+      showSession("", { signedIn: true });
       sessionUpdates?.postMessage("changed");
       workspace.querySelector("h1")?.focus();
     } catch (error) {
@@ -2271,6 +2936,7 @@ function mountPortal(
     }
   });
   byId("logout-button").addEventListener("click", async () => {
+    clearFeedback();
     closeAccountMenu();
     discardPage();
     portal.hidden = true;
@@ -2312,7 +2978,7 @@ function mountPortal(
     if (session.identity && id) openSection(id);
   });
   notificationAdmin?.addEventListener("click", () =>
-    openSection("notify-overview"),
+    openSection(managementSectionsFor(session.identity)[0]?.id),
   );
   void restore("", true);
 }

@@ -51,34 +51,16 @@ import {
   storyDtoFor,
   type Story,
   type StoryDetail,
+  type StorySummary,
 } from "../core/dto/story.ts";
 import type { Task, TaskDetail } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
 import { readGapReason } from "./read-gap.ts";
+import { nativeStoryLinks } from "./story-relations.ts";
 import type { LocalStore } from "../core/store/index.ts";
 import { htmlFragments } from "../domain/html-fragments.ts";
 import { planOverlapDays } from "../domain/month.ts";
 
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  if (!items.length) return [];
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < items.length) {
-        const current = nextIndex++;
-        const item = items[current];
-        if (item !== undefined) results[current] = await fn(item);
-      }
-    }),
-  );
-  return results;
-}
 import { designProgress, featureProgress } from "../domain/progress.ts";
 import { resolveStoryRoles } from "../domain/roles.ts";
 import { detectStage, summarizeStages, type Stage } from "../domain/stage.ts";
@@ -92,14 +74,23 @@ import {
   type RuleInput,
 } from "../rules/index.ts";
 import { DirectoryService } from "./directory.ts";
+import { mapWithConcurrency } from "./read-concurrency.ts";
+import { storyCachePrefixes, storyCacheState } from "./story-cache.ts";
 import {
   cachedWaiverEntries,
   foldRuleWaivers,
   foldStageRequirements,
 } from "./structured-notes.ts";
 
+// 详情串行阶段只有单层读取。多来源或嵌套查询预留一半位置，避免挤满共享队列。
+const trackingReadConcurrency = 8;
+const detailReadConcurrency = 16;
+
 interface TrackingOptions {
   readonly fresh?: boolean;
+  readonly assertViewer?: (
+    viewer: Awaited<ReturnType<typeof getCurrentUser>>,
+  ) => void;
   readonly client: ZentaoReadClient;
   readonly config: TeamConfig;
   readonly clock: Clock;
@@ -114,6 +105,7 @@ interface TrackingOptions {
 type WorkTask = Pick<Task, Extract<keyof Task, string>> & {
   readonly team?: TaskDetail["team"];
 };
+type StoryScope = Pick<Story, "product" | "branch">;
 type StoryRow =
   | Story
   | StoryDetail
@@ -338,6 +330,8 @@ class TrackingRead {
   readonly inferences: Inferences = [];
   readonly people = new Map<string, User>();
   readonly tasks = new Map<number, WorkTask>();
+  private readonly tasksByStory = new Map<number, Set<number>>();
+  private readonly incompleteParents = new Set<number>();
   readonly executions = new Map<number, Pick<Execution, "id" | "name">>();
   readonly executionDates = new Map<number, Execution>();
   readonly storyTitles = new Map<number, string>();
@@ -361,6 +355,8 @@ class TrackingRead {
   private readonly names = new Map<number, string>();
   private users?: Promise<void>;
   private executionList?: Promise<Execution[]>;
+  private productList?: ReturnType<typeof this.loadProducts>;
+  readonly rejectedStories = new Set<number>();
 
   constructor(
     readonly options: TrackingOptions,
@@ -420,9 +416,30 @@ class TrackingRead {
     } catch (error) {
       if (!(error instanceof BztError) || error.code === "AMBIGUOUS_ENTITY")
         throw error;
+      // O-11：授权拒绝后对象缓存可能仍含拒绝前的数据，先清理再记缺口。
+      this.invalidateStoryCache(error);
       if (!missingIsEmpty || error.code !== "NOT_FOUND")
         this.gap(source, readGapReason(source, error));
       return undefined;
+    }
+  }
+
+  private invalidateStoryCache(error: unknown) {
+    const cache = this.options.store.cache;
+    if (
+      !cache ||
+      !(error instanceof BztError) ||
+      (error.code !== "AUTH_FAILED" && error.code !== "PERMISSION_DENIED")
+    )
+      return;
+    const state = storyCacheState(cache);
+    state.generation++;
+    for (const prefix of storyCachePrefixes) {
+      try {
+        cache.trimPrefix(prefix, 0);
+      } catch {
+        state.disabled = true;
+      }
     }
   }
 
@@ -449,7 +466,26 @@ class TrackingRead {
     } = this.options;
     // docs/05 §8 查询最多缓存一分钟，可通过任务缓存配置缩短或关闭。
     const ttl = Math.min(60_000, config.cache.taskMinutes * 60_000);
-    if (this.options.fresh || !cache || ttl === 0) return load();
+    if (!cache) return load();
+    const state = storyCacheState(cache);
+    if (this.options.fresh || state.disabled || ttl === 0) {
+      // O-11：关闭任务缓存时清掉旧值，避免之后恢复 TTL 时命中关闭期间的历史值。
+      if (ttl === 0 && !state.disabled) {
+        state.generation++;
+        try {
+          if (typeof cache.delete === "function") cache.delete(key);
+          else cache.set(key, "null", 1);
+        } catch {
+          // 删除和写入失效标记均失败后，后续查询也绕过该缓存对象。
+          try {
+            cache.set(key, "null", 1);
+          } catch {
+            state.disabled = true;
+          }
+        }
+      }
+      return load();
+    }
     try {
       const raw = cache.get(key);
       if (raw) {
@@ -466,8 +502,14 @@ class TrackingRead {
     } catch {
       // 缓存损坏或不可用时直接请求禅道。
     }
+    const generation = state.generation;
     const value = await load();
-    if (cacheable(value)) {
+    // 权限清理或关闭缓存前已经发出的读取不能回填旧快照。
+    if (
+      state.generation === generation &&
+      !state.disabled &&
+      cacheable(value)
+    ) {
       try {
         cache.set(
           key,
@@ -481,8 +523,13 @@ class TrackingRead {
     return value;
   }
 
-  me() {
-    return this.read("me", () => getCurrentUser(this.options.client));
+  async me() {
+    const viewer = await this.read("me", () =>
+      getCurrentUser(this.options.client),
+    );
+    // 先绑定当前会话，再取个人工作和游标。身份变化不能降为可继续交付的普通缺口。
+    if (viewer) this.options.assertViewer?.(viewer);
+    return viewer;
   }
 
   directory() {
@@ -534,12 +581,17 @@ class TrackingRead {
     ).href;
   }
 
-  async products(id?: number) {
+  private async loadProducts() {
     const page = await this.page("products", () =>
       listProducts(this.options.client),
     );
     const products = page?.items.filter((product) => !product.deleted) ?? [];
     for (const { id, name } of products) this.names.set(id, name);
+    return products;
+  }
+
+  async products(id?: number) {
+    const products = await (this.productList ??= this.loadProducts());
     return products.filter((product) => id === undefined || product.id === id);
   }
 
@@ -564,10 +616,18 @@ class TrackingRead {
     return pending;
   }
 
-  private loadBugs(product: number) {
-    return this.page(`bugs:${product}`, () =>
+  private async loadBugs(product: number) {
+    const page = await this.page(`bugs:${product}`, () =>
       listProductBugs(this.options.client, product),
     );
+    if (!page) return undefined;
+    return {
+      truncated: page.truncated,
+      byStory: groupBy(
+        page.items.filter((bug) => !bug.deleted && bug.product === product),
+        (bug) => bug.story,
+      ),
+    };
   }
 
   async stories(
@@ -610,7 +670,16 @@ class TrackingRead {
     const stories = [
       ...indexById(
         pages
-          .flatMap((page) => page?.items ?? [])
+          .flatMap((page, index) => {
+            const rows = page?.items ?? [];
+            if (!this.options.fresh) return rows;
+            const scoped = rows.filter(
+              (row) => row.product === products[index]?.id && row.type === type,
+            );
+            if (scoped.length !== rows.length)
+              this.gap(collection, "部分需求与列表范围不一致。");
+            return scoped;
+          })
           .filter(
             (row) =>
               !row.deleted && products.some(({ id }) => id === row.product),
@@ -622,15 +691,70 @@ class TrackingRead {
     return stories;
   }
 
-  detail(id: number) {
+  detail(id: number, expected?: StoryScope) {
     const pending =
       this.storyDetails.get(id) ??
-      this.read(`story:${id}`, () => this.requiredDetail(id));
+      this.read(this.options.fresh ? "stories" : `story:${id}`, () =>
+        this.loadStoryDetail(id, expected),
+      );
     this.storyDetails.set(id, pending);
     return pending;
   }
 
+  linkedDetail(id: number) {
+    if (this.options.fresh) return this.detail(id);
+    // 本地 Agent 的常规详情可能命中缓存。关联对象单独核权，缺口不泄露目标编号。
+    return this.read("related", async () => {
+      const row = await getStoryDetail(this.options.client, id);
+      if (
+        row.id !== id ||
+        row.deleted ||
+        !(await this.products(row.product)).length
+      )
+        throw new BztError("PERMISSION_DENIED", "无法核实关联需求归属。");
+      return row;
+    });
+  }
+
+  private readonly requirementDetails = new Map<
+    number,
+    ReturnType<TrackingRead["loadRequirement"]>
+  >();
+
+  requirement(id: number) {
+    const pending = this.requirementDetails.get(id) ?? this.loadRequirement(id);
+    this.requirementDetails.set(id, pending);
+    return pending;
+  }
+
+  private loadRequirement(id: number) {
+    return this.read(
+      this.options.fresh ? "requirements" : `requirement:${id}`,
+      async () => {
+        const detail = await getRequirementDetail(this.options.client, id);
+        const row = detail.story;
+        if (row.id !== id || row.deleted || row.type !== "requirement")
+          throw new BztError(
+            "ZENTAO_SCHEMA_MISMATCH",
+            "用户需求详情与查询对象不一致。",
+          );
+        if (this.options.fresh && !(await this.products(row.product)).length)
+          throw new BztError("PERMISSION_DENIED", "无法核实用户需求归属。");
+        return detail;
+      },
+    );
+  }
+
   async requiredDetail(id: number) {
+    try {
+      return await this.loadStoryDetail(id);
+    } catch (error) {
+      this.invalidateStoryCache(error);
+      throw error;
+    }
+  }
+
+  private async loadStoryDetail(id: number, expected?: StoryScope) {
     const { client, config } = this.options;
     const story = await this.cached(
       `story:${id}`,
@@ -639,7 +763,7 @@ class TrackingRead {
       ),
       async () => {
         const row = await getStoryDetail(client, id);
-        if (row.id !== id)
+        if (row.id !== id || row.type !== "story")
           throw new BztError(
             "ZENTAO_SCHEMA_MISMATCH",
             "需求详情与查询对象不一致。",
@@ -650,6 +774,19 @@ class TrackingRead {
       encodeStory,
       () => true,
     );
+    if (this.options.fresh) {
+      await (this.productList ??= this.loadProducts());
+      if (
+        !this.names.has(story.product) ||
+        (expected &&
+          (expected.product !== story.product ||
+            (expected.branch !== undefined &&
+              expected.branch !== story.branch)))
+      ) {
+        this.rejectedStories.add(id);
+        throw new BztError("PERMISSION_DENIED", "无法核实需求归属。");
+      }
+    }
     this.storyTitles.set(id, story.title);
     const tag = parseStoryRoleTag(story.spec ?? "");
     if (tag?.maintainer || tag?.receiver) {
@@ -679,9 +816,10 @@ class TrackingRead {
         // 角色缓存更新失败不影响只读查询。
       }
     }
-    for (const execution of story.executions)
-      if (!this.executions.has(execution.id))
-        this.executions.set(execution.id, execution);
+    if (!this.options.fresh)
+      for (const execution of story.executions)
+        if (!this.executions.has(execution.id))
+          this.executions.set(execution.id, execution);
     return story;
   }
 
@@ -689,7 +827,10 @@ class TrackingRead {
     this.executionList ??= this.page("executions", () =>
       listExecutionsIncludingClosed(this.options.client),
     ).then((rows) => {
-      const executions = rows?.items ?? [];
+      const items = rows?.items ?? [];
+      const executions = this.options.fresh
+        ? [...indexById(items).values()].filter((row) => !row.deleted)
+        : items;
       for (const execution of executions) {
         this.executions.set(execution.id, execution);
         this.executionDates.set(execution.id, execution);
@@ -710,35 +851,140 @@ class TrackingRead {
     );
   }
 
+  // CR-018 / 06 Q11：需求中的执行只作引用，授权来自本人清单（含已关闭执行）。
+  visibleExecution(
+    product: number,
+    ref: { id: number; project?: number | null },
+  ) {
+    const execution = this.executionDates.get(ref.id);
+    const projects = this.options.config.products[product]?.projects;
+    if (
+      this.options.fresh &&
+      (!execution ||
+        (ref.project != null && execution.project !== ref.project) ||
+        (projects?.length && !projects.includes(execution.project)))
+    ) {
+      this.gap("executions", "部分关联迭代无法核实。");
+      return undefined;
+    }
+    return execution;
+  }
+
+  // 一页入表后再沿父链归组，同一执行中的多个需求共享索引。
+  private indexTasks(rows: readonly WorkTask[]) {
+    if (!this.options.fresh) return;
+    for (const row of rows) {
+      if (this.tasks.get(row.id) !== row || row.deleted) continue;
+      const id = this.storyId(row);
+      if (id == null) continue;
+      const group = this.tasksByStory.get(id) ?? new Set<number>();
+      group.add(row.id);
+      this.tasksByStory.set(id, group);
+    }
+  }
+
   private async loadTasks(executions: number[]) {
-    return Promise.all(
-      [...new Set(executions)].map((id) => {
+    return mapWithConcurrency(
+      [...new Set(executions)],
+      trackingReadConcurrency,
+      (id) => {
         const pending =
           this.executionTasks.get(id) ??
           this.page(`tasks:${id}`, async () => {
             const result = await listExecutionTasks(this.options.client, id);
+            let mismatch = false;
             for (const task of result.items) {
-              if (task.execution !== id)
+              if (
+                task.execution !== id ||
+                (this.options.fresh &&
+                  task.project != null &&
+                  task.project !== this.executionDates.get(id)?.project)
+              ) {
+                mismatch = true;
                 this.gap(`tasks:${id}`, "执行列表中有任务的归属不一致。");
-              else if (!this.tasks.has(task.id)) this.tasks.set(task.id, task);
+              } else if (!this.tasks.has(task.id))
+                this.tasks.set(task.id, task);
             }
-            return result;
+            this.indexTasks(result.items);
+            return mismatch && this.options.fresh
+              ? { ...result, truncated: true }
+              : result;
           });
         this.executionTasks.set(id, pending);
         return pending;
-      }),
+      },
     );
   }
 
-  private taskDetail(id: number) {
+  /**
+   * M2 首载优化：本人任务改读禅道“我的任务 · 指派给我”，不逐个执行拉任务列表。
+   * 上游条件见 docs/06 §6：未删除；本人可见的执行；执行或项目未暂停；指派给本人，
+   * 或多人任务中本人未完成的部分；不含已关闭、已取消。这里再按执行状态收窄，
+   * 与逐执行扫描保持一致；产品归属、父任务、责任人等校验沿用原有流程。
+   */
+  async assignedTasks(probe = false) {
+    const [executions, page] = await Promise.all([
+      this.allExecutions(),
+      // 错误直接上抛：无权限或接口不存在时由调用方回到逐执行扫描。
+      listMyWork(this.options.client, {
+        mode: "task",
+        browseType: "assignedTo",
+      }),
+    ]);
+    if (page.truncated && !probe)
+      this.gap("myWork:assignedTo", "分页未读完整。");
+    const inactive = new Set(["done", "closed", "cancel", "suspended"]);
+    const active = new Set(
+      executions
+        .filter(({ status }) => !inactive.has(status))
+        .map(({ id }) => id),
+    );
+    const mine: Awaited<ReturnType<typeof listExecutionTasks>>["items"] = [];
+    let usable = 0;
+    let unverified = false;
+    for (const task of page.items) {
+      if (!("isParent" in task && "mode" in task)) continue;
+      if (
+        this.options.fresh &&
+        (!this.executionDates.has(task.execution) ||
+          (task.project != null &&
+            task.project !== this.executionDates.get(task.execution)?.project))
+      ) {
+        unverified = true;
+        this.gap("myWork:assignedTo", "部分个人任务归属无法核实。");
+        continue;
+      }
+      if (task.execution != null && active.has(task.execution)) {
+        usable += 1;
+        if (!probe && !this.tasks.has(task.id)) this.tasks.set(task.id, task);
+      }
+      mine.push(task);
+    }
+    if (!probe) this.indexTasks(mine);
+    return { items: mine, truncated: page.truncated, usable, unverified };
+  }
+
+  private taskDetail(id: number, product?: number) {
     const pending =
       this.taskDetails.get(id) ??
       this.read(`task:${id}`, async () => {
         const detail = await getTaskDetail(this.options.client, id);
         const original = this.tasks.get(id);
+        const expectedProduct = product ?? original?.product;
         if (
           detail.id !== id ||
-          (original && detail.execution !== original.execution)
+          (original && detail.execution !== original.execution) ||
+          (this.options.fresh &&
+            (!original ||
+              detail.deleted ||
+              (detail.project != null &&
+                detail.project !==
+                  this.executionDates.get(detail.execution)?.project) ||
+              (detail.product != null &&
+                expectedProduct != null &&
+                detail.product !== expectedProduct) ||
+              (detail.story != null &&
+                detail.story !== this.storyId(original))))
         )
           throw new BztError(
             "ZENTAO_SCHEMA_MISMATCH",
@@ -750,9 +996,29 @@ class TrackingRead {
           desc: original?.desc ?? detail.desc,
           team: detail.team,
         });
-        for (const child of detail.children)
+        for (const child of detail.children) {
+          if (
+            this.options.fresh &&
+            (child.parent !== id ||
+              child.execution !== detail.execution ||
+              (child.project != null &&
+                child.project !==
+                  this.executionDates.get(detail.execution)?.project) ||
+              (child.product != null &&
+                expectedProduct != null &&
+                child.product !== expectedProduct) ||
+              (child.story != null &&
+                original &&
+                child.story !== this.storyId(original)))
+          ) {
+            this.gap("tasks", "部分子任务归属无法核实。");
+            this.incompleteParents.add(id);
+            continue;
+          }
           if (!this.tasks.has(child.id) && child.execution === detail.execution)
             this.tasks.set(child.id, child);
+        }
+        this.indexTasks(detail.children);
       });
     this.taskDetails.set(id, pending);
     return pending;
@@ -777,41 +1043,94 @@ class TrackingRead {
       );
       if (!pending.length) return;
       for (const { id } of pending) checked.add(id);
-      await Promise.all(pending.map(({ id }) => this.taskDetail(id)));
+      await mapWithConcurrency(pending, trackingReadConcurrency, ({ id }) =>
+        this.taskDetail(id),
+      );
     }
   }
 
+  // 无本人任务时没有预先扫描执行。仅合并本次确实要展示、且通过归属和
+  // 本人可见性核验的引用。下方 storyTasks 复用同一页并照常检查完整性。
+  async loadRelatedTasks(stories: StoryDetail[]) {
+    if (
+      !this.options.fresh ||
+      !stories.some((story) => story.executions.length)
+    )
+      return;
+    await this.allExecutions();
+    const pending = new Set<number>();
+    for (const story of stories)
+      for (const ref of story.executions)
+        if (
+          !this.executionTasks.has(ref.id) &&
+          this.visibleExecution(story.product, ref)
+        )
+          pending.add(ref.id);
+    if (pending.size) await this.loadTasks([...pending]);
+  }
+
   async storyTasks(story: StoryDetail) {
-    const pages = await this.loadTasks(story.executions.map(({ id }) => id));
-    await Promise.all(
-      (story.tasks ?? [])
-        .filter(({ id }) => !this.tasks.has(id))
-        .map(({ id }) => this.taskDetail(id)),
+    const fresh = this.options.fresh;
+    if (fresh && story.executions.length) await this.allExecutions();
+    const linked = story.executions.filter(
+      (ref) => !fresh || this.visibleExecution(story.product, ref),
     );
-    const known = [...this.tasks.values()].filter(
-      (task) => !task.deleted && this.storyId(task) === story.id,
-    );
+    const executionIds = new Set(linked.map(({ id }) => id));
+    let excluded = linked.length !== story.executions.length;
+    const pages = await this.loadTasks([...executionIds]);
+    if (!fresh)
+      await Promise.all(
+        (story.tasks ?? [])
+          .filter(({ id }) => !this.tasks.has(id))
+          .map(({ id }) => this.taskDetail(id)),
+      );
+    const belongs = (task: WorkTask) => {
+      if (task.deleted || this.storyId(task) !== story.id) return false;
+      if (
+        fresh &&
+        ((story.executions.length
+          ? !executionIds.has(task.execution)
+          : !this.visibleExecution(story.product, {
+              id: task.execution,
+              project: task.project,
+            })) ||
+          (task.product != null && task.product !== story.product))
+      ) {
+        excluded = true;
+        return false;
+      }
+      return true;
+    };
+    const members = () =>
+      fresh
+        ? [...(this.tasksByStory.get(story.id) ?? [])].flatMap((id) => {
+            const task = this.tasks.get(id);
+            return task && belongs(task) ? [task] : [];
+          })
+        : [...this.tasks.values()].filter(belongs);
+    const known = members();
     const parentsWithChildren = new Set(known.map(({ parent }) => parent));
     await Promise.all(
       known
         .filter(({ id, isParent }) => isParent && !parentsWithChildren.has(id))
-        .map(({ id }) => this.taskDetail(id)),
+        .map(({ id }) => this.taskDetail(id, story.product)),
     );
-    const rows = [...this.tasks.values()]
-      .filter((task) => !task.deleted && this.storyId(task) === story.id)
-      .sort((a, b) => a.id - b.id);
+    const rows = members().sort((a, b) => a.id - b.id);
     const ids = new Set(rows.map(({ id }) => id));
     const missing = story.tasks?.some(({ id }) => !ids.has(id));
     const parents = new Set(rows.map(({ parent }) => parent));
     const incompleteTree = rows.some(
       ({ id, parent, isParent }) =>
-        (isParent && !parents.has(id)) || (parent != null && !ids.has(parent)),
+        this.incompleteParents.has(id) ||
+        (isParent && !parents.has(id)) ||
+        (parent != null && !ids.has(parent)),
     );
-    if (missing || incompleteTree)
+    if (excluded || missing || incompleteTree)
       this.gap(`story:${story.id}:tasks`, "需求关联任务或父子关系读取不完整。");
     return {
       rows,
       complete:
+        !excluded &&
         !missing &&
         !incompleteTree &&
         pages.every((page) => page?.truncated === false),
@@ -833,6 +1152,18 @@ class TrackingRead {
       visited.add(id);
       const parent = this.tasks.get(id);
       if (!parent) break;
+      if (
+        this.options.fresh &&
+        (parent.deleted ||
+          parent.execution !== task.execution ||
+          (parent.product != null &&
+            task.product != null &&
+            parent.product !== task.product) ||
+          (parent.story != null &&
+            task.story != null &&
+            parent.story !== task.story))
+      )
+        break;
       ancestors.push(parent);
       id = parent.parent;
     }
@@ -1102,6 +1433,7 @@ class TrackingRead {
       ),
       nextStage: next?.stage,
       nextDeadline: next?.deadline,
+      nextTimeState: next?.timeState,
       riskCodes,
     };
   }
@@ -1300,6 +1632,74 @@ async function relatedStories(
   };
 }
 
+// 仅在交付详情时核验关系，避免为个人清单和搜索的每行递归加载关联需求。
+// 历史 sourceLinks 和原生对象上的编号都不能代替本次用户授权。
+async function visibleRelated(
+  state: TrackingRead,
+  related: FullProgress["related"],
+  raisedByMe: boolean,
+  requirementAssignedToMe: boolean,
+): Promise<FullProgress["related"]> {
+  if (!state.options.fresh) return related;
+  const ids = numericIds([
+    ...(related.pairs ?? []),
+    ...(related.features ?? []),
+    ...(related.derivesFrom ? [related.derivesFrom] : []),
+  ]);
+  const requirementIds = related.requirements ?? [];
+  if (!ids.length && !requirementIds.length) return related;
+  const me =
+    raisedByMe || (requirementAssignedToMe && requirementIds.length)
+      ? await state.me()
+      : undefined;
+  const visible = new Set<number>();
+  const requirements: number[] = [];
+  // 只处理当前详情的一层引用，按既有客户端调度请求，不把这些字段变成新的遍历入口。
+  for (const id of ids) {
+    const row = await state.detail(id);
+    if (!row) continue;
+    if (
+      !raisedByMe ||
+      (me &&
+        (row.openedBy === me.account ||
+          feedbackMatches(
+            row,
+            await state.roles(row),
+            me.account,
+            me.realname,
+          )))
+    )
+      visible.add(id);
+  }
+  for (const id of requirementIds) {
+    const row = (await state.requirement(id))?.story;
+    if (
+      row &&
+      (!requirementAssignedToMe || (me && row.assignedTo === me.account)) &&
+      (!raisedByMe || (me && row.openedBy === me.account))
+    )
+      requirements.push(id);
+  }
+  if (
+    visible.size !== ids.length ||
+    requirements.length !== requirementIds.length
+  )
+    state.gap("related", "部分关联需求无法核实，仅显示已核实的关联。");
+  const pairs = (related.pairs ?? []).filter((id) => visible.has(id));
+  return {
+    ...related,
+    requirements,
+    requirement: requirements[0],
+    pairs,
+    pair: pairs[0],
+    features: related.features?.filter((id) => visible.has(id)),
+    derivesFrom:
+      related.derivesFrom && visible.has(related.derivesFrom)
+        ? related.derivesFrom
+        : undefined,
+  };
+}
+
 // docs/07 §3.10 风险输出与巡检工具共用契约，领域证据保留在原因中。
 function projectRisk(
   state: TrackingRead,
@@ -1350,6 +1750,7 @@ async function storyEvidence(
   story: StoryDetail,
   people: Awaited<ReturnType<TrackingRead["roles"]>>,
   plan?: ProductPlan,
+  detailView = false,
 ) {
   const [tasks, relations, bugPage] = await Promise.all([
     state.storyTasks(story),
@@ -1357,32 +1758,33 @@ async function storyEvidence(
     state.bugs(story.product),
   ]);
   const { config } = state.options;
+  const stageInputs = state.stageInputs(tasks.rows);
+  const stageSummary = summarizeStages(stageInputs);
+  // 只有阶段完成时关联才影响清单进展。打开设计详情则始终提供直接跟进的入口。
+  const needLinks =
+    story.category === "design" &&
+    (detailView || stageSummary.stages.handoff?.status === "completed");
+  const native = needLinks
+    ? await state.read("related", () =>
+        nativeStoryLinks(state.options.client, story),
+      )
+    : [];
   const linkedFeatures =
     story.category === "design"
       ? await Promise.all(
           numericIds([
+            ...(native ?? []),
             ...relations.pairs,
             ...relations.derived,
             ...(relations.derivesFrom ? [relations.derivesFrom] : []),
-          ]).map((id) => state.detail(id)),
+          ]).map((id) => state.linkedDetail(id)),
         )
       : [];
-  const bugs = [
-    ...indexById(
-      (bugPage?.items ?? []).filter(
-        (bug) =>
-          !bug.deleted &&
-          bug.product === story.product &&
-          bug.story === story.id,
-      ),
-    ).values(),
-  ];
-  const stageInputs = state.stageInputs(tasks.rows);
+  const bugs = [...indexById(bugPage?.byStory.get(story.id) ?? []).values()];
   const stageIndex = indexById(stageInputs);
   const taskItems = tasks.rows.map((task) =>
     state.taskItem(task, task.assignedTo, stageIndex),
   );
-  const stageSummary = summarizeStages(stageInputs);
   const metadata = await evidenceConfig(state, story, people.roles);
   const releaseDate = config.releaseCalendar.find(
     ({ product, version }) =>
@@ -1393,7 +1795,10 @@ async function storyEvidence(
       ? designProgress({
           ...story,
           ...stageSummary,
-          tasksComplete: tasks.complete && linkedFeatures.every(Boolean),
+          tasksComplete:
+            tasks.complete &&
+            native !== undefined &&
+            linkedFeatures.every(Boolean),
           hasRelatedFeature: linkedFeatures.some(
             (row) => row?.category === "feature",
           ),
@@ -1518,6 +1923,7 @@ async function storyEvidence(
     taskItems,
     stageSummary,
     tasksComplete: tasks.complete,
+    handoffAt: metadata.handoffAt,
     required: metadata.required,
     nextStage,
     related: {
@@ -1525,6 +1931,11 @@ async function storyEvidence(
       requirements: relations.requirements,
       pair: relations.pair,
       pairs: relations.pairs,
+      features: needLinks
+        ? linkedFeatures.flatMap((row) =>
+            row?.category === "feature" ? [row.id] : [],
+          )
+        : undefined,
       derivesFrom: relations.derivesFrom,
       bugs: bugs.map(
         ({ id, title, severity, status }) =>
@@ -1540,6 +1951,52 @@ async function storyEvidence(
       ),
     },
   };
+}
+
+// CR-018：个人卡片解释已有进展，不改变 docs/04 的分类和分母。
+function personalFollowUp(evidence: Awaited<ReturnType<typeof storyEvidence>>) {
+  const { stages, tasksComplete, stageSummary, handoffAt } = evidence;
+  if (!tasksComplete || stageSummary.hasUnknownTasks)
+    return "阶段任务不完整或无法识别，请核对需求详情";
+  const notes: string[] = [];
+  if (handoffAt != null) notes.push("已移交");
+  const required = stages.filter((stage) => stage.required);
+  if (
+    required.length &&
+    required.every(
+      (stage) =>
+        stage.state !== "missing" &&
+        stage.state !== "cancelled" &&
+        stage.tasks.some((task) => !task.isParent && task.status !== "cancel"),
+    )
+  )
+    notes.push("已接收（适用阶段已拆齐）");
+  else if (required.length) notes.push("接收待核对，请确认适用阶段拆解");
+  const dev = stages.find((stage) => stage.stage === "dev");
+  if (dev?.state === "not_started" && dev.tasks.some((t) => !t.isParent))
+    notes.push("研发待开始");
+  else if (dev?.tasks.some((t) => !t.isParent && t.status === "doing"))
+    notes.push("研发进行中");
+  const test = stages.find((stage) => stage.stage === "test");
+  const leaves = test?.tasks.filter((t) => !t.isParent) ?? [];
+  if (test?.state === "missing") notes.push("未建测试任务，请核对拆解");
+  else if (test?.state === "waived") notes.push("测试不适用");
+  else if (test?.state === "cancelled")
+    notes.push("测试任务已取消，请核对安排");
+  else if (test?.state === "done")
+    notes.push(
+      evidence.progress.value === "测试中"
+        ? "测试任务已完成，请核对严重 Bug"
+        : "测试任务已完成",
+    );
+  else if (leaves.some((t) => t.status === "doing"))
+    notes.push("测试进行中，跟进测试结果");
+  else if (leaves.some((t) => t.status === "pause"))
+    notes.push("测试已暂停，请核对阻塞原因");
+  else if (leaves.length && leaves.every((t) => t.status === "wait"))
+    notes.push("测试任务已建，待开测");
+  else if (leaves.length) notes.push("请核对剩余测试任务");
+  return notes.join(" · ");
 }
 
 function feedbackMatches(
@@ -1639,6 +2096,61 @@ const partialDetails = z.object({
   completeness: z.literal("partial"),
   gaps: z.array(z.object({ source: z.string(), reason: z.string() })),
 });
+
+// 改期只读取所选任务的关联需求，沿用详情页的产品核验及反馈者范围。
+export async function deadlineStoryContext(
+  options: TrackingOptions,
+  id: number,
+  viewer: Awaited<ReturnType<typeof getCurrentUser>>,
+  raisedByMe: boolean,
+) {
+  // 详情汇总会把产品目录故障合并为不可见。这里须保留原生拒绝和暂时失败的区别。
+  const story = await getStoryDetail(options.client, id);
+  if (story.id !== id || story.type !== "story" || story.deleted)
+    throw new BztError("NOT_FOUND", "未找到关联需求。");
+  const products = await listProducts(options.client);
+  if (!products.items.some((row) => !row.deleted && row.id === story.product)) {
+    if (products.truncated)
+      throw new BztError(
+        "ZENTAO_UNAVAILABLE",
+        "产品目录不完整，无法核实需求归属。",
+      );
+    throw new BztError("PERMISSION_DENIED", "无法核实需求归属。");
+  }
+  if (raisedByMe && story.openedBy !== viewer.account) {
+    const state = new TrackingRead({ ...options, fresh: true });
+    const roles = await state.roles(story);
+    if (state.gaps.length)
+      throw new BztError("ZENTAO_UNAVAILABLE", "无法核实本人反馈范围。", {
+        completeness: "partial",
+        gaps: state.gaps,
+      });
+    if (!feedbackMatches(story, roles, viewer.account, viewer.realname))
+      throw new BztError("NOT_FOUND", "没有找到本人提出或反馈的相关需求。");
+  }
+  const text = (value?: string | null) =>
+    evidenceText(value ?? "")
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/^## /u, "").trim())
+      .filter((line) => line && !/^\[bzt:v1\s/u.test(line))
+      .join("\n");
+  const spec = text(story.spec);
+  const verify = text(story.verify);
+  const limit = 4000;
+  return {
+    product: story.product,
+    story: {
+      id,
+      title: bounded(story.title),
+      spec: spec.slice(0, limit),
+      verify: verify.slice(0, limit),
+      ...((spec.length > limit || verify.length > limit) && {
+        truncated: true,
+      }),
+      untrusted: true,
+    },
+  };
+}
 
 export class TrackingService {
   private readonly directory: DirectoryService;
@@ -1831,12 +2343,23 @@ export class TrackingService {
   }
 
   async getMyWork(raw: unknown, month?: string): Promise<GetMyWorkOutput> {
+    const input = parseInput(getMyWorkInputSchema, raw);
+    const firstPage =
+      input.homeView === "tasks" || input.homeView === "priorities";
+    const whole = input.homeView === "full";
     const {
-      groups = myWorkGroupSchema.options,
+      groups = firstPage
+        ? (["action", "new"] as const)
+        : myWorkGroupSchema.options,
       horizonDays,
       since = "last_seen",
       markSeen = true,
-    } = parseInput(getMyWorkInputSchema, raw);
+    } = input;
+    if (input.homeView && (markSeen || input.groups !== undefined))
+      throw new BztError(
+        "INVALID_INPUT",
+        "个人首页视图不能指定分组或推进已读。",
+      );
     const state = new TrackingRead(this.options, horizonDays);
     const range = month ? monthDateRange(month) : undefined;
     const { client, store } = this.options;
@@ -1859,6 +2382,7 @@ export class TrackingService {
     };
     const filters: Record<string, unknown> = {
       groups: [...selected],
+      ...(input.homeView && { homeView: input.homeView }),
       horizonDays: state.time.dueSoonWorkdays,
       since,
       markSeen,
@@ -1904,35 +2428,81 @@ export class TrackingService {
       assignedAt > sinceMs &&
       assignedAt <= state.now;
 
-    const [pages, allStories, review, contributions] = await Promise.all([
-      needsTasks ? state.allTasks(range) : [],
-      // 游标不能越过来源列表的观察时间。
-      state.stories(undefined, "story", selected.has("new") && markSeen),
-      selected.has("action")
-        ? state.page("myWork:reviewBy", () =>
-            listMyWork(client, { mode: "story", browseType: "reviewBy" }),
-          )
-        : undefined,
-      selected.has("raised")
-        ? state.page("my_contribute", () =>
-            listMyContributions(client, {
-              mode: "story",
-              browseType: "openedBy",
-            }),
-          )
-        : undefined,
-      state.directory(),
-    ]);
-    const storyIds = (page: typeof review) =>
-      new Set(
-        page?.items
-          .filter(
-            (item) => "type" in item && item.type === "story" && !item.deleted,
-          )
-          .map(({ id }) => id),
+    // M2 首载优化：需要任务时读“指派给我”的清单，不再逐执行扫描；
+    // 只请求任务相关分组时，待接收读“指派给我”的需求，不扫描全部需求。
+    const tasksOnly =
+      selected.size > 0 &&
+      [...selected].every((group) => group === "action" || group === "new");
+    let assigned:
+      Awaited<ReturnType<TrackingRead["assignedTasks"]>> | undefined;
+    const probeAssigned = () =>
+      state.assignedTasks(!tasksOnly).catch((error: unknown) => {
+        // 禅道未授予 my.work、版本不提供该接口或读取失败时，回到逐执行扫描。
+        if (error instanceof BztError) return undefined;
+        throw error;
+      });
+    let canReadAssignments = false;
+    if (needsTasks) {
+      const found = await probeAssigned();
+      canReadAssignments = found !== undefined;
+      // 有可用任务且包含需求证据分组时保持逐执行扫描，避免探测结果先写入
+      // 任务表而改变后续证据。只有清单完整时才能确认没有可用任务。
+      if (
+        tasksOnly ||
+        (found?.usable === 0 && !found.truncated && !found.unverified)
+      )
+        assigned = found;
+    }
+    const fastTasks = assigned !== undefined;
+    const fastStories = fastTasks && tasksOnly;
+    // docs/07 §3.2 没有本人任务时，优先让员工看见需要自己评审或接收的需求。
+    const inbox =
+      input.homeView === "priorities" &&
+      assigned?.usable === 0 &&
+      !assigned.truncated &&
+      !assigned.unverified &&
+      !state.gaps.length;
+    const preview = firstPage && !inbox;
+    const [pages, allStories, review, contributions, assignedStories] =
+      await Promise.all([
+        fastTasks ? [assigned] : needsTasks ? state.allTasks(range) : [],
+        // 游标不能越过来源列表的观察时间。
+        fastStories || preview
+          ? []
+          : state.stories(undefined, "story", selected.has("new") && markSeen),
+        selected.has("action") && !preview
+          ? state.page("myWork:reviewBy", () =>
+              listMyWork(client, { mode: "story", browseType: "reviewBy" }),
+            )
+          : undefined,
+        selected.has("raised")
+          ? state.page("my_contribute", () =>
+              listMyContributions(client, {
+                mode: "story",
+                browseType: "openedBy",
+              }),
+            )
+          : undefined,
+        !preview && (fastStories || (whole && canReadAssignments))
+          ? state.page("myWork:assignedTo:story", () =>
+              listMyWork(client, { mode: "story", browseType: "assignedTo" }),
+            )
+          : undefined,
+        state.directory(),
+      ]);
+    const storyRows = (page: typeof review) =>
+      (page?.items ?? []).filter(
+        (item): item is StorySummary =>
+          "title" in item &&
+          "type" in item &&
+          item.type === "story" &&
+          !item.deleted,
       );
-    const reviewIds = storyIds(review);
-    const contributionIds = storyIds(contributions);
+    const reviewRows = storyRows(review);
+    const contributionRows = storyRows(contributions);
+    const assignedStoryRows = storyRows(assignedStories);
+    const reviewIds = new Set(reviewRows.map(({ id }) => id));
+    const contributionIds = new Set(contributionRows.map(({ id }) => id));
     if (needsTasks) await state.hydrateWorkTasks();
     const candidateTasks = [...state.tasks.values()].sort(
       (a, b) => a.id - b.id,
@@ -1945,8 +2515,8 @@ export class TrackingService {
       range,
     );
     // docs/07 §3.2 新增用分配列表判定。此后补取的详情、角色或 Bug 均是辅助证据。
-    const newInputsComplete = !state.gaps.some(({ source }) =>
-      /^(?:me$|products$|executions$|stories:|tasks:|task:|my_contribute$|seenCursor:)/u.test(
+    let newInputsComplete = !state.gaps.some(({ source }) =>
+      /^(?:me$|products$|executions$|stories:|tasks:|task:|my_contribute$|myWork:|seenCursor:)/u.test(
         source,
       ),
     );
@@ -1959,9 +2529,17 @@ export class TrackingService {
       if (item.timeState === "due_soon") data.action.dueSoon.push(item);
       if (item.timeState === "unscheduled") data.action.unscheduled.push(item);
     }
+    // docs/07 §3.2 只交付本人任务，本次不读取需求，也不推进已读。
+    if (preview) {
+      hints.push(
+        "仅核对本人任务与父任务风险。交接、评审和需求请查看完整工作。",
+      );
+      return finish();
+    }
     const ownStoryIds = new Set(
       work.leaves.flatMap(({ item }) => (item.story ? [item.story.id] : [])),
     );
+    const monthlyPlans = new Map<number, Set<number>>();
     const stories = month
       ? (
           await Promise.all(
@@ -1973,19 +2551,24 @@ export class TrackingService {
                 return story;
               if (!story.plan?.length) return undefined;
               const plans = await state.plans(story.product);
-              return plans.some(
-                (plan) =>
-                  story.plan?.includes(plan.id) && overlapsPlan(plan, month),
-              )
+              let linked = monthlyPlans.get(story.product);
+              if (!linked) {
+                linked = new Set(
+                  plans
+                    .filter((plan) => overlapsPlan(plan, month))
+                    .map(({ id }) => id),
+                );
+                monthlyPlans.set(story.product, linked);
+              }
+              return story.plan.some((id) => linked.has(id))
                 ? story
                 : undefined;
             }),
           )
         ).filter((story) => story !== undefined)
       : allStories;
-    const storyIdsInMonth = month
-      ? new Set(stories.map(({ id }) => id))
-      : undefined;
+    const storyIdsInMonth =
+      month && !fastStories ? new Set(stories.map(({ id }) => id)) : undefined;
     const [maintainedIds, feedbackIds] = await Promise.all([
       selected.has("maintained")
         ? state.maintainedCandidates(stories, me.account)
@@ -1999,7 +2582,15 @@ export class TrackingService {
         (story) => story.assignedTo === me.account && isNew(story.assignedDate),
       ),
     );
-    const candidates = new Set<number>();
+    const freshAssignedIds = new Set(
+      assignedStoryRows
+        .filter(
+          (story) =>
+            story.assignedTo === me.account && isNew(story.assignedDate),
+        )
+        .map(({ id }) => id),
+    );
+    const candidates = new Set<number>(inbox ? reviewIds : []);
     for (const story of stories) {
       const raised =
         selected.has("raised") &&
@@ -2022,11 +2613,14 @@ export class TrackingService {
       if (raised || open || freshStories.has(story.id))
         candidates.add(story.id);
     }
+    for (const id of freshAssignedIds) candidates.add(id);
     if (selected.has("can_start"))
       for (const id of ownStoryIds) candidates.add(id);
     if (selected.has("action"))
       for (const id of reviewIds)
-        if (!storyIdsInMonth || storyIdsInMonth.has(id)) candidates.add(id);
+        if (whole || !storyIdsInMonth || storyIdsInMonth.has(id))
+          candidates.add(id);
+    for (const story of assignedStoryRows) candidates.add(story.id);
     for (const id of contributionIds)
       if (!storyIdsInMonth || storyIdsInMonth.has(id)) candidates.add(id);
     const uninspectedMaintained = selected.has("maintained")
@@ -2046,13 +2640,53 @@ export class TrackingService {
       );
     }
 
-    const details = await Promise.all(
-      [...candidates].map(async (id) => ({
-        id,
-        story: await state.detail(id),
-      })),
+    // 完整页重新取证。交接清单可能包含未出现在产品页的需求，不能凭同号覆盖已知归属。
+    const expectedStories = indexById<StoryScope & { id: number }>(
+      whole ? allStories : stories,
     );
+    for (const [source, rows] of [
+      ["myWork:assignedTo:story", assignedStoryRows],
+      ["myWork:reviewBy", reviewRows],
+      ["my_contribute", contributionRows],
+    ] as const) {
+      for (const row of rows) {
+        if (!candidates.has(row.id)) continue;
+        const existing = expectedStories.get(row.id);
+        if (
+          existing &&
+          (row.product !== existing.product ||
+            (row.branch !== undefined &&
+              existing.branch !== undefined &&
+              row.branch !== existing.branch))
+        ) {
+          candidates.delete(row.id);
+          newInputsComplete = false;
+          state.gap(source, "部分个人需求归属无法核实。");
+          continue;
+        }
+        if (!existing || existing.branch === undefined)
+          expectedStories.set(row.id, row);
+      }
+    }
+    const ids = [...candidates];
+    if (inbox) {
+      hints.push("首批只核对本人评审与指派清单，全部事项请查看完整工作。");
+      if (ids.length > 6) {
+        ids.length = 6;
+        state.gap("myWork:inbox", "首批仅核对 6 条需求，其余请查看完整工作。");
+      }
+    }
+    const [details] = await Promise.all([
+      mapWithConcurrency(ids, detailReadConcurrency, async (id) => ({
+        id,
+        story: await state.detail(id, expectedStories.get(id)),
+      })),
+      // 指派清单跳过产品扫描，只补原生名称字典。
+      fastStories && candidates.size > 0 ? state.products() : undefined,
+    ]);
+    const eligible = [];
     for (const { id, story } of details) {
+      if (state.rejectedStories.has(id)) continue;
       const fresh = freshStories.get(id);
       if (!story) {
         if (fresh) {
@@ -2061,17 +2695,24 @@ export class TrackingService {
             `story:${id}:progress`,
             "仅已确认指派，需求进展待确认。",
           );
-          data.new.push(
-            state.storyItem(
+          eligible.push({
+            unverified: state.storyItem(
               fresh,
               people,
               { value: "无法判断", level: "inferred" },
               [],
             ),
-          );
+          });
         }
         continue;
       }
+      if (
+        (fastStories ||
+          (whole && storyIdsInMonth && !storyIdsInMonth.has(id))) &&
+        month &&
+        !activeStoryMonth(story, month, this.options.config.timezone)
+      )
+        continue;
       const people = await state.roles(story);
       const { roles } = people;
       const assigned = roles.currentHandler === me.account;
@@ -2101,18 +2742,68 @@ export class TrackingService {
         action ||
         canStart ||
         fresh ||
+        freshAssignedIds.has(id) ||
         (waiting && selected.has("waiting_ready"))
       ))
         continue;
+      eligible.push({
+        id,
+        story,
+        people,
+        assigned,
+        waiting,
+        maintained,
+        raised,
+        action,
+        canStart,
+        fresh,
+      });
+    }
+    await state.loadRelatedTasks(
+      eligible.flatMap((row) => (row.story ? [row.story] : [])),
+    );
+    for (const row of eligible) {
+      if (!row.story) {
+        data.new.push(row.unverified);
+        continue;
+      }
+      const {
+        id,
+        story,
+        people,
+        assigned,
+        waiting,
+        maintained,
+        raised,
+        action,
+        canStart,
+        fresh,
+      } = row;
+      const { roles } = people;
       const evidence = await storyEvidence(state, story, people);
       const { item } = evidence;
-      if (fresh)
+      if (fresh || freshAssignedIds.has(id))
         data.new.push({
           ...item,
-          currentOwner: state.person(fresh.assignedTo),
+          currentOwner: state.person(
+            fresh ? fresh.assignedTo : story.assignedTo,
+          ),
         });
       if (waiting && selected.has("waiting_ready"))
         data.waiting_ready.push({ ...item, waitingFor: item.maintainer });
+      if (
+        (maintained || raised || fresh || freshAssignedIds.has(id)) &&
+        story.category === "feature" &&
+        story.status === "active"
+      ) {
+        const basis = personalFollowUp(evidence);
+        if (basis)
+          state.inferences.push({
+            field: `story:${id}:followUp`,
+            level: evidence.progress.level,
+            basis,
+          });
+      }
       if (maintained) data.maintained.push(item);
       if (raised) data.raised.push(item);
       if (action && !waiting) {
@@ -2345,7 +3036,8 @@ export class TrackingService {
           if (unlinked !== undefined && unlinked === linked) return undefined;
           story = detail?.story ?? row;
         } else {
-          storyDetail = await state.detail(row.id);
+          storyDetail = await state.detail(row.id, row);
+          if (state.rejectedStories.has(row.id)) return undefined;
           if (storyDetail && storyDetail.product !== row.product) {
             state.gap(`story:${row.id}`, "需求详情与列表产品不一致。");
             return undefined;
@@ -2447,10 +3139,14 @@ export class TrackingService {
           );
           if (!activeInMonth && !raisedInMonth && !plannedInMonth) {
             if (references.length) await state.allExecutions();
-            const overlaps = references.map(({ id }) => {
-              const execution = state.executionDates.get(id);
+            const overlaps = references.map((ref) => {
+              const execution = state.visibleExecution(story.product, ref);
+              if (!execution && this.options.fresh) return false;
               if (!execution?.begin || !execution.end)
-                state.gap(`execution:${id}`, "无法确认关联迭代的起止日期。");
+                state.gap(
+                  `execution:${ref.id}`,
+                  "无法确认关联迭代的起止日期。",
+                );
               return (
                 execution !== undefined && overlapsExecution(execution, month)
               );
@@ -2488,7 +3184,7 @@ export class TrackingService {
     { raisedByMe = false, requirementAssignedToMe = false } = {},
   ): Promise<GetStoryProgressOutput> {
     const input = parseInput(getStoryProgressInputSchema, raw);
-    const { client, store } = this.options;
+    const { store } = this.options;
     const {
       storyId,
       intakeId,
@@ -2520,15 +3216,7 @@ export class TrackingService {
     }
     if (requirementId) {
       const [detail, links, me] = await Promise.all([
-        state.read(`requirement:${requirementId}`, async () => {
-          const row = await getRequirementDetail(client, requirementId);
-          if (row.story.id !== requirementId || row.story.deleted)
-            throw new BztError(
-              "ZENTAO_SCHEMA_MISMATCH",
-              "用户需求详情与查询对象不一致。",
-            );
-          return row;
-        }),
+        state.requirement(requirementId),
         state.read(`sourceLinks:requirement:${requirementId}`, () =>
           store.sourceLinks.listFrom("requirement", String(requirementId)),
         ),
@@ -2543,6 +3231,8 @@ export class TrackingService {
         if (detail.story.assignedTo !== me.account)
           throw new BztError("NOT_FOUND", "没有找到指派给本人的用户需求。");
       }
+      if (state.options.fresh && !detail)
+        throw new BztError("NOT_FOUND", "无法核实该用户需求的访问权限。");
       ids = numericIds([
         ...(detail?.story.linkStories ?? []),
         ...(detail?.relations ?? [])
@@ -2560,7 +3250,9 @@ export class TrackingService {
       throw new BztError("NOT_FOUND", "没有找到相关的研发需求。");
     let details =
       storyId === undefined
-        ? await Promise.all(ids.map((id) => state.detail(id)))
+        ? await mapWithConcurrency(ids, trackingReadConcurrency, (id) =>
+            state.detail(id),
+          )
         : [await state.requiredDetail(storyId)];
     // CR-002：反馈者按编号或受理回执打开详情时，也沿用「我提出或反馈」的范围。
     if (raisedByMe) {
@@ -2622,8 +3314,15 @@ export class TrackingService {
       story,
       people,
       selectedPlan(plans, story),
+      true,
     );
-    const { item, progress, related, risks, stages, nextStage } = evidence;
+    const { item, progress, risks, stages, nextStage } = evidence;
+    const related = await visibleRelated(
+      state,
+      evidence.related,
+      raisedByMe,
+      requirementAssignedToMe,
+    );
     const { roles } = people;
     let card: string | undefined;
     if (format === "card") {

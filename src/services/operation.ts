@@ -118,6 +118,8 @@ interface ExecutorOptions {
   writeCoordinator?: TargetWriteCoordinator | undefined;
   /** CR-008 Gate C：派发写请求前的最终会话/授权校验钩子。 */
   assertBeforeDispatch?: (() => void) | undefined;
+  assertAuthorizedPlan?: ((plan: OperationPlan) => void) | undefined;
+  assertAuthorizedStep?: ((step: OperationStep) => Promise<void>) | undefined;
 }
 
 const fingerprintSchema = targetSnapshot.omit({ spec: true }).extend({
@@ -233,10 +235,12 @@ function changedFields(before: Fingerprint, after: Fingerprint): string[] {
 }
 
 function stepTarget(step: OperationStep): string {
-  if (step.id !== undefined) return `${step.type} #${step.id}`;
-  if (step.fromStep !== undefined)
-    return `步骤 ${step.fromStep} 的${step.type}`;
-  return `产品 #${step.product} 的${step.type}`;
+  const name = { story: "需求", task: "任务", comment: "备注", link: "关联" }[
+    step.type
+  ];
+  if (step.id !== undefined) return `${name} #${step.id}`;
+  if (step.fromStep !== undefined) return `步骤 ${step.fromStep} 的${name}`;
+  return `产品 #${step.product} 的${name}`;
 }
 
 function determineLevel(
@@ -345,6 +349,7 @@ export class OperationExecutor {
     const plan = parseInput(operationPlanSchema, payload);
     this.checkCapabilities(plan);
     const targets = await this.readTargets(plan);
+    this.options.assertAuthorizedPlan?.(plan);
     const level = determineLevel(
       plan,
       this.store.location.account,
@@ -623,6 +628,7 @@ export class OperationExecutor {
   private async execute(query: ConfirmOperation): Promise<OperationResult> {
     const { opId } = query;
     const { record, plan, targets } = this.load(opId);
+    this.options.assertAuthorizedPlan?.(plan);
     const rows = this.store.operationSteps.list(opId);
     if (rows[0]?.action === staleStepAction) {
       const fields = parseStored(
@@ -695,20 +701,31 @@ export class OperationExecutor {
         status: record.status,
         executedAt: record.executedAt ?? this.options.clock(),
       });
-      for (const row of eligible) {
-        this.options.assertBeforeDispatch?.();
-        const step = plan.steps[row.seq - 1];
-        if (!step) continue;
-        if (
-          step.fromStep !== undefined &&
-          this.store.operationSteps.get(opId, step.fromStep).state === "skipped"
-        ) {
-          this.store.operationSteps.update(opId, row.seq, { state: "skipped" });
-          continue;
+      try {
+        for (const row of eligible) {
+          this.options.assertBeforeDispatch?.();
+          const step = plan.steps[row.seq - 1];
+          if (!step) continue;
+          if (
+            step.fromStep !== undefined &&
+            this.store.operationSteps.get(opId, step.fromStep).state ===
+              "skipped"
+          ) {
+            this.store.operationSteps.update(opId, row.seq, {
+              state: "skipped",
+            });
+            continue;
+          }
+          const request = this.resolveRequest(opId, row.seq, step);
+          if (!request) continue;
+          if (this.options.assertAuthorizedStep)
+            await this.options.assertAuthorizedStep(step);
+          if (!(await this.runStep(request))) break;
         }
-        const request = this.resolveRequest(opId, row.seq, step);
-        if (!request) continue;
-        if (!(await this.runStep(request))) break;
+      } catch (error) {
+        // 撤权或目标变更只阻止后续派发，已经回读的步骤仍须反映在操作状态中。
+        this.finish(record, plan);
+        throw error;
       }
     };
     const coordinator = this.options.writeCoordinator;
@@ -720,7 +737,7 @@ export class OperationExecutor {
     return this.finish(record, plan);
   }
 
-  /** 提取本次可能派发写请求的既有目标键（创建步骤无 ID，不参与锁定）。 */
+  /** 创建步骤没有目标 ID，设计移交按原设计串行核验，防止两份预览同时创建。 */
   private planWriteTargets(
     plan: OperationPlan,
     eligible: OperationStepRecord[],
@@ -731,6 +748,10 @@ export class OperationExecutor {
     for (const row of rows) {
       if (!resolved.has(row.seq)) continue;
       const step = plan.steps[row.seq - 1];
+      if (step?.designSource) {
+        const { id } = step.designSource;
+        targets.set(`story:${id}`, { type: "story", id });
+      }
       if (!step || step.action === "read" || step.id === undefined) continue;
       const id = step.id;
       const key = `${step.type}:${id}`;
@@ -838,10 +859,17 @@ export class OperationExecutor {
       result = writeReceipt.parse(await gateway.write(request));
     } catch (error) {
       if (rejectWrite(error)) {
+        const scopeDenied =
+          error instanceof BztError &&
+          error.code === "PERMISSION_DENIED" &&
+          error.details?.phase === "pre_send";
         this.store.operationSteps.update(opId, seq, {
           state: "failed",
-          error: "禅道明确拒绝执行此步骤。",
+          ...(scopeDenied
+            ? { readbackJson: null, error: "派发前的授权核对拒绝此步骤。" }
+            : { error: "禅道明确拒绝执行此步骤。" }),
         });
+        if (scopeDenied) throw error;
         return false;
       }
       this.invalidate(step);

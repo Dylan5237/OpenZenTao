@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
+import { currentZentaoWriteAuthorization } from "./write-authorization.ts";
 import { untilAbort } from "../../core/abort.ts";
 import type { Clock } from "../../core/clock.ts";
 import { resolveZentaoTimeout } from "../../core/config.ts";
 import { currentUserDto } from "../../core/dto/org.ts";
+import { storyAssignmentTargetDto } from "../../core/dto/story.ts";
 import { BztError } from "../../core/errors.ts";
 import {
   readRetryDelaysMs,
@@ -20,9 +23,12 @@ import type { HttpLogIds } from "../../core/logger.ts";
 import { authFailed, createZentaoAuth } from "./auth.ts";
 import { normalizeZentaoBaseUrl } from "./base-url.ts";
 import { assertNoBusinessError } from "./business-error.ts";
+import { currentReadScope, withFreshReads } from "../../core/read-cache.ts";
+import { withSharedTokenSlot } from "../../core/token-queue.ts";
 
 const tokenPath = "/api.php/v1/tokens";
 const viewerPath = "/api.php/v1/user";
+const storyDetailPath = "/api.php/v1/stories/{id}";
 const writeMethod = z.enum(["POST", "PUT", "PATCH", "DELETE"]);
 const objectId = z.int().positive();
 const nonBlankCredential = z.string().refine((value) => value.trim() !== "");
@@ -55,6 +61,8 @@ export interface ZentaoHttpOptions {
   readonly isRevoked?: () => boolean;
   /** 可选分区读取并发池（Server 1.0）。 */
   readonly readPool?: PartitionedReadPool;
+  /** 仅多通道客户端在分区池中按令牌分流。单通道保留原有的认证复核排队顺序。 */
+  readonly pooledReads?: boolean;
   /** 分区并发池所需的实例哈希键。 */
   readonly instanceHash?: string;
   /** 服务端生成的审计关联标识，独立于凭据与浏览器会话 ID。 */
@@ -196,11 +204,11 @@ export interface ReadRequest extends HttpLogIds {
   readonly schemaFields?: readonly string[];
 }
 
-interface ReadCapture {
+export interface ReadCapture {
   readonly observeSession: (token: string) => void;
 }
 
-interface ReadResponse<T> {
+export interface ReadResponse<T> {
   readonly status: number;
   readonly body: T;
 }
@@ -226,6 +234,13 @@ type FailedAttempt =
 type Attempt =
   { kind: "success"; text: string; status: number } | FailedAttempt;
 
+interface SharedRead {
+  readonly promise: Promise<Attempt>;
+  readonly controller: AbortController;
+  readonly waiters: Set<() => void>;
+  settled: boolean;
+}
+
 const unknownWrite = Object.freeze({
   status: "unknown",
   retryable: false,
@@ -236,6 +251,12 @@ type WriteReceipt<T> = { status: "accepted"; data: T } | typeof unknownWrite;
 /** CR-008 §4.4：发送前（getSession 阶段）认证失败，写入未派发。 */
 function preSendAuthFailure(cause: BztError): BztError {
   return new BztError("AUTH_FAILED", cause.message, { phase: "pre_send" });
+}
+
+function preSendScopeDenied(
+  message = "无法确认需求仍属于本次授权产品。",
+): BztError {
+  return new BztError("PERMISSION_DENIED", message, { phase: "pre_send" });
 }
 
 /** CR-008 §4.4：派发后收到 401，写入可能已进入禅道业务处理。 */
@@ -496,7 +517,34 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
     }
   }
 
-  async function send(
+  const inflightReads = new Map<string, SharedRead>();
+  // 同一令牌只能串行发送。让实例池跳过仍在等待它的读取，给其他通道保留额度。
+  // 写入、探查和跨读取池互斥仍以 withSharedTokenSlot 为准。
+  const tokenKey = tokenOnly
+    ? createHash("sha256")
+        .update(baseUrl)
+        .update("\n")
+        .update(options.token)
+        .digest("hex")
+    : undefined;
+  const serialKey = options.pooledReads ? tokenKey : undefined;
+
+  /**
+   * M2 性能治理：同一 Token 的上游请求串行发送。
+   * 禅道 22.6 的 ztSessionHandler 读不加锁、写为原地覆盖，同一 Token 的并发
+   * 请求可能读到空会话并回写，导致 401。串行化只包住实际 fetch，不包 401
+   * 复核与重试流程，避免复核探针被自己阻塞。密码模式（本地 CLI）保持原行为；
+   * 队列在进程内按实例 + Token 共享，覆盖同一 Token 的多个客户端。
+   */
+  async function withTokenSlot<T>(
+    token: string | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!tokenKey || token === undefined) return run();
+    return withSharedTokenSlot(tokenKey, run);
+  }
+
+  async function sendDirect(
     request: PreparedRequest,
     token?: string,
     roundSignal?: AbortSignal,
@@ -555,6 +603,18 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
     }
   }
 
+  async function send(
+    request: PreparedRequest,
+    token?: string,
+    roundSignal?: AbortSignal,
+    guard?: () => void,
+  ): Promise<Attempt> {
+    return withTokenSlot(token, () => {
+      guard?.();
+      return sendDirect(request, token, roundSignal);
+    });
+  }
+
   const loginRequest: PreparedRequest | undefined = credentials?.success
     ? {
         method: "POST",
@@ -585,6 +645,8 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
     // 预注入静态 Token；401 时由 invalidate 清除，不再重登。
     auth.seedSession(options.token);
   }
+  let tokenRevoked = false;
+  const isReadSessionRevoked = () => tokenRevoked || isRevoked?.() === true;
 
   const viewerRequest = prepareRequest(baseUrl, "GET", {
     pathTemplate: viewerPath,
@@ -608,9 +670,11 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
       // 不能再用旧 Token 发出复核请求。
       let dispatched = false;
       const runProbe = () => {
-        if (isRevoked?.()) throw authFailed();
-        dispatched = true;
-        return send(viewerRequest, session.token);
+        if (isReadSessionRevoked()) throw authFailed();
+        return send(viewerRequest, session.token, undefined, () => {
+          if (isReadSessionRevoked()) throw authFailed();
+          dispatched = true;
+        });
       };
       let probe: Attempt | undefined;
       try {
@@ -651,7 +715,7 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
         }
       }
       // 该复核由会话共享，单个读取取消后仍要处理已确认的会话失效。
-      if (result.outcome === "invalid" && !isRevoked?.()) {
+      if (result.outcome === "invalid" && !isReadSessionRevoked()) {
         auth.invalidate(session);
         onAuthFailed?.();
       }
@@ -679,12 +743,18 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
       const started = clock();
       let status = 0;
       try {
-        const response = await fetcher(input, {
-          method: request.method,
-          redirect: "error",
-          headers: { "Content-Type": "application/json", Token: session.token },
-          body: init.body,
-          signal: init.signal,
+        const response = await withTokenSlot(session.token, () => {
+          if (isRevoked?.()) throw authFailed();
+          return fetcher(input, {
+            method: request.method,
+            redirect: "error",
+            headers: {
+              "Content-Type": "application/json",
+              Token: session.token,
+            },
+            body: init.body,
+            signal: init.signal,
+          });
         });
         status = response.status;
         if (status === 401) auth.invalidate(session);
@@ -731,7 +801,8 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
         (roundDeadline !== undefined && clock() >= roundDeadline)
       )
         throw new BztError("ZENTAO_TIMEOUT", "禅道读取轮次已达到截止时间。");
-      if (isRevoked?.() || isAuthorized?.() === false) throw authFailed();
+      if (isReadSessionRevoked() || isAuthorized?.() === false)
+        throw authFailed();
       signal?.throwIfAborted();
     };
     const wait = async <R>(result: Promise<R>) => {
@@ -750,23 +821,113 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
         ? wait(auth.getSession())
         : auth.getSession());
       capture?.observeSession(session.token);
-      const runRead = () => {
-        ensureReadable();
-        return send(prepared, session.token, signal);
-      };
-      const queued =
-        readPool && instanceHash
-          ? readPool.withReadSlot(
-              {
-                instanceHash,
-                account,
-                signal,
-              },
-              runRead,
-            )
-          : withReadSlot(runRead, signal);
-      const result = await (signal ? wait(queued) : queued);
-      if (signal || isAuthorized) ensureReadable();
+      // M2 性能治理：同一 Token 的重复 GET 合并为一次上游读取。
+      // 共享发送使用独立的取消控制器：单个调用方取消只释放自己的等待；
+      // 最后一个等待方取消时才中止实际发送，避免取消耦合与无谓请求。
+      // 客户端私有的在途表已隔离实例与静态会话。复核、探查和写入不加入旧读取。
+      const scope = currentReadScope();
+      const dedupeKey =
+        tokenOnly &&
+        scope !== null &&
+        !capture &&
+        prepared.pathTemplate !== viewerPath &&
+        !currentZentaoWriteAuthorization()
+          ? scope + "\n" + prepared.url
+          : undefined;
+      let result: Attempt;
+      if (dedupeKey) {
+        let entry = inflightReads.get(dedupeKey);
+        if (!entry) {
+          const controller = new AbortController();
+          const waiters = new Set([ensureReadable]);
+          // 共享发送不绑定任何单一等待方的轮次截止或取消信号：各等待方在
+          // 自己的等待上执行截止检查，最后一个等待方离开时才中止发送。
+          const sharedSignal = controller.signal;
+          const ensureSharedDispatch = () => {
+            sharedSignal.throwIfAborted();
+            for (const ensureWaiterReadable of waiters) {
+              try {
+                ensureWaiterReadable();
+                return;
+              } catch {
+                // 该等待方已失效，继续查找仍能授权本次发送的调用方。
+              }
+            }
+            throw authFailed();
+          };
+          const runRead = () =>
+            send(prepared, session.token, sharedSignal, ensureSharedDispatch);
+          const promise =
+            readPool && instanceHash
+              ? readPool.withReadSlot(
+                  {
+                    instanceHash,
+                    account,
+                    serialKey,
+                    signal: sharedSignal,
+                  },
+                  runRead,
+                )
+              : withReadSlot(runRead, sharedSignal);
+          const created: SharedRead = {
+            promise,
+            controller,
+            waiters,
+            settled: false,
+          };
+          entry = created;
+          inflightReads.set(dedupeKey, created);
+          void promise
+            .finally(() => {
+              created.settled = true;
+              if (inflightReads.get(dedupeKey) === created)
+                inflightReads.delete(dedupeKey);
+            })
+            .catch(() => {});
+        }
+        const sharedEntry = entry;
+        const sharedKey = dedupeKey;
+        sharedEntry.waiters.add(ensureReadable);
+        function release() {
+          if (!sharedEntry.waiters.delete(ensureReadable)) return;
+          signal?.removeEventListener("abort", onAbort);
+          if (sharedEntry.waiters.size === 0 && !sharedEntry.settled) {
+            // 最后一个等待方离开：立即摘下共享条目再中止，晚到的调用方重新发起读取。
+            if (inflightReads.get(sharedKey) === sharedEntry)
+              inflightReads.delete(sharedKey);
+            sharedEntry.controller.abort(signal?.reason);
+          }
+        }
+        function onAbort() {
+          release();
+        }
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          result = await (signal
+            ? wait(sharedEntry.promise)
+            : sharedEntry.promise);
+        } catch (error) {
+          // 共享发送被拒绝时，各等待方仍报告自身的授权、取消或超时原因。
+          ensureReadable();
+          throw error;
+        } finally {
+          release();
+        }
+      } else {
+        const runRead = () => {
+          ensureReadable();
+          return send(prepared, session.token, signal, ensureReadable);
+        };
+        result =
+          readPool && instanceHash
+            ? await readPool.withReadSlot(
+                { instanceHash, account, serialKey, signal },
+                runRead,
+              )
+            : await withReadSlot(runRead, signal);
+      }
+      // 迟到响应：等待期间会话撤销、授权失效、调用方取消或轮次超时，都不交付。
+      ensureReadable();
       if (result.kind === "success") {
         const body = decodeJson(
           result.text,
@@ -824,6 +985,7 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
     request: WriteRequest,
     schema: z.ZodType<T>,
   ): Promise<WriteReceipt<T>> {
+    const authorization = currentZentaoWriteAuthorization();
     if (!writeMethod.safeParse(request.method).success) {
       throw new BztError("INVALID_INPUT", "禅道写入方法不合法。");
     }
@@ -842,7 +1004,7 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
           throw preSendAuthFailure(error);
         throw error;
       }
-      if (request.beforeSend) await request.beforeSend();
+      if (request.beforeSend) await withFreshReads(request.beforeSend);
       if (
         isRevoked?.() ||
         request.isAuthorized?.() === false ||
@@ -851,7 +1013,71 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
         auth.invalidate(session);
         throw preSendAuthFailure(authFailed());
       }
-      const result = await send(prepared, session.token);
+      const guard = () => {
+        if (
+          isRevoked?.() ||
+          request.isAuthorized?.() === false ||
+          request.signal?.aborted
+        ) {
+          auth.invalidate(session);
+          throw preSendAuthFailure(authFailed());
+        }
+        try {
+          authorization?.assertCurrent();
+        } catch (error) {
+          if (error instanceof BztError && error.code === "AUTH_FAILED")
+            throw preSendAuthFailure(error);
+          if (
+            authorization?.storyTargets &&
+            error instanceof BztError &&
+            error.code === "PERMISSION_DENIED"
+          )
+            throw preSendScopeDenied(error.message);
+          throw error;
+        }
+      };
+      const storyTargets = authorization?.storyTargets;
+      const result = storyTargets
+        ? await withTokenSlot(session.token, async () => {
+            guard();
+            const id = request.params?.id;
+            const product = id === undefined ? undefined : storyTargets.get(id);
+            if (
+              !tokenOnly ||
+              request.method !== "POST" ||
+              request.pathTemplate !== `${storyDetailPath}/assign` ||
+              id === undefined ||
+              product === undefined
+            )
+              throw preSendScopeDenied();
+            // 同一个真实 Token 槽位内连续回读与发送，避免经 read() 再次排队。
+            let target: z.output<typeof storyAssignmentTargetDto> | undefined;
+            try {
+              const proof = await sendDirect(
+                prepareRequest(baseUrl, "GET", {
+                  pathTemplate: storyDetailPath,
+                  params: { id },
+                  objectId: id,
+                  opId: prepared.opId,
+                }),
+                session.token,
+                request.signal,
+              );
+              if (proof.kind === "success")
+                target = decodeJson(proof.text, storyAssignmentTargetDto);
+            } catch {
+              // 没有可信的回读，下面拒绝派发。
+            }
+            guard();
+            if (
+              target?.id !== id ||
+              target.product !== product ||
+              target.deleted
+            )
+              throw preSendScopeDenied();
+            return sendDirect(prepared, session.token);
+          })
+        : await send(prepared, session.token, undefined, guard);
       if (result.kind === "success") {
         try {
           return {
@@ -890,6 +1116,7 @@ export function createZentaoHttp(options: ZentaoHttpOptions) {
   }
 
   function revoke(): void {
+    tokenRevoked = tokenOnly;
     auth.clearSession();
   }
 
