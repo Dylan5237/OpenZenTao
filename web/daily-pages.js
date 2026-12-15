@@ -315,7 +315,7 @@ function bizProgress(item) {
         : key === "用户诉求"
           ? "已登记"
           : key === "未就绪"
-            ? "评估准备中"
+            ? "已受理 · 准备中"
             : (bizLabels[step] ?? "进展待确认");
   return {
     title: inferred ? `${title} · 推测` : title,
@@ -422,7 +422,7 @@ export function renderLocalDraft(editor, ctx) {
   panelHeading(
     editor,
     "先说说遇到了什么",
-    "集中只读模式 · 草稿仅留在当前页面，离开或刷新前请先复制。",
+    "集中只读模式 · 查重后再点「起草需求」可继续写。刷新或退出前请先复制。",
   );
   const box = put(editor, "div", undefined, "local-draft");
   const field = (tag, label, example, max) => {
@@ -453,11 +453,20 @@ export function renderLocalDraft(editor, ctx) {
     "例如，重新打开列表后，筛选条件和页码仍然保留",
     600,
   );
+  const draft = ctx.localDraft;
+  problem.value = draft?.problem ?? "";
+  product.value = draft?.product ?? "";
+  acceptance.value = draft?.acceptance ?? "";
   const preview = put(box, "pre", undefined, "local-draft-preview");
   const actions = put(box, "div", undefined, "row-actions");
   const message = put(box, "p", undefined, "local-draft-status");
   message.setAttribute("role", "status");
   const update = () => {
+    if (draft && ctx.current()) {
+      draft.problem = problem.value;
+      draft.product = product.value;
+      draft.acceptance = acceptance.value;
+    }
     message.textContent = "";
     preview.hidden = !problem.value.trim();
     preview.textContent = preview.hidden
@@ -490,7 +499,7 @@ export function renderLocalDraft(editor, ctx) {
         await navigator.clipboard.writeText(text);
         if (current())
           message.textContent =
-            "已复制草稿，未提交。可以交给获授权的 Agent 整理，或带到禅道办理。";
+            "已复制草稿，未提交。请在禅道对应产品下提需求，或粘贴给已连接禅道的本地 Agent，请它先查重再生成提交预览。";
       } catch {
         if (current())
           message.textContent = "浏览器未能复制。请选中上方草稿，手动复制。";
@@ -501,10 +510,23 @@ export function renderLocalDraft(editor, ctx) {
   );
   if (can(ctx, "query_stories"))
     button(actions, "查看已有需求", () => ctx.navigate("stories"));
+  if (draft)
+    button(actions, "清空草稿", () => {
+      if (!ctx.current() || !editor.isConnected) return;
+      if (
+        (problem.value || product.value || acceptance.value) &&
+        globalThis.confirm &&
+        !globalThis.confirm("清空当前草稿？尚未复制的内容将丢失。")
+      )
+        return;
+      problem.value = product.value = acceptance.value = "";
+      update();
+      problem.focus?.();
+    });
   put(
     box,
     "p",
-    "正式提报前，请在目标产品内查重并核对验收条件。草稿不会生成受理回执。",
+    "在「需求协作」搜索产品名和关键字，确认没有相同诉求后再提交。草稿不会生成受理回执。",
     "panel-sub",
   );
 }
@@ -596,6 +618,11 @@ export async function renderIntake(container, ctx, initial = {}) {
     intakePage: true,
     intakeMode: mode === "backfill" ? "backfilled" : mode,
     intakeCatalog,
+    openIntake:
+      fb && can(ctx, "get_story_progress")
+        ? (intakeId) =>
+            ctx.openTool("get_story_progress", { intakeId, format: "card" })
+        : undefined,
     onReceipt(receipt) {
       if (receipt.status === "confirmed") void load();
     },
@@ -2126,6 +2153,13 @@ function overview(parent, ctx, data, result) {
   const text = put(main, "div", undefined, "drawer-progress-text");
   const title = put(text, "div", undefined, "drawer-progress-title");
   progress(title, stage);
+  if (
+    complete &&
+    stage?.value === "研发中" &&
+    leaves.length &&
+    leaves.every((t) => t.status === "wait")
+  )
+    pill(title, "已拆解，任务尚未开工", "warn");
   put(
     title,
     "span",
@@ -2253,8 +2287,19 @@ function overview(parent, ctx, data, result) {
         );
       });
     }
-    for (const bug of related.bugs)
-      safeLink(put(more, "p"), `缺陷 #${bug.id} ${bug.title}`, bug.url);
+    for (const bug of related.bugs) {
+      const line = put(more, "p");
+      safeLink(line, `缺陷 #${bug.id} ${bug.title}`, bug.url);
+      const state =
+        { active: "待处理", resolved: "已解决", closed: "已关闭" }[
+          bug.status
+        ] || "状态待核对";
+      put(
+        line,
+        "span",
+        ` · ${bug.severity} 级 · ${state} · ${bug.assignedTo ? "处理人 " + person(bug.assignedTo) : "请在禅道核对处理人"}`,
+      );
+    }
     for (const { rule, reason, suggestion, level, waived } of risks) {
       put(
         more,
@@ -2501,6 +2546,14 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
   const requests = new Map();
   let request = 0;
   let hasLoaded = false;
+  let header;
+  function showHeader({ text, subtitle, stage, version }) {
+    label.textContent = text;
+    meta.textContent = subtitle;
+    marks.replaceChildren();
+    if (!fb) progress(marks, stage);
+    if (version) pill(marks, version);
+  }
 
   function clearDetails() {
     requests.clear();
@@ -2542,6 +2595,14 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     // 集中服务每次切换视图重新校验当前身份。同步时也先撤下旧内容和操作。
     if (ctx.serverMode) clearDetails();
     if (!fresh) syncStatus.replaceChildren();
+    if (ctx.serverMode) {
+      put(
+        syncStatus,
+        "span",
+        panel === "dev" ? "正在核对范围与验收条件…" : "正在核对需求进度…",
+        "page-sub",
+      );
+    }
     const finish =
       fresh && !ctx.serverMode
         ? () => {}
@@ -2562,18 +2623,30 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
       const { data } = result;
       if (data.story) {
         const { story } = data;
-        label.textContent = story.title;
-        meta.textContent = [
-          story.product?.name,
-          story.module?.path,
-          story.feedbackBy && `来源：${story.feedbackBy}`,
-          !fb && (recordStates[story.status] ?? story.status),
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        marks.replaceChildren();
-        if (!fb) progress(marks, data.progress);
-        if (story.version) pill(marks, story.version);
+        header = {
+          text: story.title,
+          stage: data.progress,
+          version: story.version,
+          subtitle: [
+            story.product?.name,
+            story.module?.path,
+            story.feedbackBy && `来源：${story.feedbackBy}`,
+            !fb && (recordStates[story.status] ?? story.status),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        };
+        showHeader(header);
+      } else if (panel === "dev" && header && !data.candidates) {
+        // dev 契约仅含正文。同一需求重新通过权限核验后才恢复概览标题。
+        showHeader(header);
+        if (fresh)
+          put(
+            syncStatus,
+            "span",
+            "已同步范围与验收。阶段与版本来自本次打开的进度概览。",
+            "page-sub",
+          );
       }
       if (data.candidates) {
         if (!data.candidates.length)
@@ -2597,8 +2670,10 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
           ["PERMISSION_DENIED", "AUTH_FAILED", "NOT_FOUND"].includes(
             error?.code,
           )
-        )
+        ) {
+          header = undefined;
           clearDetails();
+        }
         if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
           // 深链和手动输入的编号都可能已经撤权。此处不暴露对象是否存在。
           container.replaceChildren();

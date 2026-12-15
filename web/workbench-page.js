@@ -220,6 +220,7 @@ function filteredList(
     search,
     initialSearch,
     matchNumber,
+    openIntake,
     placeholder,
     empty,
     display,
@@ -230,12 +231,13 @@ function filteredList(
   },
 ) {
   function refresh() {
+    content.replaceChildren();
+    if (controls?.showIntake(content)) return;
     const visible = rows.filter(
       (row) => include(row) && (!controls || controls.matches(row)),
     );
     onCount?.(visible.length);
     controls?.tally(source, visible.length);
-    content.replaceChildren();
     if (!visible.length) {
       if (controls?.hasActive?.()) {
         const box = add(content, "div", undefined, "empty-state-action");
@@ -254,6 +256,7 @@ function filteredList(
           search,
           initialSearch,
           matchNumber,
+          openIntake,
           placeholder,
           onChange: refresh,
           pending: ctx.pending,
@@ -325,7 +328,10 @@ const stepIndexes = new Map([
 
 function feedbackForm(parent, ctx) {
   if (!allowed(ctx, "create_story")) return;
-  const { panel } = card(parent, "一句话提出新诉求");
+  const { panel } = card(parent, "提出新诉求", {
+    subtitle:
+      "先说遇到了什么，下一步补充模块、渠道、希望的变化和验收条件，确认后才提交。",
+  });
   panel.className = "panel-card";
   const form = add(panel, "form", undefined, "fb-quick-bar");
   const field = add(form, "input", undefined, "bzt-input");
@@ -334,7 +340,7 @@ function feedbackForm(parent, ctx) {
   field.required = true;
   const submit = add(form, "button", undefined, "btn-primary");
   addIcon(submit, "Send", 14);
-  add(submit, "span", "发送诉求");
+  add(submit, "span", "继续填写");
   submit.type = "submit";
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -367,7 +373,8 @@ function feedbackStepper(parent, active) {
 
 function renderFeedback(parent, ctx, { work, feedback }) {
   const { panel } = card(parent, "我反馈的需求进展", {
-    subtitle: "按受理单或需求编号查找，也可用标题或负责人筛选本人反馈。",
+    subtitle:
+      "粘贴 INT- 回执编号查询受理进度，也可按需求号、标题或负责人查找。",
   });
   panel.className += " workbench-feedback";
   const stories = unique(work.data?.raised);
@@ -414,7 +421,11 @@ function renderFeedback(parent, ctx, { work, feedback }) {
     search: storySearch,
     initialSearch: ctx.feedbackId ? "#" + ctx.feedbackId : "",
     matchNumber: (story) => story.id,
-    placeholder: "输入编号、标题或负责人…",
+    openIntake: allowed(ctx, "get_story_progress")
+      ? (intakeId) =>
+          ctx.openTool("get_story_progress", { intakeId, format: "card" })
+      : undefined,
+    placeholder: "INT- 回执、编号、标题或负责人…",
     empty: "当前筛选条件下暂无需求记录。",
     contentClass: "fb-stories-stack vp-scroll",
     pendingRows: pendingFeedback,
@@ -430,7 +441,9 @@ function renderFeedback(parent, ctx, { work, feedback }) {
       } else {
         badge(
           actions,
-          progressTitle(story.progress),
+          story.progress?.value === "未就绪"
+            ? "已受理 · 准备中"
+            : progressTitle(story.progress),
           progressTones.get(story.progress?.value),
         );
         button(
@@ -994,6 +1007,29 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
   const reviews = unique(work.data?.action?.toReview).filter(
     ({ id }) => !dealtWith.has(id),
   );
+  // 需求的原生评审与排给本人的评审任务分开标明，任务不能作为评审已通过的依据。
+  const reviewStoryIds = new Set([
+    ...dealtWith,
+    ...reviews.map((story) => story.id),
+  ]);
+  const taskReviews = [];
+  for (const task of unique(
+    ["overdue", "dueToday", "dueSoon", "unscheduled"].flatMap(
+      (key) => work.data?.action?.[key] ?? [],
+    ),
+  )) {
+    if (
+      task.stage !== "review" ||
+      task.isParent ||
+      !task.story?.id ||
+      reviewStoryIds.has(task.story.id) ||
+      ["done", "cancel", "closed"].includes(task.status) ||
+      (task.assignedTo?.account && task.assignedTo.account !== ctx.account)
+    )
+      continue;
+    reviewStoryIds.add(task.story.id);
+    taskReviews.push({ story: task.story, kind: "taskReview", task });
+  }
   const unlinkedTotal = unlinked.data?.countsByProgress
     ? Object.values(unlinked.data.countsByProgress).reduce(
         (sum, total) => sum + total,
@@ -1040,6 +1076,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     ...handoffs.map((story) => ({ story, kind: "ho" })),
     ...[...acceptance, ...deliveries].map((story) => ({ story, kind: "ac" })),
     ...reviews.map((story) => ({ story, kind: "review" })),
+    ...taskReviews,
   ];
   const grid = add(parent, "div", undefined, "vp-grid-2 workbench-design-grid");
   const { panel, header } = card(grid, "现在需要您处理的事项");
@@ -1056,6 +1093,7 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     ["ho", "设计待移交研发"],
     ["ac", "待验收 / 可关闭"],
     ["review", "待评审"],
+    ["taskReview", "本人评审任务"],
   ]);
   filteredList(panel, ctx, {
     rows: actions,
@@ -1074,8 +1112,22 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
     onCount: (total) => {
       actionCount.textContent = count(actionScope, total, " 项");
     },
-    display: (items, { story, kind }) => {
-      const ref = `#${story.id} ${story.title}`;
+    display: (items, { story, kind, task }) => {
+      const ref = `#${story.id} ${story.title || task?.name || "待核对需求"}`;
+      if (kind === "taskReview") {
+        const row = item(
+          items,
+          "评审任务 · " + ref,
+          `本人任务 #${task.id} · ${task.deadline ? "截止 " + task.deadline : "截止日待定"}`,
+        );
+        button(
+          row,
+          "查看详情",
+          storyAction(ctx, story.id),
+          "btn-primary btn-sm",
+        );
+        return;
+      }
       if (kind === "req") {
         const row = item(
           items,
@@ -1712,7 +1764,38 @@ function releaseGate(parent, ctx, product, report) {
   );
 }
 
-function renderTesting(parent, ctx, { work, gate }) {
+function renderTesting(parent, ctx, { work, gate, testGaps }) {
+  if (testGaps && !ctx.pending) {
+    const hits = unique(
+      (testGaps.data?.hits ?? [])
+        .filter(
+          (hit) =>
+            hit.rule === "R02" && !hit.waived && hit.object?.type === "story",
+        )
+        .map((hit) => hit.object),
+    );
+    if (hits.length || !testGaps.data || limited(testGaps)) {
+      const box = add(parent, "div", undefined, "bzt-alert tone-warn");
+      add(
+        box,
+        "strong",
+        hits.length
+          ? "研发完成但缺测试任务，请研发主管补建"
+          : "本人范围内的测试断档尚未核实完整",
+      );
+      for (const entry of hits) {
+        const go = storyAction(ctx, entry.id);
+        if (go)
+          button(
+            box,
+            `#${entry.id} ${entry.title}`,
+            go,
+            "btn-secondary btn-sm",
+          );
+        else add(box, "span", "#" + entry.id + " " + entry.title);
+      }
+    }
+  }
   const ready = work.data?.can_start;
   const grid = add(parent, "div", undefined, "vp-grid-2");
   for (const [title, tasks, imminent] of [
@@ -1765,6 +1848,7 @@ function renderTesting(parent, ctx, { work, gate }) {
           click: detail,
         });
         if (!imminent) badge(row, "可开始", "success");
+        else badge(row, "上游未完成，先准备用例", "warn");
         if (!detail) externalLink(row, "查看任务", task.url);
       },
     });
@@ -2014,7 +2098,7 @@ function renderProject(parent, ctx, { risks, commitment }) {
       const row = item(
         items,
         `${summary.get(hit.rule) || hit.rule} · ${ref}`,
-        `${hit.reason} · 建议对接 ${person(hit.owner)}${hit.level === "inferred" ? " · 推测" : ""}`,
+        `${hit.reason} · ${!hit.owner && hit.rule === "R01" && hit.object.type === "task" ? "未见处理人，请联系主管核实并指派" : "建议对接 " + person(hit.owner)}${hit.level === "inferred" ? " · 推测" : ""}`,
         {
           tag: severity?.label,
           tone: severity?.tone,
@@ -2112,6 +2196,13 @@ function homeQueries(ctx, profile, selectedTeam) {
     ]);
   }
   const release = ctx.releaseCalendar?.[0];
+  if (id === "QA" && !native && allowed(ctx, "scan_workflow_risks"))
+    reads.push([
+      "testGaps",
+      "本人相关测试断档",
+      "scan_workflow_risks",
+      { scope: { mine: true }, rules: ["R02"] },
+    ]);
   if (id === "QA" && release && allowed(ctx, "get_plan_progress")) {
     reads.push([
       "gate",

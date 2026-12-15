@@ -182,8 +182,21 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
       "发布门禁",
     ]);
     expect(
-      buildReadInput("get_plan_progress", "DS", { view: "plan", plan: "9" }),
-    ).toEqual({ view: "release" });
+      buildReadInput("get_plan_progress", "DS", {
+        view: "plan",
+        plan: "9",
+        version: "V1.1",
+      }),
+    ).toEqual({ view: "release", version: "V1.1" });
+    expect(
+      buildReadInput("get_plan_progress", "PJ", {
+        view: "release",
+        version: "  ",
+      }),
+    ).toBeNull();
+    expect(
+      buildReadInput("get_plan_progress", "DS", { view: "release" }),
+    ).toBeNull();
     expect(
       buildReadInput("get_team_work", "RD", {
         team: "全组",
@@ -457,6 +470,37 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
     ).rejects.toThrow("先核对原任务的截止日期");
     await expect(scope.call("get_my_work", {})).resolves.toEqual({ ok: true });
     expect(request).toHaveBeenCalledTimes(5);
+  });
+
+  it("CR-021 只读草稿不跨账号、授权变化和退出", async () => {
+    const identity = {
+      account: "demo",
+      serverMode: true,
+      readOnly: true,
+      roles: [qa],
+    };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(identity))
+      .mockResolvedValueOnce(json({ ...identity, displayName: "更新显示名" }))
+      .mockResolvedValueOnce(json({ ...identity, roles: [fb] }))
+      .mockResolvedValueOnce(json({ ...identity, account: "next" }))
+      .mockResolvedValueOnce(json({ ok: true }));
+    const portal = createPortalSession(request);
+    await portal.restore();
+    const saved = portal.localDraft;
+    saved.problem = "待查重";
+    await portal.sync();
+    expect(portal.localDraft.problem).toBe("待查重");
+    await portal.sync();
+    expect(portal.localDraft.problem).toBeUndefined();
+    expect(saved.problem).toBeUndefined();
+    portal.localDraft.problem = "临时";
+    await portal.sync();
+    expect(portal.localDraft.problem).toBeUndefined();
+    portal.localDraft.problem = "退出";
+    await portal.logout();
+    expect(portal.localDraft).toBeUndefined();
   });
 
   it("切换、导航和退出会拒绝旧页面请求，并保留退出账号校验", async () => {

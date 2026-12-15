@@ -144,7 +144,20 @@ export function mountFeedback({ toolbar, getPage, submit, expired }) {
     void save();
   });
   const actions = make("div", "actions");
-  actions.append(reselect, cancel, send);
+  let receipt;
+  const copy = button("复制反馈编号", async () => {
+    const ref = receipt;
+    if (!ref) return;
+    try {
+      await navigator.clipboard.writeText(ref);
+      if (receipt === ref) copy.textContent = "已复制编号";
+    } catch {
+      if (receipt === ref)
+        status.textContent = "无法自动复制，请选中编号手动复制 " + ref;
+    }
+  });
+  copy.hidden = true;
+  actions.append(reselect, copy, cancel, send);
   const note = make(
     "p",
     "note",
@@ -158,7 +171,9 @@ export function mountFeedback({ toolbar, getPage, submit, expired }) {
   function reset() {
     const restoreFocus = active;
     active = false;
-    draft = target = page = undefined;
+    draft = target = page = receipt = undefined;
+    copy.hidden = true;
+    copy.textContent = "复制反馈编号";
     pending?.abort();
     pending = undefined;
     layer.classList.remove("active");
@@ -276,7 +291,9 @@ export function mountFeedback({ toolbar, getPage, submit, expired }) {
       if (result?.ok !== true || !/^[A-F0-9]{10}$/.test(result.ref))
         throw new Error();
       heading.textContent = "反馈已提交";
-      status.textContent = "反馈编号 " + result.ref;
+      receipt = result.ref;
+      copy.hidden = false;
+      status.textContent = "反馈编号 " + result.ref + "。关闭前可复制留存。";
       message.value = "";
       draft = undefined;
       message.hidden = note.hidden = reselect.hidden = send.hidden = true;

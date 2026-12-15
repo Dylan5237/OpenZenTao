@@ -832,6 +832,21 @@ function appendMessageInline(parent, text, markdown) {
 }
 
 /** Render NotificationMessage or the equivalent WeCom wire message as inert DOM. */
+// 和最终卡片共用同一次排版结果。旧服务没有覆盖清单时，不猜截断数。
+export function digestExcerpt(ids, included, partial = false) {
+  if (!Array.isArray(included)) return;
+  const shown = new Set(included.filter((id) => ids.has(id))).size;
+  if (shown >= ids.size) return;
+  return (
+    "卡片展示 " +
+    shown +
+    " 项，" +
+    (partial ? "已核对 " : "共 ") +
+    ids.size +
+    " 项"
+  );
+}
+
 export function renderWecomMessagePreview(message) {
   const type = message?.type ?? message?.msgtype ?? "text";
   const data = message?.[type] ?? message;

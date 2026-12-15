@@ -292,7 +292,7 @@ function showEvidence(parent, report, title = "统计口径与数据依据") {
     link(add(details, "p"), entry.label, entry.url);
 }
 
-function loading(output, ctx, load, draw, pending) {
+function loading(output, ctx, load, draw, pending, failed) {
   let serial = 0;
   let finishPrevious;
   return async function rerun(input) {
@@ -330,6 +330,7 @@ function loading(output, ctx, load, draw, pending) {
     } catch (error) {
       if (!current()) return;
       output.replaceChildren();
+      if (failed?.(error, input)) return;
       if (["PERMISSION_DENIED", "NOT_FOUND"].includes(error?.code)) {
         add(
           output,
@@ -775,7 +776,8 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
     output,
     "p",
     [
-      `研发主池 ${counts.mainPool} 条`,
+      `研发主池 ${counts.mainPool} 条（含未就绪 ${counts.notReady} 条）`,
+      "各类按主归属计数，排期备注可有多项",
       counts.unbucketed
         ? `未归类 ${counts.unbucketed} 条 ${reference(report.data.unbucketedStoryIds)}`
         : "",
@@ -1050,6 +1052,13 @@ function matrix(parent, ctx, initial, tabs) {
         ])
       : undefined;
   if (team && initial.team) team.value = initial.team;
+  else if (
+    team &&
+    !initial.members?.length &&
+    teams.length === 1 &&
+    ["PM", "PJ"].includes(ctx.role.id)
+  )
+    team.value = teams[0].id;
   const members = self
     ? undefined
     : field(query, "members", "成员账号", {
@@ -1152,6 +1161,23 @@ function matrix(parent, ctx, initial, tabs) {
       if (input.newTask)
         finishSuggestions = mount(suggestions, recommendations);
       else add(suggestions, "p", "填写预估工时后试算。", "empty-inline");
+    },
+    (error, input) => {
+      if (suggestions && acceptSuggestions && input.newTask) {
+        suggestions.replaceChildren();
+        notice(suggestions, "本次试算未完成，请核对排期范围后重试。", "warn");
+      }
+      if (self || error?.code !== "CONFIG_MISSING") return false;
+      notice(
+        output,
+        input.members?.length
+          ? "所选成员的排期配置不完整。请核对成员账号，仍无法读取时请联系管理员检查团队配置。"
+          : team
+            ? "没有可用的默认团队。请选择团队，或打开「筛选成员」填写成员账号。"
+            : "没有可用的默认团队，请填写成员账号后查询排期。",
+        "warn",
+      );
+      return true;
     },
   );
   void refresh(initial.newTask);
@@ -1275,6 +1301,19 @@ function bugRows(parent, bugs, ctx) {
     const { row, heading } = item(rows);
     badge(heading, `${bug.severity} 级`, "danger");
     link(heading, `#${bug.id} ${bug.title}`, bug.url);
+    add(
+      heading,
+      "span",
+      [
+        { active: "待处理", resolved: "已解决", closed: "已关闭" }[
+          bug.status
+        ] || "状态待核对",
+        bug.assignedTo
+          ? "处理人 " + person(bug.assignedTo)
+          : "请在禅道核对处理人",
+      ].join(" · "),
+      "page-sub",
+    );
     if (bug.story) storyButton(row, ctx, bug.story, `关联需求 #${bug.story}`);
   }
 }
@@ -1727,11 +1766,17 @@ function ruleDirectory(parent) {
   );
 }
 
-function riskFilters(filters, count, paint) {
+function riskFilters(filters, count, paint, mine = false, incomplete = false) {
   filters.replaceChildren();
   filters.setAttribute("aria-label", "按风险严重程度筛选");
   const choices = [
-    ["all", count === undefined ? "全部卡点" : `全部卡点 (${count})`],
+    [
+      "all",
+      (mine ? "本人相关卡点" : "全部卡点") +
+        (count === undefined
+          ? ""
+          : ` (${incomplete ? "已读取 " : ""}${count})`),
+    ],
     ["high", "高危阻断"],
     ["norm", "规范提醒"],
   ];
@@ -1756,10 +1801,11 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
   const { hits, summary } = report.data;
   const active = hits.filter(({ waived }) => !waived);
   ctx.setBadge?.("release-risks", partial(report) ? 0 : active.length);
+  const label = mineRisks(ctx) ? "本人相关风险" : "风险与卡点";
   tabs.label(
     partial(report)
-      ? `风险与卡点（已读取 ${active.length}）`
-      : `风险与卡点 (${active.length})`,
+      ? `${label}（已读取 ${active.length}）`
+      : `${label} (${active.length})`,
   );
   const names = new Map(summary.map(({ rule, name }) => [rule, name]));
   const list = add(
@@ -1768,7 +1814,13 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
     undefined,
     "item-list vp-scroll",
   );
-  const buttons = riskFilters(filters, active.length, paint);
+  const buttons = riskFilters(
+    filters,
+    active.length,
+    paint,
+    mineRisks(ctx),
+    partial(report),
+  );
   function paint(filter) {
     for (const [key, node] of buttons) {
       node.className = `seg-tab${key === filter ? " is-active" : ""}`;
@@ -1786,14 +1838,18 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
         "p",
         partial(report)
           ? "已读取记录中暂未发现此类卡点，无法确认全量风险。"
-          : "当前筛选范围暂未发现卡点。",
+          : mineRisks(ctx)
+            ? "本人相关记录在当前筛选范围暂未发现卡点，不代表团队没有风险。请在团队评审或需求协作中核对其他成员的事项。"
+            : "当前筛选范围暂未发现卡点。",
         "empty-inline",
       );
     for (const hit of visible) {
       const { object, rule, severity, level, owner } = hit;
       const description = [
         hit.reason,
-        `对接人 ${person(owner)}`,
+        !owner && rule === "R01" && object.type === "task"
+          ? "未见处理人，请联系主管核实并指派"
+          : `对接人 ${person(owner)}`,
         hit.since ? `自 ${hit.since}` : "",
       ]
         .filter(Boolean)
@@ -1916,7 +1972,7 @@ function risks(parent, ctx, initial, tabs) {
     (result) => drawRiskRows(output, filters, ctx, result, tabs),
     (mount) => {
       tabs.label("风险与卡点");
-      riskFilters(filters);
+      riskFilters(filters, undefined, undefined, mine);
       mount(add(output, "section", undefined, "panel-card vp-card"), riskList);
     },
   );
@@ -2136,7 +2192,27 @@ function l3Panel(parent, plan, month, mount) {
   for (const group of plan?.groups ?? []) {
     const tile = add(entries, "div", undefined, "l3-tile");
     const top = add(tile, "div", undefined, "l3-tile-head");
-    add(top, "strong", group.key ?? "未归类模块", "l3-tile-title");
+    const names = [
+      ...new Set(
+        (plan.members ?? [])
+          .filter(
+            (row) =>
+              row.module != null && String(row.module) === String(group.key),
+          )
+          .map((row) => row.moduleName)
+          .filter(Boolean),
+      ),
+    ];
+    add(
+      top,
+      "strong",
+      names.length
+        ? names.join(" / ") + "（#" + group.key + "）"
+        : group.key == null
+          ? "未归类模块"
+          : "模块 #" + group.key,
+      "l3-tile-title",
+    );
     add(top, "span", rateText(group.storyDeliveryRate), "l3-tile-ratio");
     if (group.total && group.counts) {
       const status = [

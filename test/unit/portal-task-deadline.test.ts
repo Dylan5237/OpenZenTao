@@ -434,3 +434,68 @@ it("P2-1 若历史已确认任务缺失于当前候选列表或带有阻塞原�
     expect(root.text).not.toContain("点击“补写禅道备注”");
   }
 });
+
+it("CR-021 评审改期只在预览中排版所选日期，确认后提交预览中的原因并回读", async () => {
+  const root = deadlineDocument();
+  const submit = vi.fn(async () => ({
+    writeState: "confirmed",
+    newDeadline: "2026-12-18",
+    notifyState: "skipped",
+    commentState: "confirmed",
+  }));
+  const data = await candidates();
+  await renderTaskDeadline(
+    root,
+    {
+      current,
+      candidates: async () => ({
+        ...data,
+        tasks: data.tasks.map((t) => ({
+          ...t,
+          managerAccount: "rm",
+          managerReasonCode: "manager_notify_not_live",
+        })),
+      }),
+      submit,
+    },
+    31,
+  );
+  click(root, "调整截止日期");
+  root.find("input").value = "2026-12-18";
+  const original =
+    "原定评审与评审人时间冲突，经沟通改到本周五 2026-12-18 进行。";
+  root.find("textarea").value = original;
+  root.find("form").dispatchEvent(new Event("submit"));
+  expect(root.text).toContain("本周五 2026年12月18日 进行");
+  expect(root.text).toContain("不会发送");
+  expect(submit).not.toHaveBeenCalled();
+  click(root, "返回修改");
+  expect(root.find("textarea").value).toBe(original);
+  root.find("form").dispatchEvent(new Event("submit"));
+  click(root, "确认调整至 2026-12-18");
+  await vi.waitFor(() => expect(root.text).toContain("已更新至 2026-12-18"));
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      reason: original.replace("2026-12-18", "2026年12月18日"),
+    }),
+  );
+});
+it.each([
+  "联调 13800000000",
+  "号码 123-2026-12-18",
+  "请看 https://example.org",
+  "联系 @test",
+  "日期 2026-12-15",
+])("CR-021 不放行长数字、联系方式或范围外的日期 %s", async (reason) => {
+  const root = deadlineDocument();
+  const submit = vi.fn();
+  await renderTaskDeadline(root, { current, candidates, submit }, 31);
+  click(root, "调整截止日期");
+  root.find("input").value = "2026-12-18";
+  root.find("textarea").value = reason;
+  root.find("form").dispatchEvent(new Event("submit"));
+  expect(root.text).not.toContain("核对改期预览");
+  expect(root.text).toContain("调整原因中");
+  expect(root.find("textarea").value).toBe(reason);
+  expect(submit).not.toHaveBeenCalled();
+});

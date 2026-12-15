@@ -472,11 +472,13 @@ function personalPage(container, result, scope) {
                 : digest.ids && !digest.partial
                   ? el("p", muted, "本轮没有列入汇总的任务。")
                   : null,
+              digest.excerpt &&
+                el("p", null, digest.excerpt + "。完整清单见下方任务明细。"),
               digest.partial && status("部分任务尚未核对，预览可能不完整。"),
               el(
                 "p",
                 muted,
-                "按本人当前负责的任务核对。卡片可能只展示部分内容，实际发送情况见通知记录。",
+                "按本人当前负责的任务核对，实际发送情况见通知记录。",
               ),
             ),
             section(

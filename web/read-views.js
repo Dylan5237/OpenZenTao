@@ -283,7 +283,10 @@ function risks(out, rows = [], empty) {
       risk.rule,
       inferred(label(severity, risk.severity), risk.level),
       itemLink(out, risk.object),
-      person(risk.owner),
+      person(risk.owner) ||
+        (risk.rule === "R01" && risk.object?.type === "task"
+          ? "请联系主管核对指派"
+          : undefined),
       risk.since,
       risk.reason,
       risk.suggestion,
@@ -297,11 +300,12 @@ function bugs(out, title, rows = []) {
   table(
     out,
     title,
-    ["缺陷", "严重程度", "状态", "关联需求"],
+    ["缺陷", "严重程度", "状态", "当前处理人", "关联需求"],
     rows.map((bug) => [
       itemLink(out, bug),
       bug.severity,
       label(bugStatus, bug.status),
+      person(bug.assignedTo) || "请在禅道核对",
       bug.story && `#${bug.story}`,
     ]),
   );
@@ -489,9 +493,9 @@ function showStory(out, data) {
   metrics(out, [
     ["提出人", people.raisedBy],
     ["反馈者", people.feedbackBy],
-    ["进度联系人", people.maintainer],
-    ["处理人", people.currentOwner],
-    ["接收人", people.receiver],
+    ["进度联系人", person(story.maintainer) || people.maintainer],
+    ["处理人", person(story.currentOwner) || people.currentOwner],
+    ["接收人", person(story.receiver) || people.receiver],
   ]);
   const steps = data.stages ?? [];
   const stageStates = {
@@ -537,12 +541,21 @@ function showStory(out, data) {
   prose(out, "进度卡片", data.card);
 }
 
-function showRisks(out, data) {
+function showRisks(out, data, result) {
   metrics(
     out,
     (data.summary ?? []).map((row) => [`${row.rule} ${row.name}`, row.count]),
   );
-  risks(out, data.hits, "当前查询未返回风险条目。");
+  const mine = result.scope?.filters?.mine;
+  risks(
+    out,
+    data.hits,
+    result.completeness === "partial" || result.gaps?.length
+      ? "读取不完整，暂时无法判断是否有风险。"
+      : mine
+        ? "本人负责的记录中没有发现风险，其他成员的工作不在此次查询范围内。"
+        : "当前查询未返回风险条目。",
+  );
 }
 
 function showQueue(out, data) {
@@ -560,6 +573,12 @@ function showQueue(out, data) {
     ...groups.map(([name, key]) => [name, counts[key]]),
     ["未就绪", counts.notReady],
   ]);
+  add(
+    out,
+    "p",
+    "每条需求只归入一类。排期备注可同时标出缺计划或缺迭代，不重复计入上方分类。未就绪和未归类另列。",
+    "muted",
+  );
   table(
     out,
     "本月队列",
@@ -738,10 +757,26 @@ function snapshots(out, data) {
 
 function showCommitment(out, data) {
   snapshots(out, data);
+  const missing =
+    data.snapshotAvailable === false ||
+    Boolean(data.missingSnapshotProductIds?.length);
+  const quantity = (rows) =>
+    missing
+      ? rows?.length
+        ? "已核对 " + rows.length + " 条"
+        : "无法判断"
+      : rows?.length;
+  if (missing)
+    add(
+      out,
+      "p",
+      "快照不完整，无法判断全部承诺的兑现、顺延与插入。下方仅列已核对的记录。",
+      "notice",
+    );
   metrics(out, [
-    ["兑现", data.fulfilled?.length],
-    ["顺延", data.carriedOver?.length],
-    ["插入", data.inserted?.length],
+    ["兑现", quantity(data.fulfilled)],
+    ["顺延", quantity(data.carriedOver)],
+    ["插入", quantity(data.inserted)],
   ]);
   references(out, "承诺对比", [
     ["已兑现", data.fulfilled],
@@ -972,7 +1007,7 @@ export function renderRead(container, tool, result) {
     add(container, "p", "查询结果已截断，可缩小范围后重试。", "notice");
 
   const render = readers.get(tool);
-  if (render && result.data != null) render(container, result.data);
+  if (render && result.data != null) render(container, result.data, result);
   else add(container, "p", "暂无可显示的查询结果。", "muted");
 
   list(

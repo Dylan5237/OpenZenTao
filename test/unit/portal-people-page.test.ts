@@ -718,6 +718,8 @@ describe("Neon 通知管理", () => {
             {
               account: "alice",
               message: { type: "text", content: "仅甲可见的汇总" },
+              segments: { overdue: [31], due_today: [32, 33], due_soon: [36] },
+              includedTaskIds: [31, 32, 33],
               quietHours: ["22:00", "08:00"],
             },
             {
@@ -738,6 +740,10 @@ describe("Neon 通知管理", () => {
               scenario: "task_daily_digest",
               recipientAccount: "alice",
               state: "simulated",
+              digestTasks: [
+                { id: 31, covered: true },
+                { id: 36, covered: false },
+              ],
             },
           ],
         };
@@ -764,11 +770,16 @@ describe("Neon 通知管理", () => {
     await vi.waitFor(() =>
       expect(container.textContent).toContain("仅甲可见的汇总"),
     );
+    expect(container.textContent).toContain("卡片展示 3 项，共 4 项");
+    expect(container.textContent).toContain("#36（卡片未列出）");
     const picker = container.descendants(
       (node) => node.getAttribute("aria-label") === "预览成员",
     )[0]!;
     picker.edit("bob");
-    expect(container.textContent).toContain("不在试点成员范围");
+    expect(container.textContent).toContain(
+      "不在试点成员范围 · 未读取到接收授权",
+    );
+    expect(container.textContent).not.toContain("#36");
     expect(container.textContent).not.toContain("仅甲可见的汇总");
     expect(container.textContent).not.toContain("不应显示的试点外卡片");
     findButton(container, "主管改期通知").click();
@@ -788,6 +799,8 @@ describe("Neon 通知管理", () => {
       expect(container.textContent).toContain("读取缺口 1 项"),
     );
     expect(container.textContent).toContain("任务每日汇总");
+    expect(container.textContent).toContain("#31、#36（卡片未列出）");
+    expect(container.textContent).toContain("复制模拟摘要");
     expect(request.mock.calls.map(([action]) => action)).toEqual([
       "state",
       "catalog",

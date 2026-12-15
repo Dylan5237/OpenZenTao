@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { queryResultSchema } from "../result.ts";
 import { taskItemSchema } from "./get_team_work.ts";
-import { progressLevelSchema, storyItemSchema } from "./query_stories.ts";
+import {
+  personSchema,
+  progressLevelSchema,
+  storyItemSchema,
+} from "./query_stories.ts";
 import { scanWorkflowRisksOutputSchema } from "./scan_workflow_risks.ts";
 
 const id = z.int().positive();
@@ -26,6 +30,7 @@ const bugItem = z.strictObject({
   title: z.string(),
   severity: z.int().nonnegative(),
   status: z.string(),
+  assignedTo: personSchema.optional(),
   story: id.optional(),
   url: z.url(),
   untrusted: z.literal(true),

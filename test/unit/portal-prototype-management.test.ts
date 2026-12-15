@@ -348,6 +348,45 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     });
   });
 
+  it("CR-021 项目经理显式带出唯一可见研发团队，试算失败时在推荐栏解释下一步", async () => {
+    const root = new ElementStub("main");
+    const ctx = {
+      ...context("PJ", ["get_member_schedule"], (_name, input) => {
+        if (input.newTask)
+          throw Object.assign(new Error("缺少所需配置。"), {
+            code: "CONFIG_MISSING",
+          });
+        return query({ members: [] });
+      }),
+      developmentTeams: [
+        { id: "dev", name: "研发组", members: ["rm", "rd", "qa"] },
+      ],
+    };
+    renderSchedule(root, ctx, { tab: "matrix" });
+    await vi.waitFor(() =>
+      expect(ctx.call).toHaveBeenCalledWith("get_member_schedule", {
+        bucket: "week",
+        members: ["rm", "rd", "qa"],
+      }),
+    );
+    root.get((node) => node.name === "estimateHours").value = "4";
+    root
+      .get(
+        (node) => node.tagName === "form" && klass(node, "management-suggest"),
+      )
+      .emit("submit");
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("本次试算未完成"),
+    );
+    expect(root.textContent).toContain("成员账号");
+    const another = new ElementStub("main");
+    renderSchedule(another, ctx, { tab: "matrix", members: ["ds"] });
+    expect(ctx.call).toHaveBeenLastCalledWith("get_member_schedule", {
+      bucket: "week",
+      members: ["ds"],
+    });
+  });
+
   it("AC-46 设计人员从拆解与排期进入设计模板，不读取研发队列", () => {
     const root = new ElementStub("main");
     const ctx = context("DS", ["decompose_stories"], () => {
@@ -471,6 +510,8 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     await vi.waitFor(() =>
       expect(root.textContent).toContain("当前筛选范围暂未发现卡点"),
     );
+    expect(root.textContent).toContain("本人相关卡点 (0)");
+    expect(root.textContent).toContain("不代表团队没有风险");
     root.button("版本发布门禁").emit("click");
     expect(root.get((node) => node.name === "version").value).toBe("V7.1.1");
     expect(root.textContent).toContain("门禁待核实");

@@ -8,9 +8,12 @@ import {
   progressTitle,
   stageLabels,
 } from "./meridian-home-controls.js";
-import { renderWecomMessagePreview } from "./notification-admin-shared.js";
+import {
+  digestExcerpt,
+  renderWecomMessagePreview,
+} from "./notification-admin-shared.js";
 
-// 消息卡可能只节选前三项。数量来自同一次预览的分组，不能当成投递记录。
+// 消息卡可能受长度限制。数量来自同一次预览的分组，不能当成投递记录。
 export function digestSummary(result) {
   const value = result?.taskDeadline;
   const policy = result?.effectivePolicy;
@@ -28,6 +31,7 @@ export function digestSummary(result) {
   return {
     ids,
     partial,
+    excerpt: digestExcerpt(ids, value.digest.includedTaskIds, partial),
     number: count(
       { data: value, completeness: partial ? "partial" : "complete" },
       ids.size,
@@ -85,7 +89,9 @@ export function taskRow(list, ctx, task, timing, todo = false) {
       : undefined;
   const hint = [
     task.deadline ? "截止 " + task.deadline : "尚未排期",
-    task.phase?.label,
+    task.phase?.label === "即将开测"
+      ? "等研发完成，先准备用例"
+      : task.phase?.label,
     task.story?.id
       ? "需求 #" +
         task.story.id +
@@ -265,7 +271,14 @@ export function createToday(host, ctx, { details, navigationCard, timingFor }) {
     if (summary.partial)
       add(notice, "p", "部分任务未核实，请打开明细查看缺口。", "neon-warning");
     else if (summary.message)
-      add(notice, "p", "根据当前截止日期生成，改期后会重新核对。", "neon-note");
+      add(
+        notice,
+        "p",
+        summary.excerpt
+          ? summary.excerpt + "，可展开明细。"
+          : "根据当前截止日期生成，改期后会重新核对。",
+        "neon-note",
+      );
   }
   function metric(label, icon, value, note, run, type = "", id) {
     const card = button(metrics, undefined, run, "neon-metric " + type);
@@ -328,12 +341,14 @@ export function createToday(host, ctx, { details, navigationCard, timingFor }) {
     function paint() {
       metrics.replaceChildren();
       const a = metric(
-        "已逾期任务",
+        "我的已逾期任务",
         "TriangleAlert",
         total(overdue.length),
-        overdue.length
-          ? "优先核对 #" + overdue[0].id
-          : emptyNote || "暂无逾期任务",
+        risks
+          ? "另有 " + risks + " 项父任务风险，单独核对"
+          : overdue.length
+            ? "优先核对 #" + overdue[0].id
+            : emptyNote || "本人暂无逾期子项或独立任务",
         () => filter(!overdueOnly),
         overdue.length ? "urgent" : "",
         "today-todos",
@@ -420,6 +435,13 @@ export function createToday(host, ctx, { details, navigationCard, timingFor }) {
         paint();
       });
       if (risks) link(todos, risks + " 项父任务风险，查看明细", showAll);
+      if (
+        ctx.role?.id === "PJ" &&
+        ctx.role.actions?.includes("scan_workflow_risks")
+      )
+        link(todos, "以上仅为本人待办，查看项目阻塞与风险", () =>
+          ctx.navigate("release-risks", { tab: "risks" }),
+        );
     }
     paint();
     function drawFollow() {
@@ -453,6 +475,14 @@ export function createToday(host, ctx, { details, navigationCard, timingFor }) {
     next.replaceChildren();
     const h = heading(next, "后续排期", "CalendarClock");
     link(h, "查看排期", byTime);
+    const reviews = later.filter((t) => t.stage === "review");
+    if (reviews.length)
+      add(
+        next,
+        "p",
+        "另有 " + reviews.length + " 项评审任务排在后续，不计入今日待办。",
+        "neon-note",
+      );
     for (const task of later.slice(0, 3))
       taskRow(next, ctx, task, timingFor(task));
     if (!later.length) empty(next, emptyNote || "当前待办中暂无后续任务。");

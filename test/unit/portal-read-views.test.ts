@@ -208,6 +208,7 @@ describe("WEB-03 门户查询结果", () => {
           {
             id: 21,
             title: "筛选缺陷",
+            assignedTo: { account: "rd", realname: "缺陷处理人甲" },
             severity: 1,
             status: "active",
             url: "https://zentao.example/bug/21",
@@ -229,6 +230,7 @@ describe("WEB-03 门户查询结果", () => {
       "进度联系人甲",
       "#65",
       "筛选缺陷",
+      "缺陷处理人甲",
       "本次反馈的进度卡片",
     );
   });
@@ -320,6 +322,7 @@ describe("WEB-03 门户查询结果", () => {
         unknownStoryIds: [],
       }),
       "缺少承诺快照",
+      "无法判断",
       "#29",
       "顺延",
       "等待依赖",
@@ -328,6 +331,25 @@ describe("WEB-03 门户查询结果", () => {
     );
   });
 
+  it("CR-021 无基线不报零，研发分类和排期标记分别说明", () => {
+    const missing = render("get_plan_progress", {
+      view: "commitment",
+      snapshots: [],
+      snapshotAvailable: false,
+      missingSnapshotProductIds: [29],
+      fulfilled: [],
+      carriedOver: [],
+      inserted: [],
+    });
+    shows(missing, "无法判断", "顺延");
+    expect(missing.textContent).not.toMatch(/兑现\s*0/u);
+    const queue = render("get_monthly_dev_queue", {
+      counts: { mainPool: 2, inDev: 1, notReady: 1 },
+      buckets: { inDev: [{ ...story, iterationNoPlan: true }] },
+      notReady: [story],
+    });
+    shows(queue, "每条需求只归入一类", "排期备注", "有迭代，缺计划");
+  });
   it("展示迭代指标的样本量、规则命中和禅道可见投入", () => {
     const emptyRate = { numerator: 0, denominator: 0, rate: null };
     shows(

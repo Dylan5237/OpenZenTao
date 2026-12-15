@@ -496,6 +496,17 @@ it("AC-23/24/26 团队只统计叶子和串行当前顺位，并报告执行读�
   assertNoSensitiveData(result, ["discard-this-field"]);
 });
 
+it("CR-021 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
+  const { service } = setup({ tasks: [] });
+  const result = await service.getStoryProgress({
+    storyId: 31,
+    format: "card",
+  });
+  expect(result.data).toMatchObject({
+    card: expect.stringContaining("下一步：待确认"),
+  });
+});
+
 it("AC-27/29 进度卡片与研发视图只展示各自所需内容，并用产品级问题判进展", async () => {
   const { service } = setup({
     tasks: [
@@ -2562,4 +2573,48 @@ it("CR-020 完整页按同产品 L3 计划纳入月外需求，保留原顺序",
   expect(result.data.maintained.map(({ id }) => id)).toEqual([200, 202]);
   expect(paths(fetch).filter((p) => p.endsWith("/plans"))).toHaveLength(1);
   expect(result.gaps).toEqual([]);
+});
+
+it("CR-021 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
+  const issue = {
+    id: 81,
+    product: 29,
+    story: 31,
+    severity: 2,
+    status: "active",
+    title: "示例问题",
+  };
+  const { service } = setup({
+    bugs: [
+      {
+        ...issue,
+        assignedTo: {
+          account: "dev",
+          email: "not-exposed",
+          password: "not-exposed",
+        },
+      },
+      { ...issue, id: 82 },
+    ],
+  });
+  const result = getStoryProgressOutputSchema.parse(
+    await service.getStoryProgress({ storyId: 31 }),
+  );
+  if (!("related" in result.data)) throw new Error("缺关联");
+  expect(result.data.related.bugs[0]).toMatchObject({
+    status: "active",
+    assignedTo: { account: "dev", untrusted: true },
+  });
+  expect(result.data.related.bugs[1]?.assignedTo).toBeUndefined();
+  expect(JSON.stringify(result)).not.toContain("not-exposed");
+  const own = setup({
+    account: "design",
+    bugs: [{ ...issue, assignedTo: "dev" }],
+  });
+  const limited = await own.service.getStoryProgress(
+    { storyId: 31, format: "card" },
+    { raisedByMe: true },
+  );
+  if (!("related" in limited.data)) throw new Error("缺关联");
+  expect(limited.data.related.bugs[0]?.assignedTo).toBeUndefined();
 });

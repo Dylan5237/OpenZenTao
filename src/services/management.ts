@@ -721,6 +721,13 @@ class ManagementRead {
       title: bounded(bug.title),
       severity: bug.severity,
       status: bounded(bug.status),
+      ...(bug.assignedTo && {
+        assignedTo: {
+          account: bounded(bug.assignedTo),
+          realname: bounded(this.people.get(bug.assignedTo) ?? ""),
+          untrusted: true as const,
+        },
+      }),
       story: bug.story ?? undefined,
       url: this.url("bug", bug.id),
       untrusted: true,

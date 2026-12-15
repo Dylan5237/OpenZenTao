@@ -1640,6 +1640,23 @@ async function visibleRelated(
   raisedByMe: boolean,
   requirementAssignedToMe: boolean,
 ): Promise<FullProgress["related"]> {
+  if (raisedByMe) {
+    related = {
+      ...related,
+      // 反馈方仅保留原来对外可见的字段，新增加的内部处理人不随对象透传。
+      bugs: related.bugs.map(
+        ({ id, title, severity, status, story, url, untrusted }) => ({
+          id,
+          title,
+          severity,
+          status,
+          ...(story && { story }),
+          url,
+          untrusted,
+        }),
+      ),
+    };
+  }
   if (!state.options.fresh) return related;
   const ids = numericIds([
     ...(related.pairs ?? []),
@@ -1938,13 +1955,14 @@ async function storyEvidence(
         : undefined,
       derivesFrom: relations.derivesFrom,
       bugs: bugs.map(
-        ({ id, title, severity, status }) =>
+        ({ id, title, severity, status, assignedTo }) =>
           ({
             id,
             title: bounded(title),
             severity,
             status: bounded(status),
             story: story.id,
+            ...(assignedTo && { assignedTo: state.person(assignedTo) }),
             url: state.url("bug", id),
             untrusted: true,
           }) satisfies FullProgress["related"]["bugs"][number],
@@ -3316,7 +3334,7 @@ export class TrackingService {
       selectedPlan(plans, story),
       true,
     );
-    const { item, progress, risks, stages, nextStage } = evidence;
+    const { item, progress, risks, stages } = evidence;
     const related = await visibleRelated(
       state,
       evidence.related,
@@ -3340,8 +3358,8 @@ export class TrackingService {
       const maintainer =
         item.maintainer?.realname || item.maintainer?.account || "待确认";
       const followUp =
-        nextStage && isStage(nextStage.stage)
-          ? stageNames[nextStage.stage]
+        item.nextStage && isStage(item.nextStage)
+          ? stageNames[item.nextStage]
           : "待确认";
       const nextDate =
         item.nextDeadline && item.nextDeadline >= state.today

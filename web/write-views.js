@@ -114,14 +114,16 @@ const businessFeedback = [
     full: true,
     placeholder: "描述现在遇到什么不便、希望达到什么效果…",
   }),
-  field("spec.scope", "本次实现范围", "textarea", {
+  field("spec.scope", "本次希望改什么（实现范围）", "textarea", {
     ...required,
     full: true,
+    placeholder: "例如，只在成员列表增加部门筛选，其他列表不变。",
     advanced: true,
   }),
-  field("verify", "验收标准", "textarea", {
+  field("verify", "怎样算解决（验收标准）", "textarea", {
     ...required,
     full: true,
+    placeholder: "例如，选部门后只显示该部门成员，取消筛选能恢复全员。",
     advanced: true,
   }),
 ];
@@ -150,11 +152,19 @@ const stageFields = stages.flatMap(([stage, label], index) => {
     (template === "feature" && index >= 3);
   const options = { when, advanced: true };
   return [
-    field(`assignees.${stage}`, `${label}负责人`, "text", {
-      when,
-      advanced: ["interface", "delivery"].includes(stage),
-      placeholder: "姓名或账号，留空按协作规范匹配",
-    }),
+    field(
+      `assignees.${stage}`,
+      `${label}负责人${stage === "dev" || stage === "interface" ? "（新建" + label + "任务时必填）" : ""}`,
+      "text",
+      {
+        when,
+        advanced: ["interface", "delivery"].includes(stage),
+        placeholder:
+          stage === "dev" || stage === "interface"
+            ? "请填一名同事的姓名或账号"
+            : "可填姓名或账号，默认人选见预览",
+      },
+    ),
     field(`dates.${stage}.estStarted`, `${label}预计开始`, "date", options),
     field(`dates.${stage}.deadline`, `${label}截止日期`, "date", options),
     field(`estimates.${stage}`, `${label}预计工时`, "hours", options),
@@ -502,6 +512,27 @@ function buildForm(make, tool, role, initial, options) {
   );
   form.noValidate = true;
   const fieldset = make("fieldset", "", "write-fieldset");
+  const teamListId = "decompose-visible-members";
+  const teams =
+    tool === "decompose_stories" && role === "RM"
+      ? (options.developmentTeams ?? [])
+      : [];
+  const accounts = new Map();
+  for (const team of teams) {
+    for (const member of team.members)
+      if (!accounts.has(member)) accounts.set(member, team.name);
+  }
+  if (accounts.size) {
+    const list = make("datalist");
+    list.setAttribute("id", teamListId);
+    for (const [account, group] of accounts) {
+      const option = make("option");
+      option.value = account;
+      option.label = group;
+      list.append(option);
+    }
+    fieldset.append(list);
+  }
   if (intakePage) fieldset.className += " intake-form-body";
   const progress = guided && make("ol", "", "intake-progress");
   if (guided) {
@@ -676,7 +707,7 @@ function buildForm(make, tool, role, initial, options) {
     const wrapper = make(
       "label",
       "",
-      guided
+      guided || simple
         ? "bzt-field is-full is-required"
         : prefix
           ? "bzt-field is-full"
@@ -764,6 +795,8 @@ function buildForm(make, tool, role, initial, options) {
       checkbox ? "bzt-checkbox" : "bzt-input",
     );
     control.name = spec.name;
+    if (accounts.size && spec.name.startsWith("assignees."))
+      control.setAttribute("list", teamListId);
     if (segmented) {
       control.type = "hidden";
       control.value = spec.choices[0][0];
@@ -906,6 +939,17 @@ function buildForm(make, tool, role, initial, options) {
     else appendField(spec);
   }
 
+  if (tool === "decompose_stories") {
+    const hint = make(
+      "p",
+      "首次接收先填研发负责人。执行可按产品和月份匹配，测试和验收默认按团队配置匹配。请在预览核对人选、日期和执行。已有阶段不会重复创建。",
+      "form-footer-note",
+    );
+    fieldset.append(hint);
+    settings.push(({ template }) => {
+      hint.hidden = template !== "feature";
+    });
+  }
   const modeField = locate("mode")?.control;
   const templateField = locate("template")?.control;
   const children = make("div");
@@ -961,12 +1005,12 @@ function buildForm(make, tool, role, initial, options) {
       }
       routing.textContent = simple
         ? completing
-          ? "补齐实际信息后，核对预览并提交草稿。"
-          : "提交时先核对诉求内容。"
+          ? "第 2 步 · 写清改什么、怎样算解决，再核对草稿。"
+          : "第 1 步 · 选择平台与模块、反馈渠道并描述问题，下一步补充验收条件。"
         : guided && step !== lastStep
           ? `下一步：${intakeSteps[step + 1]}`
           : "先核对内容和指派对象，确认后才会创建草稿。";
-      submitLabel = simple && !completing ? "提交诉求" : "预览并创建";
+      submitLabel = simple && !completing ? "下一步" : "预览并创建";
       if (guided) submitLabel = step === lastStep ? "预览需求" : "下一步";
       if (wizard) {
         submitLabel = step === lastStep ? "生成草稿预览" : routing.textContent;
@@ -1123,6 +1167,8 @@ function buildForm(make, tool, role, initial, options) {
 
   function payload(currentStep) {
     const input = {};
+    if (simple && catalogPickers.get("")?.control.value === "")
+      throw fieldError("请选择涉及平台与功能模块。", "product");
     if (
       options.writeNotification === false &&
       specs.some((s) => s.name === "notify")
@@ -1677,7 +1723,9 @@ function taskReview(make, output, preview) {
           "负责人 " + withOrigin(fields.assignedTo, person),
           fields.estStarted && "开始 " + withOrigin(fields.estStarted),
           fields.deadline && "截止 " + withOrigin(fields.deadline),
-          fields.estimate && "预计工时 " + withOrigin(fields.estimate),
+          fields.estimate
+            ? "预计工时 " + withOrigin(fields.estimate)
+            : "工时未估算（排期可能显示 0 小时）",
         ]
           .filter(Boolean)
           .join(" · "),
@@ -1696,14 +1744,21 @@ function previewBody(
   modal,
   tool,
   catalog,
+  role,
 ) {
   if (showHeading) output.append(make("h2", "操作预览"));
   const summary = make("div", "", "bzt-alert tone-info");
+  const feedback = tool === "create_story" && role === "FB";
   const summaryBody = make("div");
   summaryBody.append(make("strong", `即将执行：${plan.preview.summary}`));
   if (plan.preview.affects.length)
     summaryBody.append(
-      make("p", `影响范围 ${plan.preview.affects.join("、")}`, "alert-sub"),
+      make(
+        "p",
+        (feedback ? "涉及的同事账号 " : "影响范围 ") +
+          plan.preview.affects.join("、"),
+        "alert-sub",
+      ),
     );
   if (input?.backfilled?.actualStartedAt)
     summaryBody.append(
@@ -1733,7 +1788,7 @@ function previewBody(
   }
   let content = output;
   const reviewStory =
-    modal &&
+    (modal || feedback) &&
     (tool === "create_story" || tool === "handoff_story") &&
     plan.preview.steps.some(({ action }) => action.startsWith("story.create"));
   // 子任务和其他操作可能使用不同字段。只有标准接收拆解才收起逐字段预览。
@@ -1812,7 +1867,14 @@ function previewBody(
     const body = make("div");
     const notices = new Map();
     for (const { code, message } of plan.warnings) {
-      const label = /^R\d+$/u.test(code) ? code + " " + message : message;
+      const label =
+        feedback &&
+        code === "R06" &&
+        message === "待挂计划：该模块本月缺少 L3 计划，请补建并挂入。"
+          ? "该模块本月还没有对应计划。提交后请联系负责同事补建并关联计划，当前没有承诺交付时间。"
+          : /^R\d+$/u.test(code)
+            ? code + " " + message
+            : message;
       notices.set(label, (notices.get(label) ?? 0) + 1);
     }
     body.append(
@@ -2009,7 +2071,7 @@ export function renderWrite(
     inline.hidden = true;
     inline.replaceChildren();
     output = detail;
-    title.textContent = level ? `${level} · ${label}` : label;
+    title.textContent = level && role !== "FB" ? `${level} · ${label}` : label;
     opIdChip.textContent = opId ?? "";
     opIdChip.hidden = !opId;
     dialog.setAttribute("aria-label", label);
@@ -2216,6 +2278,7 @@ export function renderWrite(
         modal,
         tool,
         options.intakeCatalog,
+        role,
       );
       revealResult("操作预览");
       if (
@@ -2386,6 +2449,9 @@ export function renderWrite(
           output === inline,
           entry.input,
           modal,
+          tool,
+          options.intakeCatalog,
+          role,
         );
         showConfirmation(entry);
       }
@@ -2429,6 +2495,9 @@ export function renderWrite(
             output === inline,
             entry.input,
             modal,
+            tool,
+            options.intakeCatalog,
+            role,
           );
           showConfirmation(entry);
         }
@@ -2456,6 +2525,9 @@ export function renderWrite(
       entry.receipt = matchedReceipt(entry, response.data);
       entry.inaccessible = false;
       renderReceipt(entry);
+      output.append(
+        make("p", "已按原操作编号重新核对回执。", "form-footer-note"),
+      );
       options.onReceipt?.(entry.receipt);
     } catch (error) {
       if (current()) {
@@ -2532,6 +2604,22 @@ export function renderWrite(
       if (lookup.isConnected) return lookupReceipt(entry);
     });
     buttons.append(lookup);
+    if (
+      receipt?.status === "confirmed" &&
+      options.openIntake &&
+      entry.plan?.intakes?.length === 1
+    ) {
+      const { intakeId } = entry.plan.intakes[0];
+      const track = make("button", "查看受理进度", "btn-secondary btn-sm");
+      track.type = "button";
+      track.addEventListener("click", () => {
+        if (current() && !busy && entry === attempt) {
+          startNewOperation(entry);
+          if (!attempt) options.openIntake(intakeId);
+        }
+      });
+      buttons.append(track);
+    }
     if (receipt?.status === "confirmed" && options.openCreated) {
       for (const { type, id } of receipt.created) {
         if (type !== "story") continue;

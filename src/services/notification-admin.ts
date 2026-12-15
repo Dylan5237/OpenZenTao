@@ -66,6 +66,7 @@ import {
 } from "./recipient-authorization.ts";
 import {
   previewTaskDigest,
+  safeTaskNotificationText,
   type TaskDeadlineScope,
 } from "./task-deadline-notify.ts";
 
@@ -773,7 +774,7 @@ export function createNotificationAdmin(options: {
                   membership: recipient?.membership ?? personMembers[0],
                   notificationPolicy: policy,
                 },
-                // 派发和个人预览按任务编号排序。卡片只展示前三条，不能用采集顺序截断。
+                // 派发和个人预览按任务编号排序。消息按字节上限截取，不能用采集顺序截断。
                 [...tasks].sort((a, b) => a.id - b.id),
                 context.workbenchUrl,
               );
@@ -786,6 +787,28 @@ export function createNotificationAdmin(options: {
               quietHoursPolicy: schedule?.quietHoursPolicy ?? null,
               emptyDigestBehavior: schedule?.emptyDigestBehavior ?? null,
               ...preview,
+              ...(preview
+                ? {
+                    taskLabels: Object.fromEntries(
+                      Object.values(preview.segments)
+                        .flat()
+                        .flatMap((id) => {
+                          const task = tasksById.get(id);
+                          return task
+                            ? [
+                                [
+                                  id,
+                                  safeTaskNotificationText(
+                                    task.name,
+                                    scope.env,
+                                  ),
+                                ],
+                              ]
+                            : [];
+                        }),
+                    ),
+                  }
+                : {}),
             };
           },
         );

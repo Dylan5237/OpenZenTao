@@ -113,7 +113,7 @@ function setup({
   planned?: (typeof story)[];
   tasks?: (typeof testTask & { finishedDate?: string; realStarted?: string })[];
   executions?: (typeof execution)[];
-  bugs?: (typeof bug)[];
+  bugs?: (typeof bug & { assignedTo?: string })[];
   failure?: "tasks" | "truncated";
   store?: ReturnType<typeof openLocalStore>;
   useDirectory?: boolean;
@@ -1278,4 +1278,26 @@ it("CR-020 AC-60a 计划成员逐条验证，共享同一批执行任务页", as
   );
   expect(paths.filter((p) => p.includes("/v1/stories/"))).toHaveLength(80);
   expect(paths.filter((p) => p.endsWith("/tasks"))).toHaveLength(40);
+});
+
+it("CR-021 版本核对只显示已获准读取的实际缺陷指派人", async () => {
+  const { service } = setup({
+    bugs: [
+      { ...bug, assignedTo: "dev" },
+      { ...bug, id: 82, assignedTo: "" },
+    ],
+  });
+  const { data } = getPlanProgressOutputSchema.parse(
+    await service.getPlanProgress({
+      view: "release",
+      product: "29",
+      version: "V7.0.3",
+    }),
+  );
+  if (data.view !== "release") throw new Error("未返回发布门禁");
+  expect(data.openBugs[0]?.assignedTo).toMatchObject({
+    account: "dev",
+    untrusted: true,
+  });
+  expect(data.openSeriousBugs[1]?.assignedTo).toBeUndefined();
 });

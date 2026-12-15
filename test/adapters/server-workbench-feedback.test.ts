@@ -199,3 +199,16 @@ it("限制每人每分钟新增反馈数量，重试不占用名额，窗口后�
   expect((await client.send(endpoint, page)).status).toBe(200);
   expect(rows()).toHaveLength(21);
 });
+
+it("CR-021 标注仅可记录固定弹窗名，不接受动态业务标题", async () => {
+  await setup();
+  const alice = browser(await fixture.start({ readOnly: true }));
+  await login(alice);
+  expect(
+    (await alice.send(endpoint, { ...mark, page: "需求详情 #118" })).status,
+  ).toBe(400);
+  expect(
+    (await alice.send(endpoint, { ...mark, page: "起草需求" })).status,
+  ).toBe(200);
+  expect(JSON.parse(String(rows()[0]?.payload)).page).toBe("起草需求");
+});

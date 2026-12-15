@@ -219,6 +219,14 @@ export function categoryLabel(category) {
   return { design: "设计态", feature: "研发需求", other: "其他" }[category];
 }
 
+// 回执是本人受理记录的键，不是需求编号，也不应进入标题的模糊查询。
+export function intakeReference(text) {
+  const match = /^INT-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/iu.exec(
+    text.trim(),
+  );
+  return match && "INT-" + match[1].toLowerCase();
+}
+
 export function filterControls(
   parent,
   {
@@ -227,6 +235,7 @@ export function filterControls(
     onChange,
     initialSearch = "",
     matchNumber,
+    openIntake,
     placeholder = "关键词 / #ID…",
     native = false,
     unit = "项",
@@ -270,6 +279,15 @@ export function filterControls(
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.addEventListener("input", onChange);
+  if (openIntake)
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      const id = intakeReference(input.value);
+      if (id) {
+        event.preventDefault();
+        openIntake(id);
+      }
+    });
   const controls = fields.map(({ label, value, options }) => {
     const select = add(bar, "select", undefined, prefix + "-select");
     select.setAttribute("aria-label", label);
@@ -298,6 +316,25 @@ export function filterControls(
   }
   return {
     reset,
+    showIntake(content) {
+      if (!openIntake || !/^INT-[a-f0-9-]*$/iu.test(input.value.trim()))
+        return false;
+      const id = intakeReference(input.value);
+      tally.textContent = "受理回执";
+      const box = add(content, "div", undefined, "empty-state-action");
+      add(
+        box,
+        "p",
+        id
+          ? "按回执编号查询本人诉求，不受当前列表筛选限制。"
+          : "请粘贴完整的 INT- 受理回执编号。",
+        "empty-inline",
+      );
+      if (id)
+        button(box, "查看受理进度", () => openIntake(id), "btn-primary btn-sm");
+      button(box, "清空筛选", reset, "btn-secondary btn-xs");
+      return true;
+    },
     hasActive() {
       return Boolean(
         input.value.trim() ||

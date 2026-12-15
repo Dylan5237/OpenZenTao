@@ -897,6 +897,20 @@ it("设计组试点个人任务预览与派发同按接收授权的产品范围"
   f.fake.tasks.set(35, { ...deadlineTask(35, 8), assignedTo: "alice" });
   const preview = await f.preview(await f.login("alice"));
   expect(preview.taskDeadline.items.map(({ id }) => id)).toEqual([31]);
+  expect(preview.taskDeadline).toMatchObject({
+    digest: { includedTaskIds: [31] },
+  });
+  const simulation = await f.admin(await f.login("admin"), "simulate", {});
+  expect(simulation).toMatchObject({
+    details: [
+      expect.objectContaining({
+        recipientAccount: "alice",
+        state: "simulated",
+        digestTasks: [{ id: 31, covered: true }],
+      }),
+    ],
+  });
+  expect(f.sent).toHaveLength(0);
   const policy = await f.admin(await f.login("admin"), "policy/preview", {
     policy: { enabled: true },
   });
@@ -905,6 +919,7 @@ it("设计组试点个人任务预览与派发同按接收授权的产品范围"
       expect.objectContaining({
         account: "alice",
         segments: { overdue: [], due_today: [31], due_soon: [] },
+        includedTaskIds: [31],
       }),
     ]),
   });

@@ -2046,6 +2046,15 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       const people = summarizeTaskPolicyForMembers(policy, evidence.members);
       const conflicts = people.flatMap(({ conflicts }) => conflicts);
       const taskResults = [];
+      const simulatedDigests = new Map<
+        string,
+        { id: number; covered: boolean }[]
+      >();
+      const simulatedRow = z.object({
+        scenario: z.literal("task_daily_digest"),
+        state: z.literal("simulated"),
+        recipientAccount: z.string(),
+      });
       const conflicted = new Set(
         people
           .filter(({ conflicted }) => conflicted)
@@ -2059,10 +2068,16 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         );
       if (!departmentUnavailable)
         for (const source of recipients)
-          if (!conflicted.has(source.account))
-            taskResults.push(
-              await runTaskDeadlineNotifications(source, simulation),
+          if (!conflicted.has(source.account)) {
+            const result = await runTaskDeadlineNotifications(
+              withTaskCardLinks(source),
+              simulation,
+              notificationPreviewLink,
             );
+            if (result.simulatedDigest)
+              simulatedDigests.set(source.account, result.simulatedDigest);
+            taskResults.push(result);
+          }
       const scopeProducts =
         collectorConfig?.instances[scope.instanceId]?.products ??
         Object.keys(scope.team.products).map(Number);
@@ -2121,7 +2136,15 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         taskGaps,
         bugs,
         outbox: simulation.summary(scope.instanceId),
-        details: simulation.listOutbox(scope.instanceId, { limit: 100 }).items,
+        details: simulation
+          .listOutbox(scope.instanceId, { limit: 100 })
+          .items.map((row) => {
+            const parsed = simulatedRow.safeParse(row);
+            const digestTasks = parsed.success
+              ? simulatedDigests.get(parsed.data.recipientAccount)
+              : undefined;
+            return digestTasks ? { ...row, digestTasks } : row;
+          }),
       };
     } finally {
       notifier?.close();

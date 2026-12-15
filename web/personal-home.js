@@ -1017,6 +1017,11 @@ export async function renderPersonalHome(container, ctx) {
     if (urgent) summary.push("先跟进 " + urgent + " 项逾期任务");
     if (today) summary.push(today + " 项任务今天到期");
     if (incoming) summary.push(incoming + " 条需求待接收或评审");
+    const laterReviews = tasks.filter(
+      (t) => t.stage === "review" && t.timeState === "due_soon",
+    );
+    if (laterReviews.length)
+      summary.push(laterReviews.length + " 项评审任务即将到期");
     if (collaboration) {
       const pending = collaboration.queue.filter(
         ({ transfer }) => transfer,

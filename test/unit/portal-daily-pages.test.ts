@@ -1124,6 +1124,67 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(root.textContent).toContain("#88");
   });
 
+  it("CR-021 只读查重返回能继续写，清空只影响当前草稿", async () => {
+    const call = vi.fn<Call>();
+    const ctx = {
+      ...context(call, ["query_stories"]),
+      readOnly: true,
+      localDraft: {},
+    };
+    const root = new ElementStub("main");
+    await renderIntake(root, ctx);
+    const problem = root.find((n) => n.tagName === "textarea");
+    problem.value = "列表查重后可继续填";
+    await problem.emit("input");
+    await button(root, "查看已有需求").emit("click");
+    expect(ctx.navigate).toHaveBeenCalledWith("stories");
+    await renderIntake(root, ctx);
+    expect(root.find((n) => n.tagName === "textarea").value).toBe(
+      problem.value,
+    );
+    expect(root.textContent).toContain("列表查重后可继续填");
+    await button(root, "清空草稿").emit("click");
+    await renderIntake(root, ctx);
+    expect(root.find((n) => n.tagName === "textarea").value).toBe("");
+    // 右侧仍会读取本人待关联需求，不应将草稿带入读取参数。
+    expect(call.mock.calls.every(([name]) => name === "query_stories")).toBe(
+      true,
+    );
+    expect(JSON.stringify(call.mock.calls)).not.toContain("列表查重后可继续填");
+  });
+
+  it("CR-021 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(
+        result({
+          story: { ...story, version: "V1" },
+          progress: story.progress,
+          people: {},
+          stages: [],
+          related: { bugs: [] },
+          risks: [],
+        }),
+      )
+      .mockResolvedValueOnce(result({ scope: "仅当前列表", tasks: [] }))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("拒绝"), { code: "PERMISSION_DENIED" }),
+      );
+    const root = new ElementStub("main");
+    await renderStoryDrawer(
+      root,
+      { ...context(call, ["get_story_progress"]), serverMode: true },
+      72,
+    );
+    await button(root, "范围与验收").emit("click");
+    expect(root.textContent).toContain("仅当前列表");
+    expect(root.textContent).toContain(story.title);
+    expect(root.textContent).toContain("V1");
+    await button(root, "同步详情").emit("click");
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).not.toContain("仅当前列表");
+  });
+
   it("CR-018 只读提需允许一句话起草、回看与手动复制，不调用写入、不保存原文", async () => {
     const call = vi.fn<Call>();
     const ctx = { ...context(call), readOnly: true };

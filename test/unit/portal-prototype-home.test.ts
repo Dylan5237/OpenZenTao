@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The packaged portal is a native browser module.
 import { renderWorkbench } from "../../web/workbench-page.js";
 // @ts-expect-error The packaged portal is a native browser module.
+import { digestSummary } from "../../web/neon-today.js";
+// @ts-expect-error The packaged portal is a native browser module.
 import { renderPersonalHome, renderAgenda } from "../../web/personal-home.js";
 
 class ElementStub {
@@ -1362,6 +1364,34 @@ describe("WEB-03 原型角色工作台", () => {
     expect(ctx.navigate).not.toHaveBeenCalled();
   });
 
+  it("CR-021 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
+    const { root, ctx } = page(
+      "FB",
+      "业务反馈者",
+      ["get_my_work", "get_story_progress"],
+      { get_my_work: data({ raised: [story] }) },
+    );
+    await renderWorkbench(root, ctx);
+    const search = find(root, "input");
+    search.edit("INT-abc");
+    shows(root, "请粘贴完整");
+    expect(ctx.openTool).not.toHaveBeenCalled();
+    const intakeId = "INT-aabbccdd-1234-5678-8888-0123456789ab";
+    search.edit(intakeId);
+    expect(root.textContent).not.toContain("暂无需求记录");
+    find(root, "button", "查看受理进度").click();
+    expect(ctx.openTool).toHaveBeenCalledWith("get_story_progress", {
+      intakeId,
+      format: "card",
+    });
+    search.keydown("Enter");
+    expect(ctx.openTool).toHaveBeenCalledTimes(2);
+    search.edit("37");
+    shows(root, story.title);
+    search.keydown("Enter");
+    expect(ctx.openTool).toHaveBeenCalledTimes(2);
+  });
+
   it("业务反馈显示本人诉求的四步进度，带着原话进入预览流程", async () => {
     const { root, ctx } = page(
       "FB",
@@ -1373,7 +1403,8 @@ describe("WEB-03 原型角色工作台", () => {
     shows(
       root,
       "业务反馈者工作台",
-      "一句话提出新诉求",
+      "提出新诉求",
+      "下一步补充",
       "我反馈的需求进展",
       "已受理",
       "设计方案",
@@ -1585,6 +1616,66 @@ describe("WEB-03 原型角色工作台", () => {
     shows(root, "新分配的正常任务");
     expect(root.descendants((entry) => entry.tag === "a")).toHaveLength(1);
     expect(ctx.openTool).not.toHaveBeenCalled();
+  });
+
+  it("CR-021 测试就绪单列本人可见的研发完成但无测试任务，不能冒充可开测", async () => {
+    const { root, ctx } = page(
+      "QA",
+      "测试人员",
+      ["get_my_work", "scan_workflow_risks", "get_story_progress"],
+      {
+        get_my_work: data({ can_start: { tests: [], upcomingTests: [] } }),
+        scan_workflow_risks: data({
+          hits: [
+            { rule: "R02", object: { type: "story", id: 108, title: "去重" } },
+            {
+              rule: "R02",
+              waived: {},
+              object: { type: "story", id: 5, title: "不应出现" },
+            },
+          ],
+        }),
+      },
+    );
+    await renderWorkbench(root, ctx);
+    shows(root, "缺测试任务", "#108", "去重", "请研发主管补建");
+    expect(root.textContent).not.toContain("不应出现");
+    expect(ctx.call.mock.calls).toContainEqual([
+      "scan_workflow_risks",
+      { scope: { mine: true }, rules: ["R02"] },
+    ]);
+    expect(root.textContent).not.toContain("可开始");
+  });
+  it("CR-021 主管查看需求评审和个人后续评审任务，按需求去重", async () => {
+    const { root, ctx } = page(
+      "DM",
+      "设计主管",
+      ["get_my_work", "query_stories", "get_story_progress"],
+      {
+        get_my_work: data({
+          maintained: [],
+          action: {
+            toReview: [story],
+            dueSoon: [
+              {
+                ...task,
+                id: 1192,
+                stage: "review",
+                status: "wait",
+                story: { id: 119, title: "申请入组" },
+                deadline: "2026-11-27",
+              },
+              { ...task, id: 372, stage: "review", story },
+            ],
+          },
+        }),
+        query_stories: data({ items: [] }),
+      },
+    );
+    await renderWorkbench(root, ctx);
+    shows(root, "#119", "申请入组", "2026-11-27", "评审任务");
+    expect(root.textContent.match(/申请入组/gu)).toHaveLength(1);
+    expect(root.textContent).not.toContain("#372");
   });
 
   it("测试人员只依真实就绪分组展示两个任务栏，并选择实际发布版本", async () => {
@@ -2092,7 +2183,10 @@ describe("Neon 首屏", () => {
       taskDeadline: {
         mode: "dry-run",
         completeness: "complete",
-        digest: { segments: { overdue: [11], due_today: [14], due_soon: [] } },
+        digest: {
+          segments: { overdue: [11], due_today: [14], due_soon: [] },
+          includedTaskIds: [11],
+        },
       },
     }));
     await renderPersonalHome(root, {
@@ -2107,10 +2201,14 @@ describe("Neon 首屏", () => {
       openNotificationPreview,
       readNotificationPreview,
     });
+    expect(
+      digestSummary(await readNotificationPreview.mock.results[0]?.value)
+        .excerpt,
+    ).toBe("卡片展示 1 项，共 2 项");
     const today = root.descendants((n) => n.className === "neon-dashboard")[0]!;
     shows(
       today,
-      "已逾期任务",
+      "我的已逾期任务",
       "今日待处理",
       "我在跟进",
       "企微提醒",
