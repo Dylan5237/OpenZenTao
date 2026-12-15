@@ -7,6 +7,8 @@ import {
   externalLink,
   person,
   progressTitle,
+  displayProgress,
+  preparation,
   stageLabels,
 } from "./meridian-home-controls.js";
 import { pendingItems } from "./workbench-skeleton.js";
@@ -357,12 +359,13 @@ function designWork(data, account) {
     for (const story of items) {
       if (seen.has(story.id)) continue;
       seen.add(story.id);
+      const step = preparation(story);
       queue.push({
         story,
-        label,
+        label: story.status === "reviewing" && step ? step.label : label,
         hint: story.waitingFor
           ? "等待 " + person(story.waitingFor) + " 补齐材料"
-          : hint,
+          : (step?.next ?? hint),
       });
     }
   }
@@ -383,7 +386,11 @@ function designWork(data, account) {
         hint: storyActions.get(stage),
         transfer: true,
       });
-    } else if ((owner && owner !== account) || stage === "已移交") {
+    } else if (
+      (owner && owner !== account) ||
+      stage === "已移交" ||
+      (!owner && story.nextTimeState === "overdue")
+    ) {
       following.push({
         story,
         hint: ["待移交", "待传递"].includes(stage)
@@ -691,6 +698,12 @@ export async function renderPersonalHome(container, ctx) {
         );
 
   const statusHost = add(root, "div", undefined, "ph-status-host");
+  const recentHost = add(root, "div", undefined, "page-sub");
+  function clearRecent() {
+    recentHost.replaceChildren();
+    recentHost.hidden = true;
+  }
+  clearRecent();
   const dashboard = staged
     ? add(root, "div", undefined, "neon-dashboard")
     : undefined;
@@ -1017,6 +1030,11 @@ export async function renderPersonalHome(container, ctx) {
     if (urgent) summary.push("先跟进 " + urgent + " 项逾期任务");
     if (today) summary.push(today + " 项任务今天到期");
     if (incoming) summary.push(incoming + " 条需求待接收或评审");
+    const laterReviews = tasks.filter(
+      (t) => t.stage === "review" && t.timeState === "due_soon",
+    );
+    if (laterReviews.length)
+      summary.push(laterReviews.length + " 项评审任务即将到期");
     if (collaboration) {
       const pending = collaboration.queue.filter(
         ({ transfer }) => transfer,
@@ -1387,7 +1405,7 @@ export async function renderPersonalHome(container, ctx) {
     for (const story of data.action.toReceive ?? [])
       pushItem(story, "待接收", "primary");
     for (const story of data.action.toReview ?? [])
-      pushItem(story, "待评审", "purple");
+      pushItem(story, preparation(story)?.label ?? "待评审", "purple");
     for (const story of data.waiting_ready ?? [])
       pushItem(story, "未就绪", "warn");
 
@@ -1645,12 +1663,12 @@ export async function renderPersonalHome(container, ctx) {
     badge(titleRow, total, "primary");
     const statuses = new Map();
     for (const { story } of rows) {
-      const state = story.progress?.value;
+      const state = displayProgress(story)?.value;
       if (state) statuses.set(state, (statuses.get(state) ?? 0) + 1);
     }
     const hints = [...statuses]
       .sort(([a], [b]) => Number(b === "待验收") - Number(a === "待验收"))
-      .slice(0, 2)
+      .slice(0, ctx.role?.id === "FB" ? statuses.size : 2)
       .map(([state, n]) => state + " " + n);
     const firstStory =
       rows.find(({ story }) => story.progress?.value === "待验收") ?? rows[0];
@@ -1729,10 +1747,16 @@ export async function renderPersonalHome(container, ctx) {
         story.progress &&
         !(followUp && ["测试中", "研发中", "待测试"].includes(progress))
       ) {
-        badge(rowTitle, progressTitle(story.progress), "muted");
+        badge(rowTitle, progressTitle(displayProgress(story)), "muted");
       }
       if (followUp) add(main, "span", followUp, "item-row-sub");
       const guidance =
+        (story.riskCodes?.includes("R02")
+          ? "研发已完成，测试接续待核对。请联系" +
+            (story.receiver ? person(story.receiver) : "研发主管") +
+            "核对测试安排。"
+          : undefined) ??
+        preparation(story)?.next ??
         (story.currentOwner?.account !== ctx.account &&
         ["待移交", "待传递"].includes(progress)
           ? "与当前处理人核对交接安排"
@@ -1887,6 +1911,7 @@ export async function renderPersonalHome(container, ctx) {
     try {
       const rest = await read(restGroups, mode);
       if (!isCurrent() || currentRun !== runId) return;
+      clearRecent();
       const gaps = Array.isArray(rest?.gaps) ? [...rest.gaps] : [];
       // 两次查询间可能发生改派或撤权，第二次只交付当前能证明的集合。
       if (staged) {
@@ -1925,6 +1950,7 @@ export async function renderPersonalHome(container, ctx) {
       redrawAll();
     } catch (error) {
       if (!isCurrent() || currentRun !== runId) return;
+      clearRecent();
       if (staged) {
         data = emptyData();
         followUps.clear();
@@ -1949,6 +1975,7 @@ export async function renderPersonalHome(container, ctx) {
 
   async function loadAll(mode) {
     const currentRun = ++runId;
+    clearRecent();
     root.removeAttribute?.("data-home-ready");
     root.removeAttribute?.("data-home-complete");
     maintenanceHint = undefined;
@@ -2000,6 +2027,28 @@ export async function renderPersonalHome(container, ctx) {
       inbox().length
     )
       root.setAttribute("data-home-ready", "true");
+    else if (ctx.readRecent && !mode && ctx.openStory) {
+      const firstRows = await ctx.readRecent().catch(() => null);
+      if (!isCurrent() || currentRun !== runId) return;
+      if (firstRows?.ok && firstRows.data?.raised?.length) {
+        recentHost.hidden = false;
+        add(
+          recentHost,
+          "p",
+          firstRows.gaps?.length
+            ? "近期提出的需求 · 部分未读取，正在核对完整工作清单。"
+            : "近期提出的需求 · 正在核对完整工作清单。",
+        );
+        for (const story of firstRows.data.raised)
+          button(
+            recentHost,
+            "#" + story.id + " " + story.title,
+            () => ctx.openStory(story.id),
+            "btn-secondary btn-sm",
+          );
+        root.setAttribute("data-home-ready", "true");
+      }
+    }
     await Promise.all([loadStage2(currentRun, mode), noticeRead]);
   }
 

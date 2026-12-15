@@ -2,6 +2,7 @@ import {
   badge,
   createMemberNameResolver,
   createSearchablePicker,
+  digestExcerpt,
   el,
   openConfirmModal,
   openDrawer,
@@ -719,7 +720,6 @@ export async function renderPolicyPage(container, ctx) {
     );
     const user = ctx.catalog.users?.find((row) => row.account === account);
     function rangeWarning() {
-      if (outside) return "不在试点成员范围";
       if (!grant) return "未读取到接收授权";
       if (grant.principalType === "wecom_only") {
         if (scene !== 3) return "纯企微成员仅支持 Bug 提醒";
@@ -743,7 +743,10 @@ export async function renderPolicyPage(container, ctx) {
       }
       return null;
     }
-    const reason = rangeWarning();
+    const reason =
+      [outside && "不在试点成员范围", rangeWarning()]
+        .filter(Boolean)
+        .join(" · ") || null;
     const keyEvents = draftPolicy.global.keyEvents ?? {};
     return {
       reason,
@@ -825,7 +828,7 @@ export async function renderPolicyPage(container, ctx) {
                 null,
                 [
                   "",
-                  "任务状态有更新，请前往工作台核对指派和截止时间。",
+                  "这里是规则示例，是否触发取决于任务变化。当天汇总已列出且截止日和风险不变的任务，不再单发同类到期或逾期提醒。新指派单独判断。",
                   "所管理的任务已调整截止日期，请核对改期记录。",
                   "您反馈的 Bug 已受理，请关注后续处理进度。",
                 ][scene],
@@ -1081,6 +1084,21 @@ export async function renderPolicyPage(container, ctx) {
             )
             .map((row) => {
               const counts = row.segments ?? {};
+              const groups = [
+                ["已逾期", counts.overdue],
+                ["今日到期", counts.due_today],
+                ["即将到期", counts.due_soon],
+              ];
+              const ids = new Set(
+                groups.flatMap(([, items]) =>
+                  Array.isArray(items) ? items : [],
+                ),
+              );
+              const excerpt = digestExcerpt(
+                ids,
+                row.includedTaskIds,
+                preview.incomplete,
+              );
               return el(
                 "article",
                 { class: "na-card" },
@@ -1113,11 +1131,7 @@ export async function renderPolicyPage(container, ctx) {
                       el(
                         "p",
                         { class: "na-chip-list" },
-                        [
-                          ["已逾期", counts.overdue],
-                          ["今日到期", counts.due_today],
-                          ["即将到期", counts.due_soon],
-                        ].map(([label, count]) =>
+                        groups.map(([label, count]) =>
                           badge(
                             label +
                               " " +
@@ -1140,6 +1154,38 @@ export async function renderPolicyPage(container, ctx) {
                         : renderWecomMessagePreview(
                             row.message ?? row.previewMessage,
                           ),
+                      ids.size
+                        ? el(
+                            "details",
+                            null,
+                            el(
+                              "summary",
+                              null,
+                              excerpt ?? "核对任务明细（" + ids.size + " 项）",
+                            ),
+                            el(
+                              "ul",
+                              null,
+                              groups.flatMap(([label, items]) =>
+                                Array.isArray(items)
+                                  ? items.map((id) =>
+                                      el(
+                                        "li",
+                                        null,
+                                        label + " · #" + id,
+                                        Array.isArray(row.includedTaskIds) &&
+                                          !row.includedTaskIds.includes(id)
+                                          ? "（卡片未列出）"
+                                          : "",
+                                        " ",
+                                        row.taskLabels?.[id] ?? "",
+                                      ),
+                                    )
+                                  : [],
+                              ),
+                            ),
+                          )
+                        : null,
                     ],
               );
             }),

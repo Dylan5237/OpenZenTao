@@ -327,6 +327,7 @@ function setup({
         intake: localStore.intake,
         storyRoles: localStore.storyRoles,
         cache: useCache ? localStore.cache : undefined,
+        storyIndex: localStore.storyIndex,
       },
     }),
     fetch,
@@ -494,6 +495,41 @@ it("AC-23/24/26 团队只统计叶子和串行当前顺位，并报告执行读�
   expect(result.data.parentRisks?.map(({ task }) => task.id)).toEqual([10]);
   expect(result.data.groups.map(({ key }) => key)).toEqual(["other"]);
   assertNoSensitiveData(result, ["discard-this-field"]);
+});
+
+it.each([
+  ["draft", "准备中", "待当前处理人评估"],
+  ["reviewing", "待审核", "核对范围与验收条件"],
+])(
+  "进度卡区分 %s 与实际阶段，不虚构下一步研发",
+  async (status, label, next) => {
+    const { service } = setup({
+      stories: [{ ...story, status, executions: [] }],
+      tasks: [],
+    });
+    const { data } = await service.getStoryProgress({
+      storyId: 31,
+      format: "card",
+    });
+    expect(data).toMatchObject({
+      progress: { value: "未就绪" },
+      card: expect.stringContaining("当前：" + label),
+    });
+    expect(data).toMatchObject({
+      card: expect.stringContaining("下一步：" + next),
+    });
+  },
+);
+
+it("CR-023 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
+  const { service } = setup({ tasks: [] });
+  const result = await service.getStoryProgress({
+    storyId: 31,
+    format: "card",
+  });
+  expect(result.data).toMatchObject({
+    card: expect.stringContaining("下一步：待确认"),
+  });
 });
 
 it("AC-27/29 进度卡片与研发视图只展示各自所需内容，并用产品级问题判进展", async () => {
@@ -2710,4 +2746,98 @@ it("CR-020 完整页按同产品 L3 计划纳入月外需求，保留原顺序",
   expect(result.data.maintained.map(({ id }) => id)).toEqual([200, 202]);
   expect(paths(fetch).filter((p) => p.endsWith("/plans"))).toHaveLength(1);
   expect(result.gaps).toEqual([]);
+});
+
+it("CR-023 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
+  const issue = {
+    id: 81,
+    product: 29,
+    story: 31,
+    severity: 2,
+    status: "active",
+    title: "示例问题",
+  };
+  const { service } = setup({
+    bugs: [
+      {
+        ...issue,
+        assignedTo: {
+          account: "dev",
+          email: "not-exposed",
+          password: "not-exposed",
+        },
+      },
+      { ...issue, id: 82 },
+    ],
+  });
+  const result = getStoryProgressOutputSchema.parse(
+    await service.getStoryProgress({ storyId: 31 }),
+  );
+  if (!("related" in result.data)) throw new Error("缺关联");
+  expect(result.data.related.bugs[0]).toMatchObject({
+    status: "active",
+    assignedTo: { account: "dev", untrusted: true },
+  });
+  expect(result.data.related.bugs[1]?.assignedTo).toBeUndefined();
+  expect(JSON.stringify(result)).not.toContain("not-exposed");
+  const own = setup({
+    account: "design",
+    bugs: [{ ...issue, assignedTo: "dev" }],
+  });
+  const limited = await own.service.getStoryProgress(
+    { storyId: 31, format: "card" },
+    { raisedByMe: true },
+  );
+  if (!("related" in limited.data)) throw new Error("缺关联");
+  expect(limited.data.related.bugs[0]?.assignedTo).toBeUndefined();
+});
+
+it("CR-024 首批不提供总数，索引命中仍须重新验证详情", async () => {
+  const stories = Array.from({ length: 20 }, (_, i) => ({
+    ...story,
+    id: 700 + i,
+    executions: [],
+    openedDate: "2026-11-02 11:00:00",
+  }));
+  const input = { firstBatch: true, pageOnly: true, status: ["all"], limit: 2 };
+  const { service, fetch } = setup({
+    fresh: true,
+    stories,
+    tasks: [],
+    useCache: true,
+  });
+  const result = await service.queryStories(input, "2026-11");
+  expect(result.truncated).toBe(true);
+  expect(result.data.total).toBeUndefined();
+  expect(result.data.hasMore).toBeUndefined();
+  expect(result.data.items.map((x) => x.id)).toEqual([700, 701]);
+  expect(paths(fetch)).not.toContain("/api.php/v1/stories/712");
+  const denied = setup({
+    fresh: true,
+    stories,
+    tasks: [],
+    useCache: true,
+    detailStatus: { 700: 403 },
+  });
+  const next = await denied.service.queryStories(input, "2026-11");
+  expect(next.data.items.some((x) => x.id === 700)).toBe(false);
+  expect(next.completeness).toBe("partial");
+  await expect(
+    service.queryStories({ ...input, page: 2 }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+});
+it("CR-024 最近提出的首批只验证个人贡献，不扫描所有产品需求", async () => {
+  const own = { ...story, openedBy: "dev", openedDate: "2026-11-02 11:00:00" };
+  const { service, fetch } = setup({
+    fresh: true,
+    stories: [own],
+    myContributions: [own],
+  });
+  const r = await service.getMyWork(
+    { homeView: "recent", markSeen: false },
+    "2026-11",
+  );
+  expect(r.data.raised.map((x) => x.id)).toEqual([31]);
+  expect(r.truncated).toBe(true);
+  expect(paths(fetch).some((x) => x.endsWith("/stories"))).toBe(false);
 });

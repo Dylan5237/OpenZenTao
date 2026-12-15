@@ -113,7 +113,7 @@ function setup({
   planned?: (typeof story)[];
   tasks?: (typeof testTask & { finishedDate?: string; realStarted?: string })[];
   executions?: (typeof execution)[];
-  bugs?: (typeof bug)[];
+  bugs?: (typeof bug & { assignedTo?: string })[];
   failure?: "tasks" | "truncated";
   store?: ReturnType<typeof openLocalStore>;
   useDirectory?: boolean;
@@ -262,6 +262,35 @@ it("AC-60/61 按负责人汇总，父任务和重复需求不进入分母，零�
     ).toMatchObject({
       storyDeliveryRate: { rate: 0 },
       taskCompletionRate: { rate: null },
+    });
+  }
+});
+
+it("计划范围带已授权计划名称，分组同时提供展示名和稳定编号", async () => {
+  const { service } = setup({
+    useDirectory: true,
+    teamConfig: teamConfigSchema.parse({
+      ...config,
+      modules: { "29:2": { name: "检索" } },
+    }),
+  });
+  for (const [groupBy, key, name] of [
+    ["owner", "dev", "研发负责人"],
+    ["module", 2, "检索"],
+    ["progress", "inProgress", "执行中"],
+  ] as const) {
+    const { data } = getPlanProgressOutputSchema.parse(
+      await service.getPlanProgress({
+        view: "plan",
+        month: "本月",
+        product: "29",
+        groupBy,
+      }),
+    );
+    expect(data).toMatchObject({
+      planIds: [22],
+      plans: [{ id: 22, title: "查询计划", untrusted: true }],
+      groups: [{ key, display: { name, untrusted: true } }],
     });
   }
 });
@@ -1278,4 +1307,69 @@ it("CR-020 AC-60a 计划成员逐条验证，共享同一批执行任务页", as
   );
   expect(paths.filter((p) => p.includes("/v1/stories/"))).toHaveLength(80);
   expect(paths.filter((p) => p.endsWith("/tasks"))).toHaveLength(40);
+});
+
+it("CR-023 版本核对只显示已获准读取的实际缺陷指派人", async () => {
+  const { service, requests } = setup({
+    useDirectory: true,
+    bugs: [
+      { ...bug, assignedTo: "dev" },
+      { ...bug, id: 82, assignedTo: "" },
+    ],
+  });
+  const { data } = getPlanProgressOutputSchema.parse(
+    await service.getPlanProgress({
+      view: "release",
+      product: "29",
+      version: "V7.0.3",
+    }),
+  );
+  if (data.view !== "release") throw new Error("未返回发布门禁");
+  expect(data.openBugs[0]?.assignedTo).toMatchObject({
+    account: "dev",
+    realname: "研发负责人",
+    untrusted: true,
+  });
+  expect(
+    requests.mock.calls.filter(([url]) => String(url).includes("/v2/users")),
+  ).toHaveLength(1);
+  expect(data.openSeriousBugs[1]?.assignedTo).toBeUndefined();
+});
+
+it("CR-023 月度队列优先采用模块明确指定的团队，不因人员跨组混入其他队列", async () => {
+  const { service } = setup({
+    teamConfig: teamConfigSchema.parse({
+      ...config,
+      teams: {
+        ...config.teams,
+        partner: { name: "协作组", lead: "peer", members: [] },
+      },
+      modules: { "29:2": { name: "检索", team: "partner" } },
+    }),
+  });
+  const dev = await service.getMonthlyDevQueue({ team: "dev" });
+  expect(dev.data.mainPoolIds).not.toContain(31);
+  expect(
+    (await service.getMonthlyDevQueue({ team: "partner" })).data.mainPoolIds,
+  ).toContain(31);
+});
+
+it("未归类的已取消需求仅列出同一范围下可见的编号、名称与进度", async () => {
+  const { service } = setup({
+    stories: [{ ...story, status: "closed", closedReason: "cancel" }],
+    tasks: [],
+  });
+  const output = await service.getMonthlyDevQueue({});
+  expect(output.data).toMatchObject({
+    unbucketedStoryIds: [31],
+    unbucketed: [
+      {
+        id: 31,
+        title: "查询能力",
+        progress: { value: "已取消" },
+        untrusted: true,
+      },
+    ],
+  });
+  assertNoSensitiveData(output, ["正文私有示例"]);
 });

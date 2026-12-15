@@ -71,6 +71,7 @@ export const queryStoriesInputSchema = z
     unlinked: z.boolean().optional(),
     keyword: text.optional(),
     pageOnly: z.boolean().optional(),
+    firstBatch: z.boolean().optional(),
     page: z.int().positive().optional(),
     limit: z.int().positive().optional(),
   })

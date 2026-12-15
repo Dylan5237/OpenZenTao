@@ -645,13 +645,19 @@ class ManagementRead {
     return url.href;
   }
 
-  async loadPeople(evidence: readonly StoryEvidence[]) {
+  personName(account: string) {
+    const name = this.people.get(account);
+    return name && bounded(name);
+  }
+
+  async loadPeople(evidence?: readonly StoryEvidence[]) {
     const directory = this.options.directory;
     if (
       !directory?.listAccountNames ||
-      !evidence.some(
-        ({ owner, roles }) => owner || roles.maintainer || roles.receiver,
-      )
+      (evidence &&
+        !evidence.some(
+          ({ owner, roles }) => owner || roles.maintainer || roles.receiver,
+        ))
     )
       return;
     this.peopleLoad ??= this.read("users", () =>
@@ -721,6 +727,13 @@ class ManagementRead {
       title: bounded(bug.title),
       severity: bug.severity,
       status: bounded(bug.status),
+      ...(bug.assignedTo && {
+        assignedTo: {
+          account: bounded(bug.assignedTo),
+          realname: bounded(this.people.get(bug.assignedTo) ?? ""),
+          untrusted: true as const,
+        },
+      }),
       story: bug.story ?? undefined,
       url: this.url("bug", bug.id),
       untrusted: true,
@@ -1264,13 +1277,62 @@ export class ManagementService {
       storyEvidence(state, row, grouped.get(row.id) ?? [], complete),
     );
     const leaves = leafStories(evidence);
+    const summary = summarizePlan(
+      leaves.map((item) => normalizePlanStory(item, "l3")),
+      state.asOf,
+      groupBy,
+    );
+    const names = new Map<string | number, string>();
+    if (groupBy === "owner") {
+      if (summary.groups.some(({ key }) => key)) await state.loadPeople(leaves);
+      for (const { key } of summary.groups) {
+        if (typeof key !== "string") continue;
+        const name = state.personName(key);
+        if (name) names.set(key, name);
+      }
+    } else if (groupBy === "module") {
+      const byModule = new Map<number, Set<string>>();
+      for (const { row } of leaves) {
+        if (!row.module) continue;
+        const labels = byModule.get(row.module) ?? new Set<string>();
+        labels.add(
+          state.options.config.modules[row.product + ":" + row.module]?.name ??
+            "",
+        );
+        byModule.set(row.module, labels);
+      }
+      for (const [id, labels] of byModule) {
+        const [name] = labels;
+        names.set(
+          id,
+          labels.size === 1 && name ? bounded(name) : "模块 #" + id,
+        );
+      }
+    } else {
+      for (const [key, label] of Object.entries({
+        completed: "已完成",
+        inProgress: "执行中",
+        toReceive: "待接收",
+        notReady: "未就绪",
+        cancelled: "已取消",
+        unknown: "无法判断",
+      }))
+        names.set(key, label);
+    }
     return {
       view: "plan",
-      ...summarizePlan(
-        leaves.map((item) => normalizePlanStory(item, "l3")),
-        state.asOf,
-        groupBy,
-      ),
+      ...summary,
+      groups: summary.groups.map((group) => {
+        const name = group.key !== null && names.get(group.key);
+        return name
+          ? { ...group, display: { name, untrusted: true as const } }
+          : group;
+      }),
+      plans: plans.map(({ id, title }) => ({
+        id,
+        title: bounded(title),
+        untrusted: true as const,
+      })),
       ...(input.includeMembers && {
         members: leaves.map((item) =>
           planMember(
@@ -1474,6 +1536,14 @@ export class ManagementService {
     const open = productBugs
       .filter(({ id }) => openIds.has(id))
       .sort((a, b) => a.severity - b.severity || a.id - b.id);
+    const unlinkedSerious = productBugs.filter(
+      (bug) => bug.story == null && isSerious(bug),
+    );
+    if (
+      open.some((bug) => bug.assignedTo) ||
+      unlinkedSerious.some((bug) => bug.assignedTo)
+    )
+      await state.loadPeople();
     return {
       view: "release",
       version,
@@ -1483,9 +1553,7 @@ export class ManagementService {
       gate,
       openBugs: open.map((bug) => state.bugItem(bug)),
       openSeriousBugs: open.filter(isSerious).map((bug) => state.bugItem(bug)),
-      unlinkedSeriousBugs: productBugs
-        .filter((bug) => bug.story == null && isSerious(bug))
-        .map((bug) => state.bugItem(bug)),
+      unlinkedSeriousBugs: unlinkedSerious.map((bug) => state.bugItem(bug)),
       unlinkedBugIds: productBugs
         .filter(({ story }) => story == null)
         .map(({ id }) => id),
@@ -2045,7 +2113,7 @@ export class ManagementService {
       ({ row, owner, roles, tasks, detail }) => {
         if (detail?.children?.length) return false;
         if (!teamFilter) return true;
-        const module = config.modules[`${row.product}/${row.module}`];
+        const module = config.modules[`${row.product}:${row.module}`];
         if (module?.team) return teamIds.includes(module.team);
         return [
           owner,
@@ -2131,6 +2199,12 @@ export class ManagementService {
         },
         mainPoolIds: queue.mainPoolIds,
         unbucketedStoryIds: queue.unbucketedStoryIds,
+        unbucketed: queue.unbucketedStoryIds.flatMap((id) => {
+          const item = byId.get(id);
+          if (!item) return [];
+          const { title, progress, url, untrusted } = state.storyItem(item);
+          return [{ id, title, progress, url, untrusted }];
+        }),
         missingStoryIds: queue.missingStoryIds,
         carryOverSource:
           snapshots.length > 0

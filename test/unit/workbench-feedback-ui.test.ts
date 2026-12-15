@@ -151,3 +151,24 @@ describe("工作台标注反馈", () => {
     expect(send).toHaveBeenCalledTimes(3);
   });
 });
+
+it("标注仅在当前弹窗提示选中内容，输入控件的值和大块正文不回显", () => {
+  const node = {
+    localName: "button",
+    innerText: "  查看需求 #107  ",
+    value: "不要读取",
+  };
+  expect(feedback.feedbackSelectionLabel(node)).toContain("查看需求 #107");
+  for (const localName of ["input", "textarea", "select", "div"])
+    expect(
+      feedback.feedbackSelectionLabel({
+        ...node,
+        localName,
+        innerText: "内部原文",
+      }),
+    ).not.toMatch(/不要读取|内部原文/);
+  expect(
+    feedback.feedbackSelectionLabel({ ...node, innerText: "内".repeat(200) })
+      .length,
+  ).toBeLessThan(48);
+});

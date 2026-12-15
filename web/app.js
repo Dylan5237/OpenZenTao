@@ -279,7 +279,7 @@ const reads = {
     label: "成员排期",
     description: "查看所选月份禅道可见的排期，可按预计工时试算人选。",
     fields: [
-      members,
+      textField("members", "成员姓名或账号", "多人用逗号隔开"),
       select("bucket", "汇总方式", [
         ["week", "按周"],
         ["day", "按日"],
@@ -300,7 +300,13 @@ const reads = {
       ]),
       product,
       { ...plan, when: ["view", "plan"] },
-      { ...version, when: ["view", "release"] },
+      {
+        ...version,
+        label: "发布版本（必填）",
+        placeholder: "如 V1.0.0",
+        required: true,
+        when: ["view", "release"],
+      },
       {
         ...textField("execution", "迭代", "名称或编号"),
         when: ["view", "iteration"],
@@ -524,6 +530,12 @@ function readFields(tool, role) {
       !["role", "who"].includes(name)
     );
   });
+}
+
+export function schedulePreset(role, teams, members) {
+  if (!["PM", "PJ"].includes(role) || members?.length) return;
+  const visible = teams?.filter((team) => team.members.length) ?? [];
+  if (visible.length === 1) return visible[0];
 }
 
 export function buildReadInput(tool, role, values = {}) {
@@ -776,14 +788,22 @@ export function createPortalSession(send = fetch) {
   let version = 0;
   let identity = null;
   let role;
+  let localDraft = {};
+  // 与工作区共用失效边界，不在浏览器存储、地址栏或会话请求中留下草稿。
+  function discardDraft() {
+    for (const key of Object.keys(localDraft)) delete localDraft[key];
+    localDraft = {};
+  }
 
   function invalidate() {
+    discardDraft();
     identity = null;
     role = undefined;
     return ++version;
   }
 
   function setIdentity(next, preferred) {
+    discardDraft();
     identity = next;
     const retained =
       identity.account === preferred?.account &&
@@ -813,6 +833,9 @@ export function createPortalSession(send = fetch) {
   }
 
   return {
+    get localDraft() {
+      return identity?.readOnly ? localDraft : undefined;
+    },
     get identity() {
       return identity;
     },
@@ -868,6 +891,7 @@ export function createPortalSession(send = fetch) {
           : undefined) ??
         next?.roles[0];
       if (preserveForm) return "roles";
+      discardDraft();
       ++version;
       return "workspace";
     },
@@ -1334,6 +1358,7 @@ function mountPortal(
   }
 
   function feedbackPage() {
+    if (overlay?.feedbackLabel) return overlay.feedbackLabel;
     if (currentSection === "notifications-preview") return "我的企微提醒";
     return (
       [
@@ -1788,7 +1813,7 @@ function mountPortal(
     );
     dialog.setAttribute("aria-label", "调整任务截止日期");
     const controller = new AbortController();
-    overlay = { dialog, controller };
+    overlay = { dialog, controller, feedbackLabel: "任务详情与改期" };
     dialog.addEventListener("close", () => {
       if (overlay?.dialog === dialog) closeOverlay();
       finishDeadlineModal();
@@ -2233,7 +2258,18 @@ function mountPortal(
       storyDetail ? "portal-dialog story-modal" : "write-modal portal-dialog",
     );
     const controller = new AbortController();
-    overlay = { dialog, controller };
+    // 仅收录固定业务界面，禁止动态标题进入反馈记录。
+    const feedbackLabel = [
+      "起草需求",
+      "需求详情",
+      "提需求",
+      "提诉求",
+      "需求移交",
+      "拆解任务",
+    ].includes(label)
+      ? label
+      : undefined;
+    overlay = { dialog, controller, feedbackLabel };
     dialog.setAttribute("aria-label", label);
     dialog.addEventListener("close", () => {
       if (overlay?.dialog === dialog) closeOverlay();
@@ -2398,7 +2434,25 @@ function mountPortal(
         ? openNotificationPreview
         : undefined,
       serverMode: session.identity?.serverMode === true,
+      readRecent:
+        session.identity?.serverMode &&
+        role.actions.includes("get_my_work") &&
+        role.actions.includes("get_story_progress")
+          ? () => call("get_my_work", { homeView: "recent", markSeen: false })
+          : undefined,
+      readFirstBatch:
+        session.identity?.serverMode && role.actions.includes("query_stories")
+          ? (input) =>
+              call("query_stories", {
+                ...input,
+                firstBatch: true,
+                pageOnly: true,
+                page: 1,
+                limit: 3,
+              })
+          : undefined,
       readOnly: Boolean(session.identity?.readOnly),
+      localDraft: session.localDraft,
       account: session.identity.account,
       displayName: session.identity.displayName || session.identity.account,
       releaseCalendar:
@@ -2493,6 +2547,10 @@ function mountPortal(
           {
             ...options,
             signal,
+            developmentTeams:
+              tool === "decompose_stories" && role.id === "RM"
+                ? session.identity.developmentTeams
+                : undefined,
             writeNotification: session.identity.serverMode
               ? Boolean(
                   session.identity.writeNotificationEvents?.includes(
@@ -2791,6 +2849,14 @@ function mountPortal(
                   : undefined,
               closeModal: () => closeOverlay(),
               onClose: () => closeOverlay(),
+              openIntake:
+                targetRole.id === "FB" && ctx.openStory
+                  ? (intakeId) =>
+                      ctx.openTool("get_story_progress", {
+                        intakeId,
+                        format: "card",
+                      })
+                  : undefined,
               openCreated: ctx.openStory
                 ? (id) => {
                     pendingReturnStory = undefined;
@@ -2822,7 +2888,88 @@ function mountPortal(
       values.members = initial.members.join(", ");
     if (initial.requirementId) values.lookup = "requirementId";
     if (initial.intakeId) values.lookup = "intakeId";
+    const preset =
+      tool === "get_member_schedule" &&
+      schedulePreset(role.id, ctx.developmentTeams, values.members);
+    if (preset) values.members = preset.members.join(", ");
     const { form, submit } = queryForm(tool, role.id, values);
+    if (
+      tool === "get_member_schedule" &&
+      form.elements.namedItem("estimateHours")
+    ) {
+      form.prepend(
+        make(
+          "p",
+          (preset ? "已带出" + preset.name + "的可见成员，可修改。" : "") +
+            "只查排期时，工时和日期都留空。试算新增任务时，先填工时，再选日期。",
+          "panel-sub",
+        ),
+      );
+    }
+    if (
+      tool === "get_team_work" &&
+      ["PJ", "PM", "DM", "RM"].includes(role.id)
+    ) {
+      const field = form.elements.namedItem("team");
+      const choices =
+        ctx.developmentTeams?.filter((item) => item.members.length) ?? [];
+      if (field && choices.length) {
+        const list = make("datalist");
+        list.id = "query-visible-teams";
+        for (const choice of choices) {
+          const item = make("option");
+          item.value = choice.id;
+          item.label = choice.name;
+          list.append(item);
+        }
+        field.setAttribute("list", list.id);
+        field.placeholder = "输入或选择团队";
+        form.append(list);
+        if (
+          ["PJ", "PM"].includes(role.id) &&
+          choices.length === 1 &&
+          !field.value &&
+          !values.members
+        ) {
+          field.value = choices[0].id;
+          const people = form.elements.namedItem("members");
+          people?.addEventListener(
+            "input",
+            () => {
+              if (people.value.trim() && field.value === choices[0].id)
+                field.value = "";
+            },
+            { once: true },
+          );
+        }
+      }
+    }
+    if (tool === "get_plan_progress") {
+      const version = form.elements.namedItem("version");
+      const versions = new Set(
+        (ctx.releaseCalendar ?? []).map((item) => item.version).filter(Boolean),
+      );
+      const list = make("datalist");
+      list.id = "plan-release-versions";
+      for (const name of versions) {
+        const item = make("option");
+        item.value = name;
+        list.append(item);
+      }
+      version.setAttribute("list", list.id);
+      version.placeholder = versions.size
+        ? "输入或选择本月发布版本"
+        : "请输入发布版本，如 V1.0.0";
+      if (!version.value && versions.size === 1)
+        version.value = [...versions][0];
+      version.addEventListener("input", () => version.setCustomValidity(""));
+      version.addEventListener("invalid", () =>
+        version.setCustomValidity(
+          "请填写要核对的发布版本，可在团队进展中查看版本发布。",
+        ),
+      );
+      form.append(list);
+    }
     if (tool === "query_stories" && Array.isArray(role.products)) {
       const product = form.elements.namedItem("product");
       const list = make("select");
@@ -2841,6 +2988,26 @@ function mountPortal(
     refresh.type = "button";
     refresh.disabled = true;
     form.querySelector(".filter-actions").append(refresh);
+    if (
+      tool === "get_my_work" &&
+      role.id === "QA" &&
+      role.actions.includes("scan_workflow_risks")
+    ) {
+      const gaps = make(
+        "button",
+        "核对我负责的漏测和等待项",
+        "btn-secondary btn-sm",
+      );
+      gaps.type = "button";
+      gaps.addEventListener("click", () => {
+        if (ctx.current())
+          ctx.openTool("scan_workflow_risks", {
+            scope: { mine: true },
+            rules: ["R02"],
+          });
+      });
+      form.querySelector(".filter-actions").append(gaps);
+    }
     const results = make("section", undefined, "view-results");
     results.setAttribute("aria-label", "查询结果");
     body.append(form, results);
@@ -2885,13 +3052,18 @@ function mountPortal(
       if (input) void run(input);
       else
         results.replaceChildren(
-          notice("请核对编号、工时或日期筛选后再查询。", true),
+          notice(
+            tool === "get_member_schedule"
+              ? "试算需填写大于 0 的拟增工时。只查现有排期时请清空工时和日期。"
+              : "请核对编号、工时或日期筛选后再查询。",
+            true,
+          ),
         );
     });
     refresh.addEventListener("click", () => {
       if (lastInput) void run(lastInput, "sync");
     });
-    if (Object.keys(initial).length || tool === "get_my_work")
+    if (Object.keys(initial).length || tool === "get_my_work" || preset)
       form.requestSubmit();
   }
 

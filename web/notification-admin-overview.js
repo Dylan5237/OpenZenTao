@@ -132,6 +132,57 @@ export function createSimulation(ctx) {
             ...(result.taskGaps ?? []),
             ...(result.bugs?.gaps ?? []),
           ];
+          const lines = (result.details ?? []).map((row) => {
+            const tasks = row.digestTasks
+              ?.map(
+                ({ id, covered }) =>
+                  "#" + id + (covered ? "" : "（卡片未列出）"),
+              )
+              .join("、");
+            return [
+              nameOf(row.recipientAccount),
+              scenarios[row.scenario] ?? "通知",
+              outboxMeta(row.state).label,
+              tasks,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+          });
+          const summary = [
+            "仅模拟 · 真实企微发送 0 条",
+            "模拟接收人 " +
+              result.recipients +
+              " 位 · 读取缺口 " +
+              gaps.length +
+              " 项 · 策略冲突 " +
+              (result.conflicts?.length ?? 0) +
+              " 项",
+            "本轮明细（最多 100 条）",
+            ...lines,
+          ].join("\n");
+          const copy = el(
+            "button",
+            {
+              type: "button",
+              class: "btn-secondary",
+              onclick: async () => {
+                try {
+                  await navigator.clipboard.writeText(summary);
+                  copy.textContent = "已复制模拟摘要";
+                } catch {
+                  const text = el("textarea", {
+                    "aria-label": "手动复制模拟摘要",
+                    rows: 5,
+                  });
+                  text.value = summary;
+                  text.readOnly = true;
+                  copy.replaceWith(text);
+                  text.select();
+                }
+              },
+            },
+            "复制模拟摘要",
+          );
           simulationResult.replaceChildren(
             el("strong", null, "本轮模拟完成，真实企微发送 0 条"),
             el(
@@ -180,21 +231,12 @@ export function createSimulation(ctx) {
                 ? el(
                     "ul",
                     null,
-                    result.details.map((row) =>
-                      el(
-                        "li",
-                        null,
-                        nameOf(row.recipientAccount),
-                        " · ",
-                        scenarios[row.scenario] ?? "通知",
-                        " · ",
-                        outboxMeta(row.state).label,
-                      ),
-                    ),
+                    lines.map((line) => el("li", null, line)),
                   )
                 : el("p", null, "本轮未返回模拟投递明细。"),
             ),
-            "本轮结果仅在当前页面显示，不写入通知记录。",
+            "本轮结果仅在当前页面显示，不写入通知记录。摘要含成员和任务编号，请仅在授权范围内使用。",
+            copy,
           );
           toast?.("安全模拟试跑已完成（真实发送 0 条）", "success");
         } catch (error) {

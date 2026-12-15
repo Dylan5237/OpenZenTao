@@ -1,4 +1,5 @@
 import { icon } from "./meridian-icons.js";
+import { intakeReference } from "./meridian-home-controls.js";
 import { roleGuide } from "./review-content.js";
 import { beginSkeleton } from "./skeleton.js";
 import { commandSkeleton } from "./portal-skeleton.js";
@@ -173,7 +174,7 @@ export function createMeridianShell({
     dismiss.setAttribute("aria-label", "关闭提示");
     item.append(sym, el("span", "toast-message", message), dismiss);
     toastStack.append(item);
-    toastTimer = setTimeout(clearToast, 3200);
+    toastTimer = setTimeout(clearToast, message.length > 24 ? 8000 : 3200);
   }
   let baseBrandSub = "禅道协作工作台";
   function drawAccount(identity, role) {
@@ -654,7 +655,23 @@ export function createMeridianShell({
       focus = 0;
       const q = input.value.trim(),
         rows = collected.filter((i) => i.name.includes(q));
-      if (!q || !ctx?.role?.actions.includes("query_stories")) {
+      const intakeId = intakeReference(q);
+      if (intakeId && ctx?.role?.actions.includes("get_story_progress")) {
+        rows.push({
+          name: "查看受理进度",
+          group: "我的反馈",
+          sym: "Layers",
+          run: () =>
+            ctx.openTool("get_story_progress", { intakeId, format: "card" }),
+        });
+        paint(list, rows);
+        return;
+      }
+      if (
+        !q ||
+        !ctx?.role?.actions.includes("query_stories") ||
+        /^INT-[a-f0-9-]*$/iu.test(q)
+      ) {
         paint(list, rows, { showEmpty: Boolean(q) });
         return;
       }

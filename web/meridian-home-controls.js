@@ -107,6 +107,15 @@ export function unique(items = []) {
   return [...new Map(items.map((item) => [item.id, item])).values()];
 }
 
+// docs/04 §4.6 只在已归类的同批数据上汇总排期标记，不改变主分类与主池分母。
+export function scheduleGaps(buckets) {
+  const all = unique(Object.values(buckets).flat());
+  return {
+    planNoIteration: all.filter((story) => story.planNoIteration),
+    iterationNoPlan: all.filter((story) => story.iterationNoPlan),
+  };
+}
+
 export function limited(result) {
   return result?.completeness === "partial" || result?.truncated;
 }
@@ -120,6 +129,20 @@ export function count(result, total, suffix = "") {
 export function emptyText(result, text) {
   if (!result?.data) return "暂未取得数据";
   return limited(result) ? "已读取范围内暂无可展示记录" : text;
+}
+
+// “未就绪”描述研发阶段。已有原生状态时，同时给出办理人可理解的当前步骤。
+export function preparation(story, progress = story?.progress) {
+  if (progress?.value !== "未就绪") return;
+  if (story.status === "reviewing")
+    return { label: "待审核", next: "核对范围与验收条件，在禅道审核" };
+  if (story.status === "draft")
+    return { label: "准备中", next: "待当前处理人评估" };
+}
+
+export function displayProgress(story, progress = story?.progress) {
+  const step = preparation(story, progress);
+  return step ? { ...progress, value: step.label } : progress;
 }
 
 export function progressTitle(progress) {
@@ -219,6 +242,14 @@ export function categoryLabel(category) {
   return { design: "设计态", feature: "研发需求", other: "其他" }[category];
 }
 
+// 回执是本人受理记录的键，不是需求编号，也不应进入标题的模糊查询。
+export function intakeReference(text) {
+  const match = /^INT-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/iu.exec(
+    text.trim(),
+  );
+  return match && "INT-" + match[1].toLowerCase();
+}
+
 export function filterControls(
   parent,
   {
@@ -227,6 +258,7 @@ export function filterControls(
     onChange,
     initialSearch = "",
     matchNumber,
+    openIntake,
     placeholder = "关键词 / #ID…",
     native = false,
     unit = "项",
@@ -270,6 +302,15 @@ export function filterControls(
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.addEventListener("input", onChange);
+  if (openIntake)
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      const id = intakeReference(input.value);
+      if (id) {
+        event.preventDefault();
+        openIntake(id);
+      }
+    });
   const controls = fields.map(({ label, value, options }) => {
     const select = add(bar, "select", undefined, prefix + "-select");
     select.setAttribute("aria-label", label);
@@ -298,6 +339,25 @@ export function filterControls(
   }
   return {
     reset,
+    showIntake(content) {
+      if (!openIntake || !/^INT-[a-f0-9-]*$/iu.test(input.value.trim()))
+        return false;
+      const id = intakeReference(input.value);
+      tally.textContent = "受理回执";
+      const box = add(content, "div", undefined, "empty-state-action");
+      add(
+        box,
+        "p",
+        id
+          ? "按回执编号查询本人诉求，不受当前列表筛选限制。"
+          : "请粘贴完整的 INT- 受理回执编号。",
+        "empty-inline",
+      );
+      if (id)
+        button(box, "查看受理进度", () => openIntake(id), "btn-primary btn-sm");
+      button(box, "清空筛选", reset, "btn-secondary btn-xs");
+      return true;
+    },
     hasActive() {
       return Boolean(
         input.value.trim() ||

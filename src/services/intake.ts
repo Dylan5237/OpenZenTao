@@ -301,17 +301,17 @@ export class IntakeService {
     return result.data;
   }
 
-  private async person(input: string): Promise<string> {
+  private async person(input: string) {
     const { people } = await this.context({ people: [input] });
     const person = people[0];
     if (!person) throw new BztError("NOT_FOUND", "未找到人员。");
-    return person.account;
+    return person;
   }
 
   private async feedbackAccount(feedbackBy?: string): Promise<string | null> {
     if (!feedbackBy || /[、，,;]/u.test(feedbackBy)) return null;
     try {
-      return await this.person(feedbackBy);
+      return (await this.person(feedbackBy)).account;
     } catch (error) {
       // N01 的反馈者可以是组织外人员，保留原文。
       if (error instanceof BztError && error.code === "NOT_FOUND") return null;
@@ -489,20 +489,22 @@ export class IntakeService {
       : input.crossModule
         ? me.account
         : input.maintainer;
-    const maintainer = maintainerInput
+    const maintainerPerson = maintainerInput
       ? await this.person(maintainerInput)
       : actorDesign || !designLead
-        ? me.account
+        ? me
         : await this.person(designLead);
+    const maintainer = maintainerPerson.account;
     const receiver = module.devLead
-      ? await this.person(module.devLead)
+      ? (await this.person(module.devLead)).account
       : undefined;
     if ((input.crossModule || input.states?.activate) && !receiver)
       missing(["receiver"]);
-    const assignTo =
+    const assignee =
       input.assignTo && !input.backfilled
         ? await this.person(input.assignTo)
-        : maintainer;
+        : maintainerPerson;
+    const assignTo = assignee.account;
     if (assignTo !== maintainer)
       warnings.push({
         code: "N05",
@@ -593,7 +595,12 @@ export class IntakeService {
       });
 
     await assertStoryCreateFields(client, product.id, fields);
-    const affects = [assignTo];
+    // 与拆解、指派预览一致，在账号后附上本次解析到的姓名。写入字段始终使用原账号。
+    const affects = [
+      assignTo !== me.account && assignee.realname?.trim()
+        ? assignTo + " " + assignee.realname.trim()
+        : assignTo,
+    ];
     if (input.states?.activate && receiver) {
       if (this.verified("story.activate"))
         follows.push({
@@ -613,7 +620,7 @@ export class IntakeService {
             notify: { value: true, origin: "default" },
           },
         });
-        affects.push(receiver);
+        if (receiver !== assignTo) affects.push(receiver);
       } else
         warnings.push({
           code: "CAPABILITY_UNVERIFIED",

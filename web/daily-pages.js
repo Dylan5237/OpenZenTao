@@ -1,6 +1,11 @@
 import { icon } from "./meridian-icons.js";
+import { filterText } from "./read-views.js";
 import { storyRow } from "./neon-today.js";
-import { transferHint } from "./meridian-home-controls.js";
+import {
+  displayProgress,
+  preparation,
+  transferHint,
+} from "./meridian-home-controls.js";
 import {
   boardStackSkeleton,
   drawerSkeleton,
@@ -91,19 +96,6 @@ const activeStage = {
   测试中: "test",
   待验收: "acceptance",
   待交付: "delivery",
-};
-const filterNames = {
-  type: "类型",
-  status: "记录状态",
-  limit: "返回条数上限",
-  role: "关联维度",
-  who: "账号",
-  category: "需求类别",
-  storyId: "需求编号",
-  progress: "业务进展",
-  view: "详情视图",
-  format: "结果形式",
-  unlinked: "仅待关联",
 };
 const writeTools = new Set([
   "create_story",
@@ -344,7 +336,7 @@ function bizProgress(item) {
         : key === "用户诉求"
           ? "已登记"
           : key === "未就绪"
-            ? "评估准备中"
+            ? (preparation(item)?.label ?? "准备中")
             : (bizLabels[step] ?? "进展待确认");
   return {
     title: inferred ? `${title} · 推测` : title,
@@ -412,13 +404,8 @@ function evidence(parent, result) {
   put(detail, "summary", "查询范围与数据依据");
   if (scope?.asOf) put(detail, "p", `数据时间 ${scope.asOf}`);
   if (scope?.timeBasis) put(detail, "p", scope.timeBasis);
-  const filters = Object.entries(scope?.filters ?? {})
-    .filter(([key, value]) => key !== "pageOnly" && value != null)
-    .map(
-      ([key, value]) =>
-        `${filterNames[key] ?? key} ${Array.isArray(value) ? value.join("、") : value}`,
-    );
-  if (filters.length) put(detail, "p", filters.join(" · "));
+  const filters = filterText(scope?.filters);
+  if (filters) put(detail, "p", filters);
   for (const { field, level, basis } of inferences ?? []) {
     const storyId = /^story:(\d+):progress$/u.exec(field)?.[1];
     const subject = storyId ? `需求 #${storyId} 的进展 · ` : "";
@@ -451,7 +438,7 @@ export function renderLocalDraft(editor, ctx) {
   panelHeading(
     editor,
     "先说说遇到了什么",
-    "集中只读模式 · 草稿仅留在当前页面，离开或刷新前请先复制。",
+    "集中只读模式 · 查重后再点「起草需求」可继续写。刷新或退出前请先复制。",
   );
   const box = put(editor, "div", undefined, "local-draft");
   const field = (tag, label, example, max) => {
@@ -482,17 +469,26 @@ export function renderLocalDraft(editor, ctx) {
     "例如，重新打开列表后，筛选条件和页码仍然保留",
     600,
   );
+  const draft = ctx.localDraft;
+  problem.value = draft?.problem ?? "";
+  product.value = draft?.product ?? "";
+  acceptance.value = draft?.acceptance ?? "";
   const preview = put(box, "pre", undefined, "local-draft-preview");
   const actions = put(box, "div", undefined, "row-actions");
   const message = put(box, "p", undefined, "local-draft-status");
   message.setAttribute("role", "status");
   const update = () => {
+    if (draft && ctx.current()) {
+      draft.problem = problem.value;
+      draft.product = product.value;
+      draft.acceptance = acceptance.value;
+    }
     message.textContent = "";
     preview.hidden = !problem.value.trim();
     preview.textContent = preview.hidden
       ? ""
       : [
-          "需求草稿 · 未查重，未提交",
+          "需求草稿 · 未提交，请人工核对是否重复",
           "涉及范围：" + (product.value.trim() || "待确认"),
           "原始诉求：" + problem.value.trim(),
           "验收条件：" + (acceptance.value.trim() || "待确认"),
@@ -519,7 +515,7 @@ export function renderLocalDraft(editor, ctx) {
         await navigator.clipboard.writeText(text);
         if (current())
           message.textContent =
-            "已复制草稿，未提交。可以交给获授权的 Agent 整理，或带到禅道办理。";
+            "已复制草稿，未提交。请在禅道对应产品下提需求，或粘贴给已连接禅道的本地 Agent，请它先查重再生成提交预览。";
       } catch {
         if (current())
           message.textContent = "浏览器未能复制。请选中上方草稿，手动复制。";
@@ -530,10 +526,23 @@ export function renderLocalDraft(editor, ctx) {
   );
   if (can(ctx, "query_stories"))
     button(actions, "查看已有需求", () => ctx.navigate("stories"));
+  if (draft)
+    button(actions, "清空草稿", () => {
+      if (!ctx.current() || !editor.isConnected) return;
+      if (
+        (problem.value || product.value || acceptance.value) &&
+        globalThis.confirm &&
+        !globalThis.confirm("清空当前草稿？尚未复制的内容将丢失。")
+      )
+        return;
+      problem.value = product.value = acceptance.value = "";
+      update();
+      problem.focus?.();
+    });
   put(
     box,
     "p",
-    "正式提报前，请在目标产品内查重并核对验收条件。草稿不会生成受理回执。",
+    "在「需求协作」搜索产品名和关键字，确认没有相同诉求后再提交。草稿不会生成受理回执。",
     "panel-sub",
   );
 }
@@ -625,6 +634,11 @@ export async function renderIntake(container, ctx, initial = {}) {
     intakePage: true,
     intakeMode: mode === "backfill" ? "backfilled" : mode,
     intakeCatalog,
+    openIntake:
+      fb && can(ctx, "get_story_progress")
+        ? (intakeId) =>
+            ctx.openTool("get_story_progress", { intakeId, format: "card" })
+        : undefined,
     onReceipt(receipt) {
       if (receipt.status === "confirmed") void load();
     },
@@ -1189,7 +1203,7 @@ function ledger(parent, ctx, items, complete, incompleteTasks, onClear) {
       "ledger-sub",
     );
     const stage = put(put(row, "td"), "div", undefined, "ledger-stage-cell");
-    progress(stage, item.progress);
+    progress(stage, displayProgress(item));
     if (ctx.serverMode) {
       const next = [
         stageNames[item.nextStage],
@@ -1423,17 +1437,46 @@ export function renderCoordination(container, ctx) {
       const progress = groups
         .filter(([key]) => selected === "全部" || key === selected)
         .flatMap(([, values]) => values);
-      const result = accepted(
-        await ctx.call("query_stories", {
-          type: "story",
-          status: ["unclosed"],
-          progress,
-          ...(ctx.serverMode && { pageOnly: true }),
-          page: pageNo,
-          limit,
-        }),
-      );
+      // 禅道的审核指派可发生在设计阶段建立之前，不能从“待评审”阶段反推。
+      const checkReviews =
+        pageNo === 1 &&
+        ["全部", "评审与传递"].includes(selected) &&
+        ["DM", "DS"].includes(ctx.role.id) &&
+        can(ctx, "get_my_work");
+      const input = {
+        type: "story",
+        status: ["unclosed"],
+        progress,
+        ...(ctx.serverMode && { pageOnly: true }),
+        page: pageNo,
+        limit,
+      };
+      if (pageNo === 1 && ctx.readFirstBatch && !ctx.isSyncing?.()) {
+        const first = await ctx
+          .readFirstBatch(input)
+          .then(accepted)
+          .catch(() => null);
+        if (!current()) return;
+        if (first?.data.items.length) {
+          tally.textContent =
+            "已核实 " +
+            first.data.items.length +
+            " 条 · 正在核对本页和本人待审核";
+          statusOf(body, first, true);
+          for (const story of first.data.items) storyRow(body, ctx, { story });
+        }
+      }
+      const [stages, inbox] = await Promise.all([
+        ctx.call("query_stories", input),
+        checkReviews
+          ? ctx
+              .call("get_my_work", { groups: ["action"], markSeen: false })
+              .catch(() => null)
+          : null,
+      ]);
+      const result = accepted(stages);
       if (!current()) return;
+      body.replaceChildren();
       const { items } = result.data;
       const size = result.data.total ?? total(result);
       const unknown = result.data.total == null && result.data.hasMore;
@@ -1443,13 +1486,38 @@ export function renderCoordination(container, ctx) {
         return load();
       }
       const partial = result.completeness === "partial" || cutOff(result);
-      tally.textContent = unknown
-        ? "本页 " + items.length + " 条"
-        : (partial ? "≥" : "") + size + " 条";
+      const listed = new Set(items.map(({ id }) => id));
+      const reviews = (
+        inbox?.ok ? (inbox.data?.action?.toReview ?? []) : []
+      ).filter(
+        (story) =>
+          story.status === "reviewing" &&
+          !listed.has(story.id) &&
+          !progress.includes(story.progress?.value),
+      );
+      const missingReviews =
+        checkReviews &&
+        (!inbox?.ok ||
+          inbox.completeness === "partial" ||
+          inbox.truncated ||
+          Boolean(inbox.gaps?.length) ||
+          inbox.snapshot?.retained);
+      tally.textContent =
+        (unknown ? "本页 " + items.length : (partial ? "≥" : "") + size) +
+        " 条阶段事项" +
+        (reviews.length ? " · 另有 " + reviews.length + " 条待我审核" : "");
       statusOf(body, result, true);
+      if (missingReviews)
+        notice(body, "本人待审核需求未完整读取，请同步后再核对。", "warn");
+      for (const story of reviews)
+        storyRow(body, ctx, {
+          story,
+          label: "待审核",
+          hint: "核对范围与验收条件后，在禅道审核。",
+        });
       if (result.snapshot?.retained)
         notice(body, "本次同步未完成，当前仅显示上次读取的进展。", "warn");
-      if (!items.length)
+      if (!items.length && !reviews.length && !missingReviews)
         put(
           body,
           "p",
@@ -1917,16 +1985,20 @@ export async function renderStories(container, ctx, initial = {}) {
       };
       let result;
       if (board && input.pageOnly) {
-        const first = accepted(
-          await ctx.call("query_stories", { ...input, limit: 6 }),
-        );
+        const preview = ctx.readFirstBatch && !ctx.isSyncing?.();
+        const first = preview
+          ? await ctx
+              .readFirstBatch(input)
+              .then(accepted)
+              .catch(() => null)
+          : accepted(await ctx.call("query_stories", { ...input, limit: 6 }));
         if (!current()) return;
-        if (first.data.hasMore) {
+        if (preview ? first?.data.items.length : first.data.hasMore) {
           finish();
           designBoard(boardOther, ctx, columns, first.data.items, false);
           statusOf(status, first, true);
           put(status, "span", "正在核对其余设计需求…", "daily-evidence");
-        } else result = first;
+        } else if (!preview) result = first;
       }
       if (
         pageOnly &&
@@ -2229,15 +2301,34 @@ function overview(parent, ctx, data, result) {
     stages.some(({ stage, state }) => stage === "review" && state === "done");
   const hero = put(parent, "div", undefined, "drawer-progress-hero");
   const main = put(hero, "div", undefined, "drawer-progress-hero-main");
+  const missing = stages
+    .filter((entry) => entry.required && entry.state === "missing")
+    .map((entry) => stageNames[entry.stage] ?? entry.stage);
   ring(
     main,
-    complete && leaves.length
+    complete && leaves.length && !(done === leaves.length && missing.length)
       ? Math.round((100 * done) / leaves.length)
       : undefined,
   );
   const text = put(main, "div", undefined, "drawer-progress-text");
   const title = put(text, "div", undefined, "drawer-progress-title");
-  progress(title, stage);
+  progress(title, displayProgress(story, stage));
+  const step = preparation(story, stage);
+  if (step)
+    put(text, "div", step.next + "。研发阶段未就绪。", "drawer-progress-sub");
+  if (complete && missing.length && leaves.length && done === leaves.length)
+    notice(
+      text,
+      "已建任务已完成，仍缺" + missing.join("、") + "任务。请先核对阶段安排。",
+      "warn",
+    );
+  if (
+    complete &&
+    stage?.value === "研发中" &&
+    leaves.length &&
+    leaves.every((t) => t.status === "wait")
+  )
+    pill(title, "已拆解，任务尚未开工", "warn");
   put(
     title,
     "span",
@@ -2365,8 +2456,19 @@ function overview(parent, ctx, data, result) {
         );
       });
     }
-    for (const bug of related.bugs)
-      safeLink(put(more, "p"), `缺陷 #${bug.id} ${bug.title}`, bug.url);
+    for (const bug of related.bugs) {
+      const line = put(more, "p");
+      safeLink(line, `缺陷 #${bug.id} ${bug.title}`, bug.url);
+      const state =
+        { active: "待处理", resolved: "已解决", closed: "已关闭" }[
+          bug.status
+        ] || "状态待核对";
+      put(
+        line,
+        "span",
+        ` · ${bug.severity} 级 · ${state} · ${bug.assignedTo ? "处理人 " + person(bug.assignedTo) : "请在禅道核对处理人"}`,
+      );
+    }
     for (const { rule, reason, suggestion, level, waived } of risks) {
       put(
         more,
@@ -2507,7 +2609,7 @@ function businessCard(parent, result, current, ctx) {
   const next =
     story.nextStage === "handoff"
       ? "交接设计方案"
-      : stageNames[story.nextStage];
+      : (stageNames[story.nextStage] ?? preparation(story, stage)?.next);
   for (const [label, value] of [
     ["当前负责人", person(story.currentOwner) || people.currentOwner],
     ["进度联系人", person(story.maintainer) || people.maintainer],
@@ -2574,7 +2676,7 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     }
   });
   const close = button(actions, "", () => ctx.close(), "icon-btn-subtle", "X");
-  close.setAttribute("aria-label", "关闭详情抽屉");
+  close.setAttribute("aria-label", "关闭需求详情");
   const title = put(container, "div", undefined, "drawer-title-block");
   const label = put(title, "h3", `需求 #${id}`);
   const meta = put(title, "p", "", "drawer-sub-meta");
@@ -2613,6 +2715,14 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
   const requests = new Map();
   let request = 0;
   let hasLoaded = false;
+  let header;
+  function showHeader({ text, subtitle, stage, version }) {
+    label.textContent = text;
+    meta.textContent = subtitle;
+    marks.replaceChildren();
+    if (!fb) progress(marks, stage);
+    if (version) pill(marks, version);
+  }
 
   function clearDetails() {
     requests.clear();
@@ -2654,6 +2764,14 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     // 集中服务每次切换视图重新校验当前身份。同步时也先撤下旧内容和操作。
     if (ctx.serverMode) clearDetails();
     if (!fresh) syncStatus.replaceChildren();
+    if (ctx.serverMode) {
+      put(
+        syncStatus,
+        "span",
+        panel === "dev" ? "正在核对范围与验收条件…" : "正在核对需求进度…",
+        "page-sub",
+      );
+    }
     const finish =
       fresh && !ctx.serverMode
         ? () => {}
@@ -2674,18 +2792,30 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
       const { data } = result;
       if (data.story) {
         const { story } = data;
-        label.textContent = story.title;
-        meta.textContent = [
-          story.product?.name,
-          story.module?.path,
-          story.feedbackBy && `来源：${story.feedbackBy}`,
-          !fb && (recordStates[story.status] ?? story.status),
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        marks.replaceChildren();
-        if (!fb) progress(marks, data.progress);
-        if (story.version) pill(marks, story.version);
+        header = {
+          text: story.title,
+          stage: displayProgress(story, data.progress),
+          version: story.version,
+          subtitle: [
+            story.product?.name,
+            story.module?.path,
+            story.feedbackBy && `来源：${story.feedbackBy}`,
+            !fb && (recordStates[story.status] ?? story.status),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        };
+        showHeader(header);
+      } else if (panel === "dev" && header && !data.candidates) {
+        // dev 契约仅含正文。同一需求重新通过权限核验后才恢复概览标题。
+        showHeader(header);
+        if (fresh)
+          put(
+            syncStatus,
+            "span",
+            "已同步范围与验收。阶段与版本来自本次打开的进度概览。",
+            "page-sub",
+          );
       }
       if (data.candidates) {
         if (!data.candidates.length)
@@ -2709,8 +2839,10 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
           ["PERMISSION_DENIED", "AUTH_FAILED", "NOT_FOUND"].includes(
             error?.code,
           )
-        )
+        ) {
+          header = undefined;
           clearDetails();
+        }
         if (["NOT_FOUND", "PERMISSION_DENIED"].includes(error?.code)) {
           // 深链和手动输入的编号都可能已经撤权。此处不暴露对象是否存在。
           container.replaceChildren();

@@ -27,6 +27,7 @@ export async function listProductStories(
   client: ZentaoReadClient,
   productId: number,
   status: StoryStatusFilter = "all",
+  firstPageOnly = false,
 ): Promise<{ items: Story[]; truncated: boolean }> {
   if (!storyStatusFilter.safeParse(status).success) {
     throw new BztError("INVALID_INPUT", "研发需求查询状态不合法。");
@@ -43,6 +44,7 @@ export async function listProductStories(
     },
     {
       mode: "v1",
+      ...(firstPageOnly && { maxPages: 1 }),
       pageSize: 100,
       schema: pageSchema("stories", storyDtoFor(timezone)),
     },

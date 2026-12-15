@@ -14,7 +14,8 @@ const managerWarnings = {
   manager_ambiguous: "主管配置存在冲突，请联系管理员。",
   manager_mapping_missing: "有主管的企微账号映射尚未审批。",
   notification_disabled: "主管通知未启用。",
-  manager_notify_not_live: "主管通知处于试运行，当前仅模拟。",
+  manager_notify_not_live:
+    "试运行仅核对范围，不会发送企微消息。如需协调请直接联系主管。",
   manager_acl_denied: "主管在禅道无权查看该任务。",
   manager_authorization_unverified: "主管的任务查看权限须在发送前核验。",
   manager_authorization_unavailable: "暂时无法核验主管在禅道的任务权限。",
@@ -160,7 +161,10 @@ export function deadlineReceiptMessage(receipt) {
       failed: "改期原因写入禅道历史失败，不影响已确认的截止日期。",
       unknown: "改期原因写入结果待核对，不影响已确认的截止日期。",
     }[receipt.commentState] ?? "";
-  return "禅道截止日期已更新。" + notification + comment;
+  const update = receipt.newDeadline
+    ? "禅道截止日期已更新至 " + receipt.newDeadline + "。"
+    : "禅道截止日期已更新。";
+  return update + notification + comment;
 }
 
 const needsCommentReplay = (row) =>
@@ -207,6 +211,32 @@ export async function renderTaskDeadline(
     status.hidden = !message;
   }
 
+  function confirmed(receipt) {
+    submitted = undefined;
+    if (!options.onClose) return options.onAdjusted(receipt);
+    const panel = document.createElement("div");
+    screen("改期回执", panel);
+    announce(
+      deadlineReceiptMessage(receipt),
+      receipt.notifyState === "accepted" ? "success" : "warning",
+    );
+    if (["skipped", "simulated", "cancelled"].includes(receipt.notifyState))
+      add(
+        panel,
+        "p",
+        "如需同步改期安排，请直接联系主管及相关同事。",
+        "task-deadline-muted",
+      );
+    button(
+      footer,
+      "完成并返回",
+      () => {
+        if (scope.current()) options.onAdjusted(receipt);
+      },
+      "btn-primary",
+    );
+  }
+
   async function showReceipt(receipt, requestId) {
     const message = deadlineReceiptMessage({
       ...receipt,
@@ -218,7 +248,7 @@ export async function renderTaskDeadline(
       receipt.commentState !== "skipped" &&
       options.onAdjusted
     ) {
-      options.onAdjusted(receipt);
+      confirmed(receipt);
       return;
     }
     if (!terminalWriteState(receipt.writeState)) {
@@ -300,7 +330,7 @@ export async function renderTaskDeadline(
         resolved.commentState !== "skipped" &&
         options.onAdjusted
       ) {
-        options.onAdjusted(resolved);
+        confirmed(resolved);
         return;
       }
     }
@@ -557,7 +587,7 @@ export async function renderTaskDeadline(
       : "";
     dateHint.hidden = !task.estStarted;
     reason.value = draft?.reason ?? "";
-    reason.placeholder = "请简述调整原因，避免填写敏感信息";
+    reason.placeholder = "例如，评审人时间冲突，改到本周五。无需重复填写日期。";
     add(
       form,
       "p",
@@ -583,7 +613,7 @@ export async function renderTaskDeadline(
         "aria-describedby",
         (field === date ? dateHint.id : counter.id) + " " + validation.id,
       );
-      field.focus();
+      field.focus?.();
     }
 
     function countReason() {
@@ -594,8 +624,12 @@ export async function renderTaskDeadline(
 
     clearError();
     countReason();
-    date.addEventListener("input", clearError);
+    date.addEventListener("input", () => {
+      announce("");
+      clearError();
+    });
     reason.addEventListener("input", () => {
+      announce("");
       clearError();
       countReason();
     });
@@ -623,6 +657,27 @@ export async function renderTaskDeadline(
           reason,
           "请输入 2 到 500 字的调整原因，避免使用控制字符。",
         );
+      // 只排版与所选截止日完全一致的独立日期。相邻的长数字、链接等仍由隐私校验拒绝。
+      const formatted = trimmed.replace(/(?:\d[\s-]*){6,}\d/gu, (digits) =>
+        digits === newDeadline
+          ? digits.replace(/^(\d{4})-(\d{2})-(\d{2})$/u, "$1年$2月$3日")
+          : digits,
+      );
+      if (
+        /(?:\d[\s-]*){7,}|https?:|@|患者|病历|病人|诊疗|诊断|病例|身份证|医保|手机号|住院号|门诊号|姓名|patient|medical\.record/iu.test(
+          formatted.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, ""),
+        )
+      )
+        return showError(
+          reason,
+          "调整原因中请移除长数字、联系方式、个人资料和链接。其他日期请写作“12月18日”。",
+        );
+      if ([...formatted].length > 500)
+        return showError(
+          reason,
+          "调整原因中的日期排版后超过 500 字，请精简后再预览。",
+        );
+      announce("");
       preview(
         task,
         {
@@ -630,14 +685,15 @@ export async function renderTaskDeadline(
           expectedOldDeadline: task.deadline,
           expectedLastEditedDate: task.lastEditedDate,
           newDeadline,
-          reason: trimmed,
+          reason: formatted,
         },
         back,
+        trimmed,
       );
     });
   }
 
-  function preview(task, draft, back) {
+  function preview(task, draft, back, original = draft.reason) {
     const panel = document.createElement("section");
     screen("核对改期预览 · 第 2/2 步", panel);
     add(
@@ -655,10 +711,20 @@ export async function renderTaskDeadline(
     );
     add(dates, "strong", draft.newDeadline);
     fact(review, "调整原因", draft.reason);
+    if (original !== draft.reason)
+      add(
+        panel,
+        "p",
+        "已将原因中相同的截止日写成年月日格式，确认后按上方文字提交。",
+        "task-deadline-note",
+      );
     const routing = deadlineManagerHint(task);
     if (routing) fact(review, "主管知会", routing);
     const editButton =
-      !submitted && button(footer, "返回修改", () => edit(task, back, draft));
+      !submitted &&
+      button(footer, "返回修改", () =>
+        edit(task, back, { ...draft, reason: original }),
+      );
     const confirm = button(
       footer,
       "确认调整至 " + draft.newDeadline,
@@ -694,7 +760,8 @@ export async function renderTaskDeadline(
       } catch (error) {
         if (scope.current()) {
           showSubmitError(error, requestId);
-          if (!submitted && back) edit(task, back, draft);
+          if (!submitted && back)
+            edit(task, back, { ...draft, reason: original });
         }
       } finally {
         if (scope.current()) setControls(false);

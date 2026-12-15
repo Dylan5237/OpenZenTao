@@ -41,6 +41,13 @@ export const scanWorkflowRisksOutputSchema = queryResultSchema(
         owner: z
           .strictObject({ account: name, realname: z.string() })
           .optional(),
+        receiver: z
+          .strictObject({
+            account: name,
+            realname: z.string(),
+            untrusted: z.literal(true),
+          })
+          .optional(),
         since: civilDate.optional(),
         reason: z.string(),
         suggestion: z.string(),

@@ -452,6 +452,124 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(root.textContent).toContain(story.title);
   });
 
+  it("交接与评审保留禅道指派给本人的待审核需求，阶段记录去重且不推进已读", async () => {
+    const native = {
+      ...story,
+      id: 103,
+      status: "reviewing",
+      title: "审核搜索",
+    };
+    const listed = {
+      ...story,
+      id: 119,
+      status: "reviewing",
+      title: "申请协作",
+      progress: { value: "待评审", level: "recorded" },
+    };
+    const call = vi
+      .fn<Call>()
+      .mockImplementation(async (tool) =>
+        tool === "get_my_work"
+          ? result({ action: { toReview: [native, listed] } })
+          : result({ items: [listed], total: 1 }),
+      );
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, ctx);
+    await button(root, "评审与传递").emit("click");
+    expect(root.textContent).toContain(native.title);
+    expect(root.textContent).toContain("待审核");
+    expect(root.textContent.split(listed.title)).toHaveLength(2);
+    expect(call).toHaveBeenCalledWith("get_my_work", {
+      groups: ["action"],
+      markSeen: false,
+    });
+    await button(root, "研发接收").emit("click");
+    expect(root.textContent).not.toContain(native.title);
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+  });
+
+  it("CR-024 交接先展示已核实需求，最终复核时移除失效项", async () => {
+    const root = new ElementStub("main");
+    const call = vi.fn<Call>().mockImplementation(async () => {
+      expect(root.textContent).toContain("首批候选");
+      return result({
+        items: [{ ...story, id: 120, title: "完整结果" }],
+        countsByProgress: {},
+      });
+    });
+    const ctx = context(call, ["query_stories", "get_story_progress"]);
+    await dailyPages.renderCoordination(root, {
+      ...ctx,
+      serverMode: true,
+      readFirstBatch: async () =>
+        result({ items: [{ ...story, id: 119, title: "首批候选" }] }),
+    });
+    expect(root.textContent).toContain("完整结果");
+    expect(root.textContent).not.toContain("首批候选");
+  });
+
+  it("CR-023 分页交接只显示本页阶段事项，补充个人待审核且不把补充项算到下一页", async () => {
+    const call = vi.fn<Call>().mockImplementation(async (tool) =>
+      tool === "get_my_work"
+        ? result({
+            action: {
+              toReview: [
+                {
+                  ...story,
+                  id: 103,
+                  status: "reviewing",
+                  title: "待审核搜索",
+                },
+              ],
+            },
+          })
+        : result({
+            items: [{ ...story, id: 119, title: "交接申请" }],
+            countsByProgress: {},
+            hasMore: true,
+          }),
+    );
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
+    expect(root.textContent).toContain("本页 1 条阶段事项 · 另有 1 条待我审核");
+    expect(root.textContent).toContain("待审核搜索");
+    await button(root, "下一页").emit("click");
+    expect(root.textContent).toContain("本页 1 条阶段事项");
+    expect(root.textContent).not.toContain("待审核搜索");
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(1);
+  });
+
+  it("个人审核读取失败时交接列表仍可核对，不把缺口当作清空", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockImplementation(async (tool) =>
+        tool === "get_my_work"
+          ? Promise.reject(new Error("timeout"))
+          : result({ items: [], total: 0 }),
+      );
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(
+      root,
+      context(call, ["query_stories", "get_story_progress", "get_my_work"]),
+    );
+    expect(root.textContent).toContain("本人待审核需求未完整读取");
+    expect(root.textContent).not.toContain("暂无需要跟进");
+  });
+
   it("团队进展展示可见的交接与评审，保留缺口，切换阶段后从服务端重新查询", async () => {
     const call = vi
       .fn<Call>()
@@ -982,6 +1100,61 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     card: "已核实的进度卡",
   };
 
+  it("已建任务全部结束但缺少必需测试时，不把需求画成百分之百完成", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        ...designDetail,
+        story: { ...story, status: "active", category: "feature" },
+        progress: { value: "待测试", level: "recorded" },
+        stages: [
+          {
+            stage: "dev",
+            required: true,
+            state: "done",
+            tasks: [{ id: 51, name: "研发", status: "done" }],
+            evidence: [],
+          },
+          {
+            stage: "test",
+            required: true,
+            state: "missing",
+            tasks: [],
+            evidence: [],
+          },
+        ],
+      }),
+    );
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+    expect(root.textContent).toContain("已完成 1 / 1 项任务");
+    expect(root.textContent).toContain("仍缺测试任务");
+    expect(root.textContent).not.toContain("100%");
+  });
+
+  it.each([
+    ["reviewing", "待审核", "核对范围与验收条件"],
+    ["draft", "准备中", "待当前处理人评估"],
+  ])(
+    "未就绪记录 %s 在详情与业务进度卡给同样的下一步",
+    async (status, label, hint) => {
+      const call = vi.fn<Call>().mockResolvedValue(
+        result({
+          ...designDetail,
+          story: { ...story, status },
+          progress: story.progress,
+          stages: [],
+        }),
+      );
+      const root = new ElementStub("main");
+      await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+      expect(root.textContent).toContain(label);
+      expect(root.textContent).toContain(hint);
+      await button(root, "转发给业务").emit("click");
+      expect(root.textContent).toContain(label);
+      expect(root.textContent).toContain(hint);
+    },
+  );
+
   it.each(["可接收", "只读", "其他人", "数据不全", "已拆解"])(
     "CR-020 主管从本人新接收的需求打开拆解表单，%s",
     async (mode) => {
@@ -1216,6 +1389,67 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     await button(root, "同步详情").emit("click");
     expect(root.textContent).toContain("同步失败，仍显示上次已加载的详情");
     expect(root.textContent).toContain("#88");
+  });
+
+  it("CR-023 只读查重返回能继续写，清空只影响当前草稿", async () => {
+    const call = vi.fn<Call>();
+    const ctx = {
+      ...context(call, ["query_stories"]),
+      readOnly: true,
+      localDraft: {},
+    };
+    const root = new ElementStub("main");
+    await renderIntake(root, ctx);
+    const problem = root.find((n) => n.tagName === "textarea");
+    problem.value = "列表查重后可继续填";
+    await problem.emit("input");
+    await button(root, "查看已有需求").emit("click");
+    expect(ctx.navigate).toHaveBeenCalledWith("stories");
+    await renderIntake(root, ctx);
+    expect(root.find((n) => n.tagName === "textarea").value).toBe(
+      problem.value,
+    );
+    expect(root.textContent).toContain("列表查重后可继续填");
+    await button(root, "清空草稿").emit("click");
+    await renderIntake(root, ctx);
+    expect(root.find((n) => n.tagName === "textarea").value).toBe("");
+    // 右侧仍会读取本人待关联需求，不应将草稿带入读取参数。
+    expect(call.mock.calls.every(([name]) => name === "query_stories")).toBe(
+      true,
+    );
+    expect(JSON.stringify(call.mock.calls)).not.toContain("列表查重后可继续填");
+  });
+
+  it("CR-023 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(
+        result({
+          story: { ...story, version: "V1" },
+          progress: story.progress,
+          people: {},
+          stages: [],
+          related: { bugs: [] },
+          risks: [],
+        }),
+      )
+      .mockResolvedValueOnce(result({ scope: "仅当前列表", tasks: [] }))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("拒绝"), { code: "PERMISSION_DENIED" }),
+      );
+    const root = new ElementStub("main");
+    await renderStoryDrawer(
+      root,
+      { ...context(call, ["get_story_progress"]), serverMode: true },
+      72,
+    );
+    await button(root, "范围与验收").emit("click");
+    expect(root.textContent).toContain("仅当前列表");
+    expect(root.textContent).toContain(story.title);
+    expect(root.textContent).toContain("V1");
+    await button(root, "同步详情").emit("click");
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).not.toContain("仅当前列表");
   });
 
   it("CR-018 只读提需允许一句话起草、回看与手动复制，不调用写入、不保存原文", async () => {

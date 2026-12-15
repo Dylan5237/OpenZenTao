@@ -951,3 +951,17 @@ it("D-01 单条与批量提需均通过 story.edit 自动挂接 L3 计划；挂�
     message: expect.stringMatching(/129.*手工/u),
   });
 });
+
+it("反馈给其他人时预览使用已核对的姓名，实际指派仍是账号且保持确认要求", async () => {
+  const { service } = setup({ account: "bob" });
+  const operation = await service.createStory({
+    ...input,
+    maintainer: "alice",
+  });
+  expect(operation).toMatchObject({
+    level: "W2",
+    requiresPreviewAck: true,
+    preview: { affects: ["alice 设计甲"] },
+  });
+  expect(operation.preview.steps[0]?.fields.assignedTo?.value).toBe("alice");
+});

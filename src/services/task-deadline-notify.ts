@@ -924,9 +924,11 @@ export function previewTaskDigest(
     groups[segment].push(task.id);
     return [{ task, risk }];
   });
+  const { message, included } = digestMessage(rows, scope, workbenchUrl);
   return {
     segments: groups,
-    previewMessage: buildTaskDailyDigestMessage(rows, scope, workbenchUrl),
+    includedTaskIds: included.map(({ task }) => task.id),
+    previewMessage: message,
   };
 }
 
@@ -1336,6 +1338,7 @@ async function runTaskPolicyRound(
           },
         ],
   );
+  let simulatedDigest: { id: number; covered: boolean }[] | undefined;
   const digestPolicy = person?.schedule;
   if (!digestPolicy)
     return partial([
@@ -1416,6 +1419,11 @@ async function runTaskPolicyRound(
     ) {
       const { message, included } = digestMessage(rows, scope, workbenchUrl);
       const includedIds = new Set(included.map(({ task }) => task.id));
+      if (settings.mode === "dry-run")
+        simulatedDigest = rows.map(({ task }) => ({
+          id: task.id,
+          covered: includedIds.has(task.id),
+        }));
       hub.saveBaseline(
         key + ":digest:" + day,
         rows.map(({ task, risk }) => ({
@@ -1514,7 +1522,7 @@ async function runTaskPolicyRound(
   )
     return empty;
   hub.saveBaseline(key, { revision, tasks: next });
-  return { ...empty, results };
+  return { ...empty, results, ...(simulatedDigest ? { simulatedDigest } : {}) };
 }
 
 export function previewTaskDeadlineMessage(
@@ -1536,6 +1544,7 @@ export async function runTaskDeadlineNotifications(
   completeness: TaskScan["completeness"];
   gaps: Gap[];
   results: NotificationDeliveryResult[];
+  simulatedDigest?: { id: number; covered: boolean }[];
 }> {
   const results: NotificationDeliveryResult[] = [];
   const empty = { completeness: "complete" as const, gaps: [], results };

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { queryResultSchema } from "../result.ts";
-import { queryStoriesInputSchema, storyItemSchema } from "./query_stories.ts";
+import {
+  personSchema,
+  queryStoriesInputSchema,
+  storyItemSchema,
+} from "./query_stories.ts";
 
 const text = z.string().trim().min(1);
 const count = z.int().nonnegative();
@@ -71,6 +75,7 @@ const bugItem = z.strictObject({
   title: z.string(),
   severity: count,
   status: z.string(),
+  assignedTo: personSchema.optional(),
   story: id.optional(),
   url: z.url(),
   untrusted: z.literal(true),
@@ -80,9 +85,20 @@ const plan = z.strictObject({
   asOf: z.iso.datetime(),
   ...planTotals,
   groups: z.array(
-    z.strictObject({ key: z.union([z.string(), id, z.null()]), ...planTotals }),
+    z.strictObject({
+      key: z.union([z.string(), id, z.null()]),
+      display: z
+        .strictObject({ name: text, untrusted: z.literal(true) })
+        .optional(),
+      ...planTotals,
+    }),
   ),
   planIds: ids,
+  plans: z
+    .array(
+      z.strictObject({ id, title: z.string(), untrusted: z.literal(true) }),
+    )
+    .optional(),
   members: z
     .array(
       z.strictObject({

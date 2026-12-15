@@ -522,12 +522,38 @@ describe("CR-002 WEB-04 门户写入", () => {
     expect(call).toHaveBeenCalledTimes(3);
   });
 
+  it("CR-023 研发主管可从本人可见的团队内选择成员，保留姓名输入和跨组协作", () => {
+    const root = view(
+      "decompose_stories",
+      vi.fn<Call>(),
+      "RM",
+      "rm",
+      { storyIds: [72], template: "feature" },
+      {
+        developmentTeams: [{ name: "授权研发组", members: ["rd", "qa", "rd"] }],
+      },
+    );
+    const list = root.find((n) => n.tagName === "datalist");
+    expect(
+      list.findAll((n) => n.tagName === "option").map((n) => n.value),
+    ).toEqual(["rd", "qa"]);
+    expect(control(root, "assignees.dev").attributes.get("list")).toBe(
+      list.attributes.get("id"),
+    );
+    expect(control(root, "assignees.test").attributes.get("list")).toBe(
+      list.attributes.get("id"),
+    );
+    expect(control(root, "assignees.dev").value).toBe("");
+  });
+
   it("CR-020 研发拆解先显示三项常用分工，日期与可选阶段留在补充信息", () => {
     const root = view("decompose_stories", vi.fn<Call>(), "RM", "rm", {
       storyIds: [72],
       template: "feature",
     });
     const details = root.find((n) => n.tagName === "details");
+    expect(root.textContent).toContain("新建研发任务时必填");
+    expect(root.textContent).toContain("验收默认");
     for (const stage of ["dev", "test", "acceptance"]) {
       expect(control(root, "assignees." + stage).disabled).toBe(false);
       expect(details.contains(control(root, "assignees." + stage))).toBe(false);
@@ -659,6 +685,29 @@ describe("CR-002 WEB-04 门户写入", () => {
     expect(
       root.findAll((node) => node.attributes.has("aria-busy")),
     ).toHaveLength(0);
+  });
+
+  it("CR-023 业务反馈校验指向屏幕可见的模块选择器", async () => {
+    const call = vi.fn<Call>();
+    const root = view(
+      "create_story",
+      call,
+      "FB",
+      "fb",
+      {},
+      {
+        intakePage: true,
+        intakeCatalog: {
+          products: [
+            { id: 29, name: "示例", modules: [{ id: 7, path: "成员" }] },
+          ],
+        },
+      },
+    );
+    await submit(root);
+    expect(root.textContent).toContain("请选择涉及平台与功能模块。");
+    expect(root.textContent).not.toContain("请填写产品名称或编号。");
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("业务反馈保留原话并补齐必填内容后才生成真实草稿预览", async () => {
@@ -1002,6 +1051,7 @@ describe("CR-002 WEB-04 门户写入", () => {
       "执行 #7",
       "【研发】保留筛选",
       "rd 程明（默认值）",
+      "工时未估算",
       "2026-12-14（默认值）",
       "2026-12-21（用户填写）",
       "企微群提醒 · 否",
