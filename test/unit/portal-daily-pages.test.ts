@@ -496,28 +496,26 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
   });
 
   it("CR-023 分页交接只显示本页阶段事项，补充个人待审核且不把补充项算到下一页", async () => {
-    const call = vi
-      .fn<Call>()
-      .mockImplementation(async (tool) =>
-        tool === "get_my_work"
-          ? result({
-              action: {
-                toReview: [
-                  {
-                    ...story,
-                    id: 103,
-                    status: "reviewing",
-                    title: "待审核搜索",
-                  },
-                ],
-              },
-            })
-          : result({
-              items: [{ ...story, id: 119, title: "交接申请" }],
-              countsByProgress: {},
-              hasMore: true,
-            }),
-      );
+    const call = vi.fn<Call>().mockImplementation(async (tool) =>
+      tool === "get_my_work"
+        ? result({
+            action: {
+              toReview: [
+                {
+                  ...story,
+                  id: 103,
+                  status: "reviewing",
+                  title: "待审核搜索",
+                },
+              ],
+            },
+          })
+        : result({
+            items: [{ ...story, id: 119, title: "交接申请" }],
+            countsByProgress: {},
+            hasMore: true,
+          }),
+    );
     const ctx = context(call, [
       "query_stories",
       "get_story_progress",
