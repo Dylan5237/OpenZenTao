@@ -12,6 +12,22 @@ export function authRecheckGapCode(reason: string) {
   return undefined;
 }
 
+// CR-025 保留既有 truncated 防护，区分数据库关联缺口和真正的分页中断。
+export function pageGapReason(
+  source: string,
+  page: { truncated: boolean; scopeIncomplete?: boolean },
+) {
+  if (!page.scopeIncomplete) return "分页未读完整。";
+  if (source.startsWith("tasks:") || source === "myWork:assignedTo")
+    return "部分任务的归属或父子关系无法核实。";
+  if (source.startsWith("bugs:"))
+    return "部分 Bug 的归属、关联对象或构建无法核实。";
+  if (source.startsWith("plans:"))
+    return "部分计划成员的产品、分支或需求关系无法核实。";
+  if (source === "executions") return "部分迭代的所属项目无法核实。";
+  return "部分记录的访问范围或关联关系无法核实。";
+}
+
 export function readGapReason(source: string, error: BztError) {
   if (
     error.details?.phase === "auth_recheck" &&

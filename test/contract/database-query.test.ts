@@ -10,6 +10,12 @@ import {
   withIsolatedDatabaseQuery,
   withNativeWriteChecks,
 } from "../../src/api/client.ts";
+import { teamConfigSchema } from "../../src/core/config.ts";
+import { openLocalStore } from "../../src/core/store/index.ts";
+import { ManagementService } from "../../src/services/management.ts";
+import { DirectoryService } from "../../src/services/directory.ts";
+import { TrackingService } from "../../src/services/tracking.ts";
+import { RiskService } from "../../src/services/risk.ts";
 import { listProducts } from "../../src/api/product.ts";
 import { listExecutionTasks, getTaskDetail } from "../../src/api/task.ts";
 import { listPlanStories, listProductPlans } from "../../src/api/plan.ts";
@@ -231,6 +237,7 @@ it("CR-025 无法核实部分执行时保留已授权的兄弟任务与缺口", 
   const { client } = setup(seed);
   const result = await withDatabaseQuery(() => listExecutionTasks(client, 81));
   expect(result.truncated).toBe(true);
+  expect(result).toMatchObject({ scopeIncomplete: true });
   expect(result.items.map((r) => r.id)).toEqual([70]);
   const mine = await withDatabaseQuery(() =>
     listMyWork(client, { mode: "task", browseType: "assignedTo" }),
@@ -890,3 +897,82 @@ it("CR-025 进展计算与完整操作历史、项目 Bug 查询不能串用裁�
   });
   expect(calls).toEqual(["overview", "progress", "details", "bugs", "check"]);
 });
+
+it.each(["月度排期", "计划进展", "本人风险", "反馈工作台"])(
+  "CR-025 %s 复用同批授权需求证据，完整保留缺口",
+  async (view) => {
+    const { client, calls } = setup((part, d) => {
+      grouped(part, d);
+      if (part === "overview") {
+        Object.assign(d.payload as Record<string, unknown>, {
+          directory: {
+            users: [
+              {
+                id: 1,
+                account: "reader",
+                realname: "员工",
+                role: "dev",
+                dept: 0,
+                deleted: false,
+              },
+            ],
+            departments: [],
+          },
+        });
+      }
+    });
+    const clock = () => Date.UTC(2026, 11, 15),
+      baseUrl = "http://127.0.0.1:2929/";
+    const store = openLocalStore({
+      baseUrl,
+      account: "reader",
+      clock,
+      dbPath: ":memory:",
+    });
+    const config = teamConfigSchema.parse({
+      products: { 29: { name: "合成产品", state: "runtime", projects: [8] } },
+      teams: { dev: { name: "研发", lead: "reader", members: ["worker"] } },
+      roles: { RM: ["reader"] },
+      moduleDefaults: { 29: { designLead: "reader", devLead: "worker" } },
+    });
+    const common = { client, config, clock, baseUrl, store, fresh: true };
+    const directory = new DirectoryService(common);
+    const service = new ManagementService({ ...common, directory });
+    try {
+      const month = "2026-12";
+      const result = await withDatabaseQuery(async () => {
+        if (view === "月度排期") return service.getMonthlyDevQueue({ month });
+        if (view === "本人风险")
+          return new RiskService(common).scanWorkflowRisks({
+            scope: { mine: true },
+            rules: ["R04"],
+          });
+        if (view === "反馈工作台")
+          return new TrackingService(common).getMyWork(
+            { groups: ["raised"], markSeen: false },
+            month,
+          );
+        return service.getPlanProgress({ view: "plan", month, product: "29" });
+      });
+      expect(result.ok).toBe(true);
+      expect(calls.filter((p) => p === "overview")).toHaveLength(1);
+      expect(
+        calls.filter((p) =>
+          [
+            "stories",
+            "details",
+            "plans",
+            "catalog",
+            "directory",
+            "bugs",
+            "tasks",
+            "taskDetails",
+          ].includes(p),
+        ),
+      ).toEqual([]);
+      expect(calls.at(-1)).toBe("check");
+    } finally {
+      store.close();
+    }
+  },
+);

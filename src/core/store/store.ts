@@ -186,14 +186,14 @@ export class LocalStore {
 
   /** CR-025 仅本次读取使用，按本人本地库的对象编号索引。无权的上游对象不会因此进入候选。 */
   public storyEvidence() {
+    const toStories = this.sourceLinks.listToType("story");
     return {
       roles: new Map(
         this.storyRoles.listAll().map((row) => [row.storyId, row]),
       ),
-      links: Map.groupBy(
-        this.sourceLinks.listToType("story"),
-        (row) => row.toId,
-      ),
+      links: Map.groupBy(toStories, (row) => row.toId),
+      // 同一批关联按来源反查。各关系内仍按 to_id 排序，来源类型隔离同号对象。
+      from: Map.groupBy(toStories, (row) => `${row.fromType}:${row.fromId}`),
       stages: Map.groupBy(
         this.stageRequirements.listAll(),
         (row) => row.storyId,

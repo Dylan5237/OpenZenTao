@@ -66,7 +66,7 @@ import {
 } from "../core/dto/story.ts";
 import type { Task, TaskDetail } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
-import { readGapReason } from "./read-gap.ts";
+import { pageGapReason, readGapReason } from "./read-gap.ts";
 import { nativeStoryLinks } from "./story-relations.ts";
 import type { LocalStore } from "../core/store/index.ts";
 import { htmlFragments } from "../domain/html-fragments.ts";
@@ -395,6 +395,16 @@ class TrackingRead {
     return this.localEvidence;
   }
 
+  linksToStories(type: "story" | "requirement", id: number) {
+    const local = this.localStories();
+    const key = `${type}:${id}`;
+    return local
+      ? (local.from.get(key) ?? [])
+      : this.read(`sourceLinks:${key}`, () =>
+          this.options.store.sourceLinks.listFrom(type, String(id)),
+        );
+  }
+
   constructor(
     readonly options: TrackingOptions,
     horizon?: number,
@@ -495,7 +505,7 @@ class TrackingRead {
     load: () => Promise<{ items: T[]; truncated: boolean }>,
   ) {
     const page = await this.read(source, load);
-    if (page?.truncated) this.gap(source, "分页未读完整。");
+    if (page?.truncated) this.gap(source, pageGapReason(source, page));
     return page;
   }
 
@@ -1115,7 +1125,7 @@ class TrackingRead {
       }),
     ]);
     if (page.truncated && !probe)
-      this.gap("myWork:assignedTo", "分页未读完整。");
+      this.gap("myWork:assignedTo", pageGapReason("myWork:assignedTo", page));
     const inactive = new Set(["done", "closed", "cancel", "suspended"]);
     const active = new Set(
       executions
@@ -1812,9 +1822,7 @@ async function relatedStories(
   story: StoryDetail,
   inbound: Awaited<ReturnType<TrackingRead["roles"]>>["links"],
 ) {
-  const outbound = await state.read(`sourceLinks:story:${story.id}`, () =>
-    state.options.store.sourceLinks.listFrom("story", String(story.id)),
-  );
+  const outbound = await state.linksToStories("story", story.id);
   const requirements = numericIds([
     ...(story.linkRequirements ?? []),
     ...(story.requirements ?? []).map(({ id }) => id),
@@ -2462,13 +2470,14 @@ export class TrackingService {
         : Object.entries(this.options.config.teams)
             .filter(([, config]) => config.lead === me?.account)
             .map(([id, config]) => ({ ...config, id }));
+    if (team && !explicitTeam)
+      throw new BztError("NOT_FOUND", "未找到指定团队。");
     if (!members && !teams.length)
       throw new BztError(
         "NOT_FOUND",
         "当前用户没有配置主管团队，请指定团队或成员。",
+        { reasonCode: "no_managed_team" },
       );
-    if (team && !explicitTeam)
-      throw new BztError("NOT_FOUND", "未找到指定团队。");
     const accounts = new Set(
       members?.map((member) => state.account(member)) ??
         teams.flatMap(({ lead, members }) => [lead, ...members]),
@@ -2608,7 +2617,8 @@ export class TrackingService {
         "INVALID_INPUT",
         "个人首页视图不能指定分组或推进已读。",
       );
-    if (input.homeView === "full") preferDatabaseOverview();
+    if (input.homeView === "full" || groups.includes("raised"))
+      preferDatabaseOverview(true);
     const state = new TrackingRead(this.options, horizonDays);
     const range = month ? monthDateRange(month) : undefined;
     const { client, store } = this.options;
@@ -3168,7 +3178,7 @@ export class TrackingService {
     portalMonth?: string,
   ): Promise<QueryStoriesOutput> {
     const input = parseInput(queryStoriesInputSchema, raw);
-    const { client, store } = this.options;
+    const { client } = this.options;
     const state = new TrackingRead(this.options);
     const {
       product,
@@ -3332,10 +3342,7 @@ export class TrackingService {
         let storyDetail: StoryDetail | undefined;
         let requirementUnlinked: boolean | undefined;
         if (type === "requirement") {
-          const links = await state.read(
-            `sourceLinks:requirement:${row.id}`,
-            () => store.sourceLinks.listFrom("requirement", String(row.id)),
-          );
+          const links = await state.linksToStories("requirement", row.id);
           const knownLinked = Boolean(
             row.linkStories?.length ||
             links?.some(
@@ -3347,7 +3354,7 @@ export class TrackingService {
           const detail =
             !knownLinked || role || who || keyword
               ? await state.read(`requirement:${row.id}`, () =>
-                  getRequirementDetail(client, row.id),
+                  getRequirementDetail(client, row.id, { evidenceOnly: true }),
                 )
               : undefined;
           if (

@@ -12,7 +12,10 @@ import { walkProductPlans } from "../core/dto/plan.ts";
 import { isDevExecutionInMonth, planOverlapDays } from "../domain/month.ts";
 import { featureProgress } from "../domain/progress.ts";
 import { detectStage, summarizeStages } from "../domain/stage.ts";
-import type { ZentaoReadClient } from "../api/client.ts";
+import {
+  preferDatabaseOverview,
+  type ZentaoReadClient,
+} from "../api/client.ts";
 import { listExecutionsIncludingClosed } from "../api/execution.ts";
 import { getCurrentUser, listUsers } from "../api/org.ts";
 import { listProducts } from "../api/product.ts";
@@ -33,7 +36,7 @@ import type { TeamConfig } from "../core/config.ts";
 import type { StoryDetail } from "../core/dto/story.ts";
 import type { Task } from "../core/dto/task.ts";
 import { BztError } from "../core/errors.ts";
-import { readGapReason } from "./read-gap.ts";
+import { pageGapReason, readGapReason } from "./read-gap.ts";
 import type { LocalStore } from "../core/store/index.ts";
 import { resolveStoryRoles } from "../domain/roles.ts";
 import {
@@ -129,7 +132,8 @@ async function page<T>(
   load: () => Promise<{ items: T[]; truncated: boolean }>,
 ) {
   const result = await read(gaps, source, load);
-  if (result?.truncated) gaps.push({ source, reason: "分页未读完整。" });
+  if (result?.truncated)
+    gaps.push({ source, reason: pageGapReason(source, result) });
   return result;
 }
 
@@ -263,6 +267,7 @@ export class RiskService {
     const wantsBugs = selected.some(({ id }) =>
       ["R09", "R12", "R13", "R14"].includes(id),
     );
+    if (storyRules) preferDatabaseOverview(taskRules || wantsBugs);
     const evidenceMonth = month ?? today.slice(0, 7);
     const products = product
       ? [product]
@@ -311,7 +316,9 @@ export class RiskService {
       8,
       async (story) =>
         read(gaps, `story:${story.id}`, async () => {
-          const detail = await getStoryDetail(client, story.id);
+          const detail = await getStoryDetail(client, story.id, {
+            evidenceOnly: true,
+          });
           if (detail.id !== story.id || detail.product !== story.product)
             throw new BztError(
               "ZENTAO_SCHEMA_MISMATCH",
@@ -1043,8 +1050,8 @@ export class RiskService {
       async () => {
         const detail =
           type === "story"
-            ? await getStoryDetailV2(client, id)
-            : await getRequirementDetail(client, id);
+            ? await getStoryDetailV2(client, id, { evidenceOnly: true })
+            : await getRequirementDetail(client, id, { evidenceOnly: true });
         if (
           detail.story.id !== id ||
           detail.story.product !== product ||
@@ -1080,7 +1087,9 @@ export class RiskService {
     const rows = await Promise.all(
       related.map((target) =>
         read(gaps, "story:" + target, async () => {
-          const story = await getStoryDetail(client, target);
+          const story = await getStoryDetail(client, target, {
+            evidenceOnly: true,
+          });
           if (story.id !== target)
             throw new BztError(
               "ZENTAO_SCHEMA_MISMATCH",

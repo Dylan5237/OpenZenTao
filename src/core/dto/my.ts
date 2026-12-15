@@ -96,6 +96,7 @@ export function myPageDtoFor(
 interface MyPageResult {
   readonly items: MyItem[];
   readonly truncated: boolean;
+  readonly scopeIncomplete?: true;
   readonly todoCount: TodoCount;
 }
 

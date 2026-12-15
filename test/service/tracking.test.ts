@@ -328,6 +328,7 @@ function setup({
         storyRoles: localStore.storyRoles,
         cache: useCache ? localStore.cache : undefined,
         storyIndex: localStore.storyIndex,
+        storyEvidence: () => localStore.storyEvidence(),
       },
     }),
     fetch,
@@ -944,6 +945,22 @@ it("AC-32/33 使用 WP-17 的来源键查询反馈者、双向配对和派生关
   } finally {
     localStore.close();
   }
+});
+
+it("CR-025 可见范围或关联不完整时保留任务和缺口，不误报分页中断", async () => {
+  const { service, fetch } = setup({ fresh: true, myWorkStatus: 403 });
+  const previous = fetch.getMockImplementation()!;
+  fetch.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/executions/7/tasks"))
+      return Response.json({ tasks: [task], total: 1, scopeIncomplete: true });
+    return previous(input, init);
+  });
+  const result = await service.getMyWork({ groups: ["new"], markSeen: false });
+  expect(result.data.new.map((r) => r.id)).toContain(11);
+  expect(result.gaps).toContainEqual({
+    source: "tasks:7",
+    reason: "部分任务的归属或父子关系无法核实。",
+  });
 });
 
 it("AC-21/26 部分读取时保留新增游标，执行恢复后仍能看见新增任务", async () => {
@@ -1965,6 +1982,49 @@ it("CR-025 query_stories maintainerTeam 无设计团队配置时只按本人维�
   expect(result.data.total).toBe(1);
 });
 
+it("CR-025 同号需求和用户需求独立核实本地关联，每次读取只扫描一次关联表", async () => {
+  const localStore = openLocalStore({
+    dbPath: ":memory:",
+    baseUrl,
+    account: "dev",
+    clock,
+  });
+  try {
+    const relation = {
+      origin: "local",
+      verifiedAt: null,
+      fromType: "requirement",
+      fromId: "41",
+      toType: "story",
+      toId: "31",
+      relation: "links",
+    } as const;
+    localStore.sourceLinks.upsert({ ...relation, fromType: "story" });
+    localStore.sourceLinks.upsert({ ...relation, toType: "task" });
+    const one = vi.spyOn(localStore.sourceLinks, "listFrom");
+    const bulk = vi.spyOn(localStore.sourceLinks, "listToType");
+    const { service } = setup({
+      fresh: true,
+      localStore,
+      stories: [story],
+      requirements: [{ ...req, id: 41, linkStories: "" }],
+    });
+    const read = () =>
+      service.queryStories({ type: "requirement", status: ["all"] });
+    expect((await read()).data.items).toMatchObject([
+      { id: 41, unlinked: true },
+    ]);
+    localStore.sourceLinks.upsert(relation);
+    expect((await read()).data.items).toMatchObject([
+      { id: 41, unlinked: false },
+    ]);
+    expect(one).not.toHaveBeenCalledWith("requirement", "41");
+    expect(bulk).toHaveBeenCalledTimes(2);
+  } finally {
+    localStore.close();
+  }
+});
+
 it("CR-025 query_stories 用户需求返回 unlinked 标记并与筛选结果一致", async () => {
   const unlinkedReq = { ...req, id: 41, title: "未关联诉求", linkStories: "" };
   const linkedReq = { ...req, id: 42, title: "已关联诉求", linkStories: "31" };
@@ -2536,7 +2596,9 @@ it("CR-018 G2 仅交付经本人核实的关联需求，隐藏产品、已撤权
       stories: [visible, draft, hidden],
       requirements: [req, { ...req, id: 95174, product: 98 }],
     });
+    const single = vi.spyOn(localStore.sourceLinks, "listFrom");
     const result = await service.getStoryProgress({ storyId: 31 });
+    expect(single).not.toHaveBeenCalledWith("story", "31");
     expect(result).toMatchObject({
       completeness: "partial",
       data: { related: { requirements: [41], pairs: [32] } },
@@ -3043,4 +3105,12 @@ it("CR-024 最近提出的首批只验证个人贡献，不扫描所有产品需
   expect(r.data.raised.map((x) => x.id)).toEqual([31]);
   expect(r.truncated).toBe(true);
   expect(paths(fetch).some((x) => x.endsWith("/stories"))).toBe(false);
+});
+
+it("CR-025 本人没有配置主管团队时按配置缺失提示，不误作对象撤权", async () => {
+  const { service } = setup({ account: "other" });
+  await expect(service.getTeamWork({ view: "overdue" })).rejects.toMatchObject({
+    code: "NOT_FOUND",
+    details: { reasonCode: "no_managed_team" },
+  });
 });

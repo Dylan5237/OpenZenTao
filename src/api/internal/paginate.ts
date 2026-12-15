@@ -28,7 +28,7 @@ export async function paginate<T>(
   http: Pick<ReturnType<typeof createZentaoHttp>, "read">,
   request: ReadRequest,
   options: PaginationOptions<T>,
-): Promise<{ items: T[]; truncated: boolean }> {
+): Promise<{ items: T[]; truncated: boolean; scopeIncomplete?: true }> {
   const { mode, pageSize, schema, countItems, stableScope } = options;
   const pageLimit = stableScope?.maxPages ?? options.maxPages ?? maxPages;
   if (
@@ -43,6 +43,11 @@ export async function paginate<T>(
   const seen = new Set<number>();
   let received = 0;
   let scopeIncomplete = false;
+  const end = (truncated: boolean) => ({
+    items,
+    truncated: truncated || scopeIncomplete,
+    ...(scopeIncomplete && { scopeIncomplete: true as const }),
+  });
   let total: number | undefined;
   const [sizeKey, pageKey] =
     mode === "v1"
@@ -66,11 +71,11 @@ export async function paginate<T>(
         data.items.length > pageSize ||
         received + data.items.length > data.total
       ) {
-        return { items, truncated: true };
+        return end(true);
       }
       for (const item of data.items) {
         const key = stableScope.identity(item);
-        if (seen.has(key)) return { items, truncated: true };
+        if (seen.has(key)) return end(true);
         seen.add(key);
       }
     }
@@ -78,10 +83,8 @@ export async function paginate<T>(
     const pageCount = countItems?.(data.items) ?? data.items.length;
     received += pageCount;
     total = data.total ?? total;
-    if (total !== undefined && received >= total)
-      return { items, truncated: scopeIncomplete };
-    if (pageCount < pageSize)
-      return { items, truncated: scopeIncomplete || total !== undefined };
+    if (total !== undefined && received >= total) return end(false);
+    if (pageCount < pageSize) return end(total !== undefined);
   }
-  return { items, truncated: true };
+  return end(true);
 }
