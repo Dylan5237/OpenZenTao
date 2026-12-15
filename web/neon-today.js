@@ -6,6 +6,8 @@ import {
   externalLink,
   person,
   progressTitle,
+  displayProgress,
+  preparation,
   stageLabels,
 } from "./meridian-home-controls.js";
 import {
@@ -91,7 +93,10 @@ export function taskRow(list, ctx, task, timing, todo = false) {
     task.deadline ? "截止 " + task.deadline : "尚未排期",
     task.phase?.label === "即将开测"
       ? "等研发完成，先准备用例"
-      : task.phase?.label,
+      : (task.phase?.label ??
+        (task.stage === "review" && task.status === "wait"
+          ? "评审前先核对设计是否完成"
+          : undefined)),
     task.story?.id
       ? "需求 #" +
         task.story.id +
@@ -138,21 +143,27 @@ export function storyRow(list, ctx, entry, followUps, todo = false) {
       ? "待移交给 " + person(story.receiver)
       : story.currentOwner
         ? "当前处理人 " + person(story.currentOwner)
-        : "";
+        : story.nextTimeState === "overdue"
+          ? "待指派 · 请联系" +
+            (story.receiver ? person(story.receiver) : "主管") +
+            "核实"
+          : "";
   const follow = followUps?.get("story:" + story.id + ":followUp");
   const next = [stageLabels[story.nextStage], story.nextDeadline]
     .filter(Boolean)
     .join(" ");
   const text = [
     owner,
-    follow || hint || next || story.product?.name,
+    preparation(story)?.next || follow || hint || next || story.product?.name,
     story.nextTimeState === "overdue" ? "已逾期" : "",
   ]
     .filter(Boolean)
     .join(" · ");
   rowMain(
     row,
-    label || progressTitle(story.progress),
+    label === "未就绪"
+      ? (preparation(story)?.label ?? label)
+      : label || progressTitle(displayProgress(story)),
     transfer
       ? "teal"
       : story.nextTimeState === "overdue"

@@ -184,6 +184,18 @@ describe("WEB-03 门户查询结果", () => {
     expect(candidates.find("a")[0]?.attributes.get("href")).toBe(story.url);
   });
 
+  it("按受理编号回查时区分准备中与禅道记录状态，说明下一步", () => {
+    const root = render("get_story_progress", {
+      story: { ...story, status: "draft", nextStage: undefined },
+      progress: { value: "未就绪", level: "recorded" },
+      stages: [],
+      people: {},
+      related: {},
+      risks: [],
+    });
+    shows(root, "草稿", "准备中", "待当前处理人评估");
+  });
+
   it("展示完整进展详情中的阶段、进度联系人、关联号与业务卡片", () => {
     const root = render("get_story_progress", {
       story,
@@ -255,7 +267,14 @@ describe("WEB-03 门户查询结果", () => {
         view: "plan",
         asOf,
         ...summary,
-        groups: [{ key: "负责人甲", ...summary }],
+        groups: [
+          {
+            key: "rd",
+            display: { name: "负责人甲", untrusted: true },
+            ...summary,
+          },
+        ],
+        plans: [{ id: 88, title: "检索与筛选", untrusted: true }],
         planIds: [88],
       }),
       "需求交付率",
@@ -263,7 +282,7 @@ describe("WEB-03 门户查询结果", () => {
       "任务完成率",
       "75%（3/4）",
       "负责人甲",
-      "#88",
+      "#88 检索与筛选",
     );
   });
 
@@ -331,7 +350,7 @@ describe("WEB-03 门户查询结果", () => {
     );
   });
 
-  it("CR-021 无基线不报零，研发分类和排期标记分别说明", () => {
+  it("CR-022 无基线不报零，研发分类和排期标记分别说明", () => {
     const missing = render("get_plan_progress", {
       view: "commitment",
       snapshots: [],
@@ -511,6 +530,8 @@ describe("WEB-03 门户查询结果", () => {
               title: story.title,
               url: story.url,
             },
+            owner: { account: "qa", realname: "唐可" },
+            receiver: { account: "rm", realname: "周林", untrusted: true },
             reason: "缺少测试任务",
             suggestion: "补齐测试任务",
             waived: { by: "测试负责人", reason: "已有联调" },
@@ -520,6 +541,8 @@ describe("WEB-03 门户查询结果", () => {
       "测试接续",
       "缺少测试任务",
       "补齐测试任务",
+      "唐可",
+      "接收研发主管 周林",
       "推测",
       "豁免",
       "已有联调",
@@ -535,4 +558,50 @@ describe("WEB-03 门户查询结果", () => {
       "已确认",
     );
   });
+});
+
+it("计划与排期用中文显示时间粒度与分组，保留关键词原值", () => {
+  const root = render(
+    "get_plan_progress",
+    { view: "plan", asOf, groups: [], planIds: [23] },
+    {
+      scope: {
+        asOf,
+        filters: {
+          view: "plan",
+          groupBy: "module",
+          planIds: [23],
+          bucket: "week",
+          format: "table",
+          keyword: "owner",
+        },
+      },
+    },
+  );
+  shows(
+    root,
+    "视图 计划交付",
+    "分组方式 按模块",
+    "计划编号 23",
+    "排期粒度 按周",
+    "结果形式 表格",
+    "关键词 owner",
+  );
+  expect(root.textContent).not.toMatch(/planIds|groupBy|view plan|bucket week/);
+});
+it("研发队列把其他分类里同样需要补计划的条目与未归类记录解释清楚", () => {
+  const root = render("get_monthly_dev_queue", {
+    counts: { mainPool: 2, inDev: 1, iterationNoPlan: 0, unbucketed: 1 },
+    buckets: { inDev: [{ ...story, iterationNoPlan: true }] },
+    unbucketedStoryIds: [108],
+    unbucketed: [
+      {
+        ...story,
+        id: 108,
+        title: "已经交付的搜索",
+        progress: { value: "已完成" },
+      },
+    ],
+  });
+  shows(root, "有迭代，缺计划 1 条", "已经交付的搜索", "已完成");
 });

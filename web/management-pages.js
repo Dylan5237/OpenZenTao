@@ -14,6 +14,7 @@ import {
   scheduleMatrix,
 } from "./management-skeleton.js";
 import { icon } from "./meridian-icons.js";
+import { scheduleGaps } from "./meridian-home-controls.js";
 import { renderPlanMembers } from "./plan-members.js";
 import { permissionBanner } from "./review-page.js";
 import { beginSkeleton, skeletonBlock } from "./skeleton.js";
@@ -599,6 +600,7 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
   );
   const config = add(output, "div", undefined, "management-config");
   const selection = new Set();
+  const gaps = buckets ? scheduleGaps(buckets) : {};
   const stories = () => buckets.toReceive.filter(({ id }) => selection.has(id));
   const mayDecompose = canDecompose(ctx);
   const allBucketRows = Math.max(
@@ -650,7 +652,7 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
       );
       control.setAttribute("aria-pressed", String(selected));
       control.disabled = Boolean(mount);
-      const count = buckets?.[id].length;
+      const count = (gaps[id] ?? buckets?.[id])?.length;
       add(control, "div", label, "bucket-label");
       const value = add(control, "div", count, "bucket-num tabular");
       add(control, "div", hint, "bucket-hint");
@@ -698,7 +700,14 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
       batch = button(actions, "", openConfig, "btn-primary btn-sm");
       changed();
     }
-    const rows = buckets?.[id];
+    const rows = gaps[id] ?? buckets?.[id];
+    if (gaps[id])
+      add(
+        body,
+        "p",
+        "这里列出所有已归类需求中的排期缺口，可能与待接收、在研、上月遗留重复。",
+        "page-sub",
+      );
     if (mount)
       mount(add(body, "div", undefined, "management-pending-table"), (doc) =>
         queueTable(doc, queueColumns, selectable),
@@ -767,6 +776,29 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
     const { body } = card(output, "月底提醒 · 阶段任务未开始");
     storyTable(body, monthEndWarnings, ctx);
   }
+  if (report.data.unbucketed?.length) {
+    const extra = add(output, "details", undefined, "management-section");
+    add(
+      extra,
+      "summary",
+      "其他进展 · " + report.data.unbucketed.length + " 条未归类需求",
+    );
+    for (const row of report.data.unbucketed) {
+      const line = add(extra, "div", undefined, "row-actions");
+      add(
+        line,
+        "span",
+        "#" +
+          row.id +
+          " " +
+          row.title +
+          " · " +
+          row.progress.value +
+          (row.progress.level === "inferred" ? "（推测）" : ""),
+      );
+      storyButton(line, ctx, row.id, "详情");
+    }
+  }
   const source = {
     snapshot: "承诺快照",
     history: "历史记录推测",
@@ -777,7 +809,7 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
     "p",
     [
       `研发主池 ${counts.mainPool} 条（含未就绪 ${counts.notReady} 条）`,
-      "各类按主归属计数，排期备注可有多项",
+      "最后两项按已归类需求的排期缺口统计，可与前三项重复",
       counts.unbucketed
         ? `未归类 ${counts.unbucketed} 条 ${reference(report.data.unbucketedStoryIds)}`
         : "",
@@ -1061,7 +1093,7 @@ function matrix(parent, ctx, initial, tabs) {
     team.value = teams[0].id;
   const members = self
     ? undefined
-    : field(query, "members", "成员账号", {
+    : field(query, "members", "成员姓名或账号", {
         value: Array.isArray(initial.members)
           ? initial.members.join("、")
           : initial.members,
@@ -1569,7 +1601,7 @@ function release(parent, ctx, initial) {
   add(
     settings,
     "span",
-    "门禁标准：版本内全部需求（含存量版本计划）测试完成，且版本内 1–2 级严重 Bug 清零",
+    "门禁标准：版本内全部叶子需求（含存量版本计划）测试完成，且版本内 1–2 级严重 Bug 清零",
     "toolbar-note",
   );
   const form = add(parent, "form", undefined, "management-toolbar");
@@ -1849,7 +1881,8 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
         hit.reason,
         !owner && rule === "R01" && object.type === "task"
           ? "未见处理人，请联系主管核实并指派"
-          : `对接人 ${person(owner)}`,
+          : `${hit.receiver ? "当前处理人" : "对接人"} ${person(owner)}`,
+        hit.receiver && `接收研发主管 ${person(hit.receiver)}`,
         hit.since ? `自 ${hit.since}` : "",
       ]
         .filter(Boolean)

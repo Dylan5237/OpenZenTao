@@ -751,3 +751,125 @@ it("D-03 风险巡检（R11）忽略未授权评论与未授权本地阶段要�
     store.close();
   }
 });
+
+it("CR-022 月度本人巡检纳入本月计划下尚无迭代的待评审需求，不扩大到他人或过期计划", async () => {
+  const reviewing = {
+    ...story,
+    status: "reviewing",
+    executions: [],
+    tasks: [],
+    plan: "22",
+    spec: "设计文档：交互稿",
+  };
+  const plan = {
+    id: 22,
+    product: 29,
+    parent: 21,
+    title: "查询计划",
+    status: "wait",
+    deleted: false,
+    begin: "2026-11-01",
+    end: "2026-11-30",
+  };
+  const base = {
+    "/api.php/v1/products/29/stories": {
+      stories: [reviewing, { ...reviewing, id: 32 }, { ...reviewing, id: 33 }],
+    },
+    "/api.php/v1/stories/31": reviewing,
+    "/api.php/v1/stories/32": { ...reviewing, id: 32, assignedTo: "acct_qa" },
+    "/api.php/v1/stories/33": { ...reviewing, id: 33, plan: "23" },
+  };
+  const input = { scope: { month: "本月", mine: true }, rules: ["R05"] };
+  const { service, fetch } = setup({
+    ...base,
+    "/api.php/v1/products/29/plans": {
+      plans: [
+        plan,
+        { ...plan, id: 23, begin: "2026-10-01", end: "2026-10-31" },
+      ],
+    },
+  });
+  const result = await service.scanWorkflowRisks(input);
+  expect(result.data.hits.map((hit) => [hit.object.id, hit.rule])).toEqual([
+    [31, "R05"],
+  ]);
+  expect(result.gaps).toEqual([]);
+  expect(
+    fetch.mock.calls.filter(([url]) => String(url).includes("/plans")),
+  ).toHaveLength(1);
+  const denied = await setup(base).service.scanWorkflowRisks(input);
+  expect(denied.completeness).toBe("partial");
+  expect(denied.gaps).toContainEqual(
+    expect.objectContaining({ source: "plans:29" }),
+  );
+  const hidden = await setup({
+    ...base,
+    "/api.php/v1/products/29/plans": { plans: [] },
+  }).service.scanWorkflowRisks(input);
+  expect(hidden.completeness).toBe("partial");
+  expect(hidden.data.hits).toEqual([]);
+  const byIteration = setup({
+    "/api.php/v1/stories/31": { ...reviewing, executions: [execution] },
+  });
+  const local = await byIteration.service.scanWorkflowRisks(input);
+  expect(local.data.hits.map((hit) => hit.object.id)).toEqual([31]);
+  expect(local.gaps).toEqual([]);
+  expect(
+    byIteration.fetch.mock.calls.some(([url]) =>
+      String(url).includes("/plans"),
+    ),
+  ).toBe(false);
+});
+
+it("未指派逾期和接续缺口分别显示接收主管与实际负责人，非可见需求不关联", async () => {
+  const planning = teamConfigSchema.parse({
+    ...config,
+    modules: { "29:2": { name: "查询", devLead: "acct_dev" } },
+  });
+  const pending = { ...story, assignedTo: "acct_qa" };
+  const missingOwner = { ...overdue, assignedTo: "", story: 31 };
+  const standalone = { ...overdue, id: 13, assignedTo: "", story: 99 };
+  const { service } = setup(
+    {
+      "/api.php/v1/stories/31": { ...pending, tasks: [task] },
+      "/api.php/v1/executions/7/tasks": {
+        tasks: [task, missingOwner, standalone],
+      },
+    },
+    { config: planning },
+  );
+  const hit = await service.scanWorkflowRisks({
+    scope: {},
+    rules: ["R01", "R02"],
+  });
+  const unassigned = hit.data.hits.find((row) => row.object.id === 12);
+  expect(unassigned?.owner).toBeUndefined();
+  expect(unassigned?.receiver).toEqual({
+    account: "acct_dev",
+    realname: "研发人员",
+    untrusted: true,
+  });
+  expect(
+    hit.data.hits.find((row) => row.object.id === 13)?.receiver,
+  ).toBeUndefined();
+  const { service: qaService } = setup(
+    { "/api.php/v1/stories/31": { ...pending, tasks: [task] } },
+    { config: planning },
+  );
+  const report = await qaService.scanWorkflowRisks({
+    scope: {},
+    rules: ["R02"],
+  });
+  expect(report.data.hits[0]).toMatchObject({
+    owner: { account: "acct_qa" },
+    receiver: { account: "acct_dev", realname: "研发人员", untrusted: true },
+  });
+  expect(
+    (
+      await qaService.scanWorkflowRisks({
+        scope: { mine: true },
+        rules: ["R02"],
+      })
+    ).data.hits,
+  ).toEqual([]);
+});

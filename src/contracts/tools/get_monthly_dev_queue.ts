@@ -41,6 +41,17 @@ export const getMonthlyDevQueueOutputSchema = queryResultSchema(
     }),
     mainPoolIds: z.array(z.int().positive()),
     unbucketedStoryIds: z.array(z.int().positive()),
+    unbucketed: z
+      .array(
+        storyItemSchema.pick({
+          id: true,
+          title: true,
+          progress: true,
+          untrusted: true,
+          url: true,
+        }),
+      )
+      .optional(),
     missingStoryIds: z.array(z.int().positive()),
     carryOverSource: z.enum(["snapshot", "history", "mixed"]).nullable(),
   }),

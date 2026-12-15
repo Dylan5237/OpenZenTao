@@ -496,7 +496,31 @@ it("AC-23/24/26 团队只统计叶子和串行当前顺位，并报告执行读�
   assertNoSensitiveData(result, ["discard-this-field"]);
 });
 
-it("CR-021 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
+it.each([
+  ["draft", "准备中", "待当前处理人评估"],
+  ["reviewing", "待审核", "核对范围与验收条件"],
+])(
+  "进度卡区分 %s 与实际阶段，不虚构下一步研发",
+  async (status, label, next) => {
+    const { service } = setup({
+      stories: [{ ...story, status, executions: [] }],
+      tasks: [],
+    });
+    const { data } = await service.getStoryProgress({
+      storyId: 31,
+      format: "card",
+    });
+    expect(data).toMatchObject({
+      progress: { value: "未就绪" },
+      card: expect.stringContaining("当前：" + label),
+    });
+    expect(data).toMatchObject({
+      card: expect.stringContaining("下一步：" + next),
+    });
+  },
+);
+
+it("CR-022 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
   const { service } = setup({ tasks: [] });
   const result = await service.getStoryProgress({
     storyId: 31,
@@ -2659,7 +2683,7 @@ it("CR-020 完整页按同产品 L3 计划纳入月外需求，保留原顺序",
   expect(result.gaps).toEqual([]);
 });
 
-it("CR-021 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
+it("CR-022 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
   const issue = {
     id: 81,
     product: 29,

@@ -7,6 +7,8 @@ import {
   externalLink,
   person,
   progressTitle,
+  displayProgress,
+  preparation,
   stageLabels,
 } from "./meridian-home-controls.js";
 import { pendingItems } from "./workbench-skeleton.js";
@@ -357,12 +359,13 @@ function designWork(data, account) {
     for (const story of items) {
       if (seen.has(story.id)) continue;
       seen.add(story.id);
+      const step = preparation(story);
       queue.push({
         story,
-        label,
+        label: story.status === "reviewing" && step ? step.label : label,
         hint: story.waitingFor
           ? "等待 " + person(story.waitingFor) + " 补齐材料"
-          : hint,
+          : (step?.next ?? hint),
       });
     }
   }
@@ -383,7 +386,11 @@ function designWork(data, account) {
         hint: storyActions.get(stage),
         transfer: true,
       });
-    } else if ((owner && owner !== account) || stage === "已移交") {
+    } else if (
+      (owner && owner !== account) ||
+      stage === "已移交" ||
+      (!owner && story.nextTimeState === "overdue")
+    ) {
       following.push({
         story,
         hint: ["待移交", "待传递"].includes(stage)
@@ -1392,7 +1399,7 @@ export async function renderPersonalHome(container, ctx) {
     for (const story of data.action.toReceive ?? [])
       pushItem(story, "待接收", "primary");
     for (const story of data.action.toReview ?? [])
-      pushItem(story, "待评审", "purple");
+      pushItem(story, preparation(story)?.label ?? "待评审", "purple");
     for (const story of data.waiting_ready ?? [])
       pushItem(story, "未就绪", "warn");
 
@@ -1650,12 +1657,12 @@ export async function renderPersonalHome(container, ctx) {
     badge(titleRow, total, "primary");
     const statuses = new Map();
     for (const { story } of rows) {
-      const state = story.progress?.value;
+      const state = displayProgress(story)?.value;
       if (state) statuses.set(state, (statuses.get(state) ?? 0) + 1);
     }
     const hints = [...statuses]
       .sort(([a], [b]) => Number(b === "待验收") - Number(a === "待验收"))
-      .slice(0, 2)
+      .slice(0, ctx.role?.id === "FB" ? statuses.size : 2)
       .map(([state, n]) => state + " " + n);
     const firstStory =
       rows.find(({ story }) => story.progress?.value === "待验收") ?? rows[0];
@@ -1734,10 +1741,16 @@ export async function renderPersonalHome(container, ctx) {
         story.progress &&
         !(followUp && ["测试中", "研发中", "待测试"].includes(progress))
       ) {
-        badge(rowTitle, progressTitle(story.progress), "muted");
+        badge(rowTitle, progressTitle(displayProgress(story)), "muted");
       }
       if (followUp) add(main, "span", followUp, "item-row-sub");
       const guidance =
+        (story.riskCodes?.includes("R02")
+          ? "研发已完成，测试接续待核对。请联系" +
+            (story.receiver ? person(story.receiver) : "研发主管") +
+            "核对测试安排。"
+          : undefined) ??
+        preparation(story)?.next ??
         (story.currentOwner?.account !== ctx.account &&
         ["待移交", "待传递"].includes(progress)
           ? "与当前处理人核对交接安排"

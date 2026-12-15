@@ -435,7 +435,7 @@ it("P2-1 若历史已确认任务缺失于当前候选列表或带有阻塞原�
   }
 });
 
-it("CR-021 评审改期只在预览中排版所选日期，确认后提交预览中的原因并回读", async () => {
+it("CR-022 评审改期只在预览中排版所选日期，确认后提交预览中的原因并回读", async () => {
   const root = deadlineDocument();
   const submit = vi.fn(async () => ({
     writeState: "confirmed",
@@ -486,7 +486,7 @@ it.each([
   "请看 https://example.org",
   "联系 @test",
   "日期 2026-12-15",
-])("CR-021 不放行长数字、联系方式或范围外的日期 %s", async (reason) => {
+])("CR-022 不放行长数字、联系方式或范围外的日期 %s", async (reason) => {
   const root = deadlineDocument();
   const submit = vi.fn();
   await renderTaskDeadline(root, { current, candidates, submit }, 31);
@@ -498,4 +498,33 @@ it.each([
   expect(root.text).toContain("调整原因中");
   expect(root.find("textarea").value).toBe(reason);
   expect(submit).not.toHaveBeenCalled();
+});
+
+it("确认改期后弹窗保留结果，说明未发送和后续动作，不留第二次确认入口", async () => {
+  const root = deadlineDocument();
+  const onAdjusted = vi.fn(),
+    onDeadlineChanged = vi.fn();
+  const submit = vi.fn(async () => ({
+    writeState: "confirmed",
+    commentState: "confirmed",
+    notifyState: "skipped",
+    newDeadline: "2026-12-08",
+  }));
+  await renderTaskDeadline(
+    root,
+    { current, candidates, submit, onDeadlineChanged },
+    31,
+    { onAdjusted, onClose: vi.fn() },
+  );
+  fill(root);
+  await vi.waitFor(() => expect(onDeadlineChanged).toHaveBeenCalledOnce());
+  expect(onAdjusted).not.toHaveBeenCalled();
+  expect(root.text).toContain("改期回执");
+  expect(root.text).toContain("2026-12-08");
+  expect(root.text).toContain("主管通知未发送");
+  expect(root.text).toContain("请直接联系主管");
+  expect(() => root.find("button", "确认调整至 2026-12-08")).toThrow();
+  click(root, "完成并返回");
+  expect(onAdjusted).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenCalledOnce();
 });

@@ -1,6 +1,12 @@
+import {
+  displayProgress,
+  preparation,
+  scheduleGaps,
+} from "./meridian-home-controls.js";
+
 const storyStatus = {
   draft: "草稿",
-  reviewing: "评审中",
+  reviewing: "待审核",
   active: "已激活",
   changing: "变更中",
   closed: "已关闭",
@@ -37,6 +43,14 @@ const scopeLabels = {
   product: "产品",
   module: "模块",
   plan: "计划",
+  planIds: "计划编号",
+  format: "结果形式",
+  type: "类型",
+  role: "关联维度",
+  category: "类别",
+  page: "页码",
+  limit: "每页条数",
+  unlinked: "仅待关联",
   month: "月份",
   version: "版本",
   execution: "迭代",
@@ -241,7 +255,7 @@ function storyRow(out, story) {
   return [
     itemLink(out, story),
     [story.product?.name, story.module?.path].filter(Boolean).join(" / "),
-    inferred(story.progress?.value, story.progress?.level) ??
+    inferred(displayProgress(story)?.value, story.progress?.level) ??
       label(storyStatus, story.status),
     person(story.maintainer),
     person(story.currentOwner),
@@ -289,7 +303,12 @@ function risks(out, rows = [], empty) {
           : undefined),
       risk.since,
       risk.reason,
-      risk.suggestion,
+      [
+        risk.suggestion,
+        risk.receiver && "接收研发主管 " + person(risk.receiver),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       risk.waived ? `${risk.waived.by} · ${risk.waived.reason}` : undefined,
     ]),
     empty,
@@ -319,7 +338,7 @@ function showMyWork(out, data) {
     ["临期", data.action?.dueSoon],
     ["未排期", data.action?.unscheduled],
     ["待接收", data.action?.toReceive],
-    ["待评审", data.action?.toReview],
+    ["待审核", data.action?.toReview],
     ["已指派但未就绪", data.waiting_ready],
     ["我维护的", data.maintained],
     ["我提出的", data.raised],
@@ -330,7 +349,7 @@ function showMyWork(out, data) {
     (items ?? []).map((item) => [
       group,
       itemLink(out, item),
-      inferred(item.progress?.value, item.progress?.level) ??
+      inferred(displayProgress(item)?.value, item.progress?.level) ??
         label(timeStates, item.timeState),
       person(item.assignedTo ?? item.currentOwner),
       item.deadline ?? item.nextDeadline,
@@ -473,7 +492,13 @@ function showStory(out, data) {
   if (typeof title === "string") heading.textContent = title;
   else heading.append(title);
   metrics(out, [
-    ["当前进展", inferred(data.progress?.value, data.progress?.level)],
+    [
+      "当前进展",
+      inferred(
+        displayProgress(story, data.progress)?.value,
+        data.progress?.level,
+      ),
+    ],
     ["记录状态", label(storyStatus, story.status)],
     [
       "产品 / 模块",
@@ -483,7 +508,11 @@ function showStory(out, data) {
     ["版本", story.version],
     [
       "下一步",
-      [label(stages, story.nextStage), story.nextDeadline]
+      [
+        label(stages, story.nextStage) ??
+          preparation(story, data.progress)?.next,
+        story.nextDeadline,
+      ]
         .filter(Boolean)
         .join(" · "),
     ],
@@ -568,15 +597,29 @@ function showQueue(out, data) {
     ["有计划，未排迭代", "planNoIteration"],
     ["有迭代，缺计划", "iterationNoPlan"],
   ];
+  const gaps = scheduleGaps(buckets);
   metrics(out, [
     ["研发主池", counts.mainPool],
-    ...groups.map(([name, key]) => [name, counts[key]]),
+    ...groups.slice(0, 3).map(([name, key]) => [name, counts[key]]),
     ["未就绪", counts.notReady],
   ]);
   add(
     out,
     "p",
-    "每条需求只归入一类。排期备注可同时标出缺计划或缺迭代，不重复计入上方分类。未就绪和未归类另列。",
+    "每条需求只归入一类。已归类需求的排期缺口可与主分类重复。" +
+      groups
+        .slice(3)
+        .map(
+          ([name, key]) =>
+            name +
+            " " +
+            gaps[key].length +
+            " 条" +
+            (gaps[key].length
+              ? "（" + refs(gaps[key].map((item) => item.id)) + "）"
+              : ""),
+        )
+        .join(" · "),
     "muted",
   );
   table(
@@ -613,10 +656,25 @@ function showQueue(out, data) {
     mixed: "承诺快照与历史记录",
   };
   metrics(out, [
-    ["未归类需求", refs(data.unbucketedStoryIds)],
+    [
+      "未归类需求",
+      data.unbucketed?.length
+        ? data.unbucketed.length + " 条"
+        : refs(data.unbucketedStoryIds),
+    ],
     ["缺少记录的需求", refs(data.missingStoryIds)],
     ["遗留依据", label(source, data.carryOverSource)],
   ]);
+  if (data.unbucketed?.length)
+    table(
+      out,
+      "其他进展 · 未归类需求",
+      ["需求", "进展"],
+      data.unbucketed.map((story) => [
+        itemLink(out, story),
+        inferred(story.progress?.value, story.progress?.level),
+      ]),
+    );
 }
 
 function showPlan(out, data) {
@@ -624,7 +682,12 @@ function showPlan(out, data) {
     ["叶子需求", data.total],
     ["需求交付率", rate(data.storyDeliveryRate)],
     ["任务完成率", rate(data.taskCompletionRate)],
-    ["计划范围", refs(data.planIds)],
+    [
+      "计划范围",
+      data.plans?.length
+        ? data.plans.map(({ id, title }) => "#" + id + " " + title).join(" · ")
+        : refs(data.planIds),
+    ],
   ]);
   const groups = data.groups ?? [];
   table(
@@ -643,7 +706,7 @@ function showPlan(out, data) {
       "任务完成率",
     ],
     groups.map((group) => [
-      group.key ?? "未归类",
+      group.display?.name ?? group.key ?? "未归类",
       group.total,
       group.counts?.completed,
       group.counts?.inProgress,
@@ -947,16 +1010,62 @@ function showOperations(out, data) {
   }
 }
 
-function filterText(value) {
+const filterValues = {
+  status: { ...storyStatus, all: "全部", unclosed: "未关闭" },
+  groupBy: {
+    owner: "按负责人",
+    module: "按模块",
+    progress: "按进展",
+    rule: "按规则",
+    story: "按需求",
+    member: "按成员",
+  },
+  view: {
+    plan: "计划交付",
+    release: "发布门禁",
+    commitment: "月度承诺",
+    iteration: "迭代指标",
+    full: "进度概览",
+    dev: "范围与验收",
+    all_open: "全部未完成",
+  },
+  bucket: { day: "按日", week: "按周" },
+  format: { table: "表格", card: "进度卡", json: "结构化数据" },
+  groups: {
+    action: "待处理",
+    new: "新到",
+    waiting_ready: "等待就绪",
+    can_start: "可以开始",
+    maintained: "我维护的",
+    raised: "我提出的",
+  },
+  minSeverity: { info: "提示", low: "低", medium: "中", high: "高" },
+  type: { story: "研发需求", requirement: "用户需求" },
+  role: {
+    created: "创建人",
+    assigned: "处理人",
+    receiver: "接收人",
+    maintainer: "维护人",
+    raised: "提出人",
+  },
+  category: { feature: "研发", design: "设计" },
+};
+export function filterText(value, keyName) {
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value === "number" || typeof value === "string")
-    return String(value);
+    return Object.hasOwn(filterValues, keyName)
+      ? label(filterValues[keyName], String(value))
+      : String(value);
   if (Array.isArray(value))
-    return value.map(filterText).filter(Boolean).join("、");
+    return value
+      .map((item) => filterText(item, keyName))
+      .filter(Boolean)
+      .join("、");
   if (!value || typeof value !== "object") return "";
   return Object.entries(value)
+    .filter(([key]) => key !== "pageOnly")
     .map(([key, field]) => {
-      const rendered = filterText(field);
+      const rendered = filterText(field, key);
       return rendered ? `${label(scopeLabels, key)} ${rendered}` : "";
     })
     .filter(Boolean)

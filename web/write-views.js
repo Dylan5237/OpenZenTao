@@ -1637,7 +1637,8 @@ function storySummary(spec) {
   return readableSpec(spec.slice(0, start) + source);
 }
 
-function storyReview(make, output, steps, catalog) {
+function storyReview(make, output, preview, catalog) {
+  const { steps, affects } = preview;
   const modules = catalogEntries(catalog);
   for (const { action, fields } of steps) {
     if (!action.startsWith("story.create")) continue;
@@ -1658,7 +1659,9 @@ function storyReview(make, output, steps, catalog) {
       fieldValues.category[fields.category?.value],
       fields.assignedTo &&
         "初始指派 " +
-          fields.assignedTo.value +
+          (affects.find((value) =>
+            value.startsWith(fields.assignedTo.value + " "),
+          ) ?? fields.assignedTo.value) +
           "（" +
           origins[fields.assignedTo.origin] +
           "）",
@@ -1755,7 +1758,7 @@ function previewBody(
     summaryBody.append(
       make(
         "p",
-        (feedback ? "涉及的同事账号 " : "影响范围 ") +
+        (feedback ? "涉及的同事 " : "影响范围 ") +
           plan.preview.affects.join("、"),
         "alert-sub",
       ),
@@ -1807,7 +1810,7 @@ function previewBody(
           fields.notify),
     );
   if (reviewStory || reviewTasks) {
-    if (reviewStory) storyReview(make, output, plan.preview.steps, catalog);
+    if (reviewStory) storyReview(make, output, plan.preview, catalog);
     else taskReview(make, output, plan.preview);
     content = make("details", "", "neon-write-details");
     content.append(
@@ -2589,6 +2592,14 @@ export function renderWrite(
     else
       output.append(make("p", "结果待核对，请先查询该编号的回执。", "notice"));
 
+    if (receipt?.status === "confirmed" && tool === "decompose_stories")
+      output.append(
+        make(
+          "p",
+          "请核对需求处理人和所属计划。任务指派与需求指派分别办理，未估算工时的任务不会准确反映成员负荷。",
+          "notice",
+        ),
+      );
     if (receipt?.status === "confirmed" && entry.plan?.intakes?.length)
       output.append(
         list(
@@ -2598,6 +2609,18 @@ export function renderWrite(
         ),
       );
     const buttons = make("div", "", "row-actions is-end");
+    if (
+      tool === "create_story" &&
+      role === "FB" &&
+      receipt?.status === "confirmed"
+    )
+      output.append(
+        make(
+          "p",
+          "诉求已登记，先由当前处理人评估。接收研发主管负责后续交接，受理不代表已经排期。",
+          "notice",
+        ),
+      );
     const lookup = make("button", "查询回执", "btn-secondary btn-sm");
     lookup.type = "button";
     lookup.addEventListener("click", () => {

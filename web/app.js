@@ -279,7 +279,7 @@ const reads = {
     label: "成员排期",
     description: "查看所选月份禅道可见的排期，可按预计工时试算人选。",
     fields: [
-      members,
+      textField("members", "成员姓名或账号", "多人用逗号隔开"),
       select("bucket", "汇总方式", [
         ["week", "按周"],
         ["day", "按日"],
@@ -530,6 +530,12 @@ function readFields(tool, role) {
       !["role", "who"].includes(name)
     );
   });
+}
+
+export function schedulePreset(role, teams, members) {
+  if (!["PM", "PJ"].includes(role) || members?.length) return;
+  const visible = teams?.filter((team) => team.members.length) ?? [];
+  if (visible.length === 1) return visible[0];
 }
 
 export function buildReadInput(tool, role, values = {}) {
@@ -2863,7 +2869,24 @@ function mountPortal(
       values.members = initial.members.join(", ");
     if (initial.requirementId) values.lookup = "requirementId";
     if (initial.intakeId) values.lookup = "intakeId";
+    const preset =
+      tool === "get_member_schedule" &&
+      schedulePreset(role.id, ctx.developmentTeams, values.members);
+    if (preset) values.members = preset.members.join(", ");
     const { form, submit } = queryForm(tool, role.id, values);
+    if (
+      tool === "get_member_schedule" &&
+      form.elements.namedItem("estimateHours")
+    ) {
+      form.prepend(
+        make(
+          "p",
+          (preset ? "已带出" + preset.name + "的可见成员，可修改。" : "") +
+            "只查排期时，工时和日期都留空。试算新增任务时，先填工时，再选日期。",
+          "panel-sub",
+        ),
+      );
+    }
     if (
       tool === "get_team_work" &&
       ["PJ", "PM", "DM", "RM"].includes(role.id)
@@ -2946,6 +2969,26 @@ function mountPortal(
     refresh.type = "button";
     refresh.disabled = true;
     form.querySelector(".filter-actions").append(refresh);
+    if (
+      tool === "get_my_work" &&
+      role.id === "QA" &&
+      role.actions.includes("scan_workflow_risks")
+    ) {
+      const gaps = make(
+        "button",
+        "核对我负责的漏测和等待项",
+        "btn-secondary btn-sm",
+      );
+      gaps.type = "button";
+      gaps.addEventListener("click", () => {
+        if (ctx.current())
+          ctx.openTool("scan_workflow_risks", {
+            scope: { mine: true },
+            rules: ["R02"],
+          });
+      });
+      form.querySelector(".filter-actions").append(gaps);
+    }
     const results = make("section", undefined, "view-results");
     results.setAttribute("aria-label", "查询结果");
     body.append(form, results);
@@ -2990,13 +3033,18 @@ function mountPortal(
       if (input) void run(input);
       else
         results.replaceChildren(
-          notice("请核对编号、工时或日期筛选后再查询。", true),
+          notice(
+            tool === "get_member_schedule"
+              ? "试算需填写大于 0 的拟增工时。只查现有排期时请清空工时和日期。"
+              : "请核对编号、工时或日期筛选后再查询。",
+            true,
+          ),
         );
     });
     refresh.addEventListener("click", () => {
       if (lastInput) void run(lastInput, "sync");
     });
-    if (Object.keys(initial).length || tool === "get_my_work")
+    if (Object.keys(initial).length || tool === "get_my_work" || preset)
       form.requestSubmit();
   }
 

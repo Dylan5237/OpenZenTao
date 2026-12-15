@@ -1,6 +1,11 @@
 import { icon } from "./meridian-icons.js";
+import { filterText } from "./read-views.js";
 import { storyRow } from "./neon-today.js";
-import { transferHint } from "./meridian-home-controls.js";
+import {
+  displayProgress,
+  preparation,
+  transferHint,
+} from "./meridian-home-controls.js";
 import {
   boardStackSkeleton,
   drawerSkeleton,
@@ -91,19 +96,6 @@ const activeStage = {
   测试中: "test",
   待验收: "acceptance",
   待交付: "delivery",
-};
-const filterNames = {
-  type: "类型",
-  status: "记录状态",
-  limit: "返回条数上限",
-  role: "关联维度",
-  who: "账号",
-  category: "需求类别",
-  storyId: "需求编号",
-  progress: "业务进展",
-  view: "详情视图",
-  format: "结果形式",
-  unlinked: "仅待关联",
 };
 const writeTools = new Set([
   "create_story",
@@ -347,7 +339,7 @@ function bizProgress(item) {
         : key === "用户诉求"
           ? "已登记"
           : key === "未就绪"
-            ? "已受理 · 准备中"
+            ? (preparation(item)?.label ?? "准备中")
             : (bizLabels[step] ?? "进展待确认");
   return {
     title: inferred ? `${title} · 推测` : title,
@@ -415,13 +407,8 @@ function evidence(parent, result) {
   put(detail, "summary", "查询范围与数据依据");
   if (scope?.asOf) put(detail, "p", `数据时间 ${scope.asOf}`);
   if (scope?.timeBasis) put(detail, "p", scope.timeBasis);
-  const filters = Object.entries(scope?.filters ?? {})
-    .filter(([, value]) => value != null)
-    .map(
-      ([key, value]) =>
-        `${filterNames[key] ?? key} ${Array.isArray(value) ? value.join("、") : value}`,
-    );
-  if (filters.length) put(detail, "p", filters.join(" · "));
+  const filters = filterText(scope?.filters);
+  if (filters) put(detail, "p", filters);
   for (const { field, level, basis } of inferences ?? []) {
     const storyId = /^story:(\d+):progress$/u.exec(field)?.[1];
     const subject = storyId ? `需求 #${storyId} 的进展 · ` : "";
@@ -504,7 +491,7 @@ export function renderLocalDraft(editor, ctx) {
     preview.textContent = preview.hidden
       ? ""
       : [
-          "需求草稿 · 未查重，未提交",
+          "需求草稿 · 未提交，请人工核对是否重复",
           "涉及范围：" + (product.value.trim() || "待确认"),
           "原始诉求：" + problem.value.trim(),
           "验收条件：" + (acceptance.value.trim() || "待确认"),
@@ -1208,7 +1195,7 @@ function ledger(parent, ctx, items, complete, incompleteTasks, onClear) {
       "ledger-sub",
     );
     const stage = put(put(row, "td"), "div", undefined, "ledger-stage-cell");
-    progress(stage, item.progress);
+    progress(stage, displayProgress(item));
     if (ctx.serverMode) {
       const next = [
         stageNames[item.nextStage],
@@ -1442,15 +1429,27 @@ export function renderCoordination(container, ctx) {
       const progress = groups
         .filter(([key]) => selected === "全部" || key === selected)
         .flatMap(([, values]) => values);
-      const result = accepted(
-        await ctx.call("query_stories", {
+      // 禅道的审核指派可发生在设计阶段建立之前，不能从“待评审”阶段反推。
+      const checkReviews =
+        pageNo === 1 &&
+        ["全部", "评审与传递"].includes(selected) &&
+        ["DM", "DS"].includes(ctx.role.id) &&
+        can(ctx, "get_my_work");
+      const [stages, inbox] = await Promise.all([
+        ctx.call("query_stories", {
           type: "story",
           status: ["unclosed"],
           progress,
           page: pageNo,
           limit,
         }),
-      );
+        checkReviews
+          ? ctx
+              .call("get_my_work", { groups: ["action"], markSeen: false })
+              .catch(() => null)
+          : null,
+      ]);
+      const result = accepted(stages);
       if (!current()) return;
       const { items } = result.data;
       const size = result.data.total ?? total(result);
@@ -1460,11 +1459,39 @@ export function renderCoordination(container, ctx) {
         return load();
       }
       const partial = result.completeness === "partial" || cutOff(result);
-      tally.textContent = (partial ? "≥" : "") + size + " 条";
+      const listed = new Set(items.map(({ id }) => id));
+      const reviews = (
+        inbox?.ok ? (inbox.data?.action?.toReview ?? []) : []
+      ).filter(
+        (story) =>
+          story.status === "reviewing" &&
+          !listed.has(story.id) &&
+          !progress.includes(story.progress?.value),
+      );
+      const missingReviews =
+        checkReviews &&
+        (!inbox?.ok ||
+          inbox.completeness === "partial" ||
+          inbox.truncated ||
+          Boolean(inbox.gaps?.length) ||
+          inbox.snapshot?.retained);
+      tally.textContent =
+        (partial ? "≥" : "") +
+        size +
+        " 条阶段事项" +
+        (reviews.length ? " · 另有 " + reviews.length + " 条待我审核" : "");
       statusOf(body, result, true);
+      if (missingReviews)
+        notice(body, "本人待审核需求未完整读取，请同步后再核对。", "warn");
+      for (const story of reviews)
+        storyRow(body, ctx, {
+          story,
+          label: "待审核",
+          hint: "核对范围与验收条件后，在禅道审核。",
+        });
       if (result.snapshot?.retained)
         notice(body, "本次同步未完成，当前仅显示上次读取的进展。", "warn");
-      if (!items.length)
+      if (!items.length && !reviews.length && !missingReviews)
         put(
           body,
           "p",
@@ -2178,15 +2205,27 @@ function overview(parent, ctx, data, result) {
     stages.some(({ stage, state }) => stage === "review" && state === "done");
   const hero = put(parent, "div", undefined, "drawer-progress-hero");
   const main = put(hero, "div", undefined, "drawer-progress-hero-main");
+  const missing = stages
+    .filter((entry) => entry.required && entry.state === "missing")
+    .map((entry) => stageNames[entry.stage] ?? entry.stage);
   ring(
     main,
-    complete && leaves.length
+    complete && leaves.length && !(done === leaves.length && missing.length)
       ? Math.round((100 * done) / leaves.length)
       : undefined,
   );
   const text = put(main, "div", undefined, "drawer-progress-text");
   const title = put(text, "div", undefined, "drawer-progress-title");
-  progress(title, stage);
+  progress(title, displayProgress(story, stage));
+  const step = preparation(story, stage);
+  if (step)
+    put(text, "div", step.next + "。研发阶段未就绪。", "drawer-progress-sub");
+  if (complete && missing.length && leaves.length && done === leaves.length)
+    notice(
+      text,
+      "已建任务已完成，仍缺" + missing.join("、") + "任务。请先核对阶段安排。",
+      "warn",
+    );
   if (
     complete &&
     stage?.value === "研发中" &&
@@ -2474,7 +2513,7 @@ function businessCard(parent, result, current, ctx) {
   const next =
     story.nextStage === "handoff"
       ? "交接设计方案"
-      : stageNames[story.nextStage];
+      : (stageNames[story.nextStage] ?? preparation(story, stage)?.next);
   for (const [label, value] of [
     ["当前负责人", person(story.currentOwner) || people.currentOwner],
     ["进度联系人", person(story.maintainer) || people.maintainer],
@@ -2541,7 +2580,7 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
     }
   });
   const close = button(actions, "", () => ctx.close(), "icon-btn-subtle", "X");
-  close.setAttribute("aria-label", "关闭详情抽屉");
+  close.setAttribute("aria-label", "关闭需求详情");
   const title = put(container, "div", undefined, "drawer-title-block");
   const label = put(title, "h3", `需求 #${id}`);
   const meta = put(title, "p", "", "drawer-sub-meta");
@@ -2659,7 +2698,7 @@ export async function renderStoryDrawer(container, ctx, id, tab = "full") {
         const { story } = data;
         header = {
           text: story.title,
-          stage: data.progress,
+          stage: displayProgress(story, data.progress),
           version: story.version,
           subtitle: [
             story.product?.name,

@@ -472,7 +472,7 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
     expect(request).toHaveBeenCalledTimes(5);
   });
 
-  it("CR-021 只读草稿不跨账号、授权变化和退出", async () => {
+  it("CR-022 只读草稿不跨账号、授权变化和退出", async () => {
     const identity = {
       account: "demo",
       serverMode: true,
@@ -1028,4 +1028,17 @@ describe("本机门户首次登录与职责设置", () => {
       "集中只读工作台",
     );
   });
+});
+
+it("成员排期在管理岗单一可见团队时带出成员，保留指定范围，多个团队不猜", () => {
+  const team = { name: "交付团队", members: ["rm", "rd"] };
+  for (const role of ["PJ", "PM"]) {
+    expect(app.schedulePreset(role, [team])).toEqual(team);
+    expect(app.schedulePreset(role, [team], "qa")).toBeUndefined();
+    expect(
+      app.schedulePreset(role, [team, { name: "设计", members: ["ds"] }]),
+    ).toBeUndefined();
+    expect(app.schedulePreset(role, [])).toBeUndefined();
+  }
+  expect(app.schedulePreset("QA", [team])).toBeUndefined();
 });

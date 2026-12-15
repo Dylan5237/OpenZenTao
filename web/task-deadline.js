@@ -211,6 +211,32 @@ export async function renderTaskDeadline(
     status.hidden = !message;
   }
 
+  function confirmed(receipt) {
+    submitted = undefined;
+    if (!options.onClose) return options.onAdjusted(receipt);
+    const panel = document.createElement("div");
+    screen("改期回执", panel);
+    announce(
+      deadlineReceiptMessage(receipt),
+      receipt.notifyState === "accepted" ? "success" : "warning",
+    );
+    if (["skipped", "simulated", "cancelled"].includes(receipt.notifyState))
+      add(
+        panel,
+        "p",
+        "如需同步改期安排，请直接联系主管及相关同事。",
+        "task-deadline-muted",
+      );
+    button(
+      footer,
+      "完成并返回",
+      () => {
+        if (scope.current()) options.onAdjusted(receipt);
+      },
+      "btn-primary",
+    );
+  }
+
   async function showReceipt(receipt, requestId) {
     const message = deadlineReceiptMessage({
       ...receipt,
@@ -222,7 +248,7 @@ export async function renderTaskDeadline(
       receipt.commentState !== "skipped" &&
       options.onAdjusted
     ) {
-      options.onAdjusted(receipt);
+      confirmed(receipt);
       return;
     }
     if (!terminalWriteState(receipt.writeState)) {
@@ -304,7 +330,7 @@ export async function renderTaskDeadline(
         resolved.commentState !== "skipped" &&
         options.onAdjusted
       ) {
-        options.onAdjusted(resolved);
+        confirmed(resolved);
         return;
       }
     }

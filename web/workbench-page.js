@@ -15,6 +15,7 @@ import {
   pendingBlock,
   person,
   progressTitle,
+  preparation,
   stageLabels,
   storyAction,
   storyChoices,
@@ -442,7 +443,7 @@ function renderFeedback(parent, ctx, { work, feedback }) {
         badge(
           actions,
           story.progress?.value === "未就绪"
-            ? "已受理 · 准备中"
+            ? (preparation(story)?.label ?? "准备中")
             : progressTitle(story.progress),
           progressTones.get(story.progress?.value),
         );
@@ -454,6 +455,8 @@ function renderFeedback(parent, ctx, { work, feedback }) {
         );
       }
       const stage = activeStep(story);
+      const step = preparation(story);
+      if (step) add(surface, "p", step.next + "。研发阶段未就绪。", "page-sub");
       if (handoff(story)) add(surface, "p", handoff(story), "page-sub");
       else if (stage !== undefined) feedbackStepper(surface, stage);
       const meta = add(
@@ -2088,6 +2091,7 @@ function renderProject(parent, ctx, { risks, commitment }) {
         hit.object.title,
         hit.reason,
         person(hit.owner),
+        hit.receiver && person(hit.receiver),
       ].join(" "),
     placeholder: "检索风险、规则或对接人…",
     empty: "当前没有发现匹配的待处理卡点。",
@@ -2095,10 +2099,17 @@ function renderProject(parent, ctx, { risks, commitment }) {
     display: (items, hit) => {
       const severity = riskSeverities.get(hit.severity);
       const ref = `#${hit.object.id} ${hit.object.title}`;
+      const contact = hit.receiver
+        ? (hit.owner ? "当前处理人 " + person(hit.owner) : "待指派") +
+          " · 接收研发主管 " +
+          person(hit.receiver)
+        : !hit.owner && hit.rule === "R01" && hit.object.type === "task"
+          ? "未见处理人，请联系主管核实并指派"
+          : "建议对接 " + person(hit.owner);
       const row = item(
         items,
         `${summary.get(hit.rule) || hit.rule} · ${ref}`,
-        `${hit.reason} · ${!hit.owner && hit.rule === "R01" && hit.object.type === "task" ? "未见处理人，请联系主管核实并指派" : "建议对接 " + person(hit.owner)}${hit.level === "inferred" ? " · 推测" : ""}`,
+        `${hit.reason} · ${contact}${hit.level === "inferred" ? " · 推测" : ""}`,
         {
           tag: severity?.label,
           tone: severity?.tone,

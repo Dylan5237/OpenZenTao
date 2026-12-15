@@ -330,9 +330,41 @@ export class RiskService {
           )
         : undefined;
     const executions = executionPage?.items ?? [];
+    const monthExecutions = new Set(
+      executions
+        .filter(({ id, begin, end }) => {
+          if (!month) return true;
+          if (!begin || !end) {
+            gaps.push({
+              source: `execution:${id}`,
+              reason: "迭代缺少起止日期，无法确认月份。",
+            });
+            return false;
+          }
+          return begin.slice(0, 7) <= month && month <= end.slice(0, 7);
+        })
+        .map(({ id }) => id),
+    );
+    // docs/04 §4.6：当月归属可由迭代或 L3 计划证明。仅查 R05 也可能遇到未排迭代的需求。
+    const checkPlans = enabled.has("R06") || enabled.has("R10");
+    const planProducts = checkPlans
+      ? products
+      : month
+        ? [
+            ...new Set(
+              stories
+                .filter(
+                  (story) =>
+                    (story.plan ?? storyRows.get(story.id)?.plan)?.length &&
+                    !story.executions.some(({ id }) => monthExecutions.has(id)),
+                )
+                .map((story) => story.product),
+            ),
+          ]
+        : [];
     const [planPages, bugPages] = await Promise.all([
       Promise.all(
-        (enabled.has("R06") || enabled.has("R10") ? products : []).map(
+        planProducts.map(
           async (id) =>
             [
               id,
@@ -359,34 +391,23 @@ export class RiskService {
       ),
     ]);
     const plansByProduct = new Map(
-      planPages.map(([product, planPage]) => [
-        product,
-        {
-          complete: planPage?.truncated === false,
-          l3ById: new Map(
-            [...walkProductPlans(planPage?.items ?? [])]
-              .filter((plan) => this.isL3(plan))
-              .map((plan) => [plan.id, plan]),
-          ),
-        },
-      ]),
+      planPages.map(([product, planPage]) => {
+        const plans = [...walkProductPlans(planPage?.items ?? [])];
+        return [
+          product,
+          {
+            complete: planPage?.truncated === false,
+            ids: new Set(plans.map((plan) => plan.id)),
+            l3ById: new Map(
+              plans
+                .filter((plan) => this.isL3(plan))
+                .map((plan) => [plan.id, plan]),
+            ),
+          },
+        ] as const;
+      }),
     );
     const bugsByProduct = new Map(bugPages);
-    const monthExecutions = new Set(
-      executions
-        .filter(({ id, begin, end }) => {
-          if (!month) return true;
-          if (!begin || !end) {
-            gaps.push({
-              source: `execution:${id}`,
-              reason: "迭代缺少起止日期，无法确认月份。",
-            });
-            return false;
-          }
-          return begin.slice(0, 7) <= month && month <= end.slice(0, 7);
-        })
-        .map(({ id }) => id),
-    );
     const executionIds = new Set(taskRules ? monthExecutions : []);
     if (stageRules)
       for (const story of stories)
@@ -538,6 +559,7 @@ export class RiskService {
       }
     };
     const storyDetails = new Map(stories.map((story) => [story.id, story]));
+    const receivers = new Map<number, string>();
     const releaseStories = new Map<
       number,
       NonNullable<RuleInput["release"]>["stories"][number][]
@@ -547,6 +569,7 @@ export class RiskService {
       const planPage = plansByProduct.get(story.product);
       const planIds = story.plan ?? storyRows.get(story.id)?.plan;
       if (
+        checkPlans &&
         planPage &&
         planIds === undefined &&
         story.category === "feature" &&
@@ -568,8 +591,19 @@ export class RiskService {
         !inMonthPlan &&
         !story.executions.some(({ id }) => monthExecutions.has(id)) &&
         !linked.some(({ execution }) => monthExecutions.has(execution))
-      )
+      ) {
+        if (
+          planPage?.complete &&
+          (planIds?.some((id) => !planPage.ids.has(id)) ||
+            linkedPlans.some((plan) => !plan.begin || !plan.end))
+        )
+          gaps.push({
+            source: "story:" + story.id + ":plan",
+            reason:
+              "未能核对关联计划及起止日期，无法确认需求是否属于所选月份。",
+          });
         continue;
+      }
       const relevantTasks =
         stageRules &&
         (p2 || (story.category === "feature" && story.status === "active"));
@@ -597,6 +631,7 @@ export class RiskService {
         },
       };
       const { receiver, maintainer } = resolveStoryRoles({ story, ...roles });
+      if (receiver) receivers.set(story.id, receiver);
       const waivers = await this.waivers("story", story.id, gaps, {
         actions: story.actions,
         approvers: [...(config.roles.PM ?? []), maintainer],
@@ -876,10 +911,19 @@ export class RiskService {
         severityOrder.indexOf(hit.severity) >=
         severityOrder.indexOf(minSeverity),
     );
+    // 只对本次已核对的可见需求附上接收主管，未指派的任务不改变 owner 与分组。
+    const coordinator = ({
+      storyId,
+      hit,
+      account,
+    }: (typeof visible)[number]) =>
+      storyId && (hit.ruleId === "R02" || (hit.ruleId === "R01" && !account))
+        ? receivers.get(storyId)
+        : undefined;
     if (
       !directory.size &&
       !gaps.some(({ source }) => source === "users") &&
-      visible.some(({ account }) => account)
+      visible.some((row) => row.account || coordinator(row))
     )
       await loadUsers();
     const group = ({ hit, account, storyId }: (typeof visible)[number]) =>
@@ -896,7 +940,9 @@ export class RiskService {
         a.hit.ruleId.localeCompare(b.hit.ruleId) ||
         a.hit.objectId - b.hit.objectId,
     );
-    for (const { hit, title, account } of visible) {
+    for (const row of visible) {
+      const { hit, title, account } = row;
+      const receiver = coordinator(row);
       if (!("waived" in hit))
         counts.set(hit.ruleId, (counts.get(hit.ruleId) ?? 0) + 1);
       const level = hit.confidence === "recorded" ? "recorded" : "inferred";
@@ -928,6 +974,15 @@ export class RiskService {
         },
         ...(account
           ? { owner: { account, realname: directory.get(account) ?? "" } }
+          : {}),
+        ...(receiver && directory.has(receiver)
+          ? {
+              receiver: {
+                account: receiver,
+                realname: directory.get(receiver) ?? "",
+                untrusted: true as const,
+              },
+            }
           : {}),
         ...(hit.since ? { since: hit.since } : {}),
         reason: `${hit.state === "stalled" ? "滞留" : "缺口"}：${hit.evidence.join("，")}${limit}`,

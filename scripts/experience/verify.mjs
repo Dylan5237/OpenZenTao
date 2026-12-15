@@ -201,6 +201,20 @@ try {
     newTask: { estimateHours: 4 },
   });
   assert.ok(schedule.data?.members?.length === 3, "验证指定团队排期与人选试算");
+  const globalRisks = await pj("scan_workflow_risks", {
+    scope: {},
+    rules: ["R01", "R02"],
+  });
+  const orphan = globalRisks.data.hits.find((hit) => hit.object.id === 1051);
+  assert.ok(
+    orphan && !orphan.owner && orphan.receiver?.realname === "周林",
+    "#1051 不能把协调人当成实际指派人",
+  );
+  const missingTest = (
+    await qa("scan_workflow_risks", { scope: { mine: true }, rules: ["R02"] })
+  ).data.hits.find((hit) => hit.object.id === 108);
+  assert.equal(missingTest?.receiver?.realname, "周林");
+  assert.equal(missingTest?.owner?.realname, "唐可");
   const lead = await user("lead");
   assert.equal((await lead.read("session")).notificationAdmin, true);
   assert.notEqual((await ds.read("session")).notificationAdmin, true);
@@ -235,6 +249,20 @@ try {
     [81],
   );
   assert.ok(release.data.testIncompleteStoryIds.includes(110));
+  assert.equal(
+    release.data.openSeriousBugs[0].assignedTo.realname,
+    "程明",
+    "缺陷处理人应取可见目录中的姓名",
+  );
+  const dm = await user("dm");
+  const myRisks = await dm("scan_workflow_risks", { scope: { mine: true } });
+  assert.ok(
+    myRisks.data.hits.some(
+      (hit) => hit.rule === "R05" && hit.object.id === 103,
+    ),
+    "已入月计划未排迭代的评审也要核对需求缺口",
+  );
+  assert.ok(myRisks.data.hits.every((hit) => hit.owner?.account === "dm"));
   const notices = await ds.notifications();
   const upcoming = notices.taskDeadline;
   assert.equal(upcoming.mode, "dry-run");
@@ -378,6 +406,7 @@ try {
     };
     const plan = await actor("create_story", input);
     assert.ok(plan.opId, plan.code);
+    if (account === "fb") assert.ok(plan.preview.affects.includes("dm 叶青"));
     assert.equal((await actor("handoff_story", request)).ok, false);
     drafts.push({ actor, plan, title });
   }

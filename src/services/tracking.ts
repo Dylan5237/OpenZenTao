@@ -3396,7 +3396,7 @@ export class TrackingService {
           待传递: "等待交接设计方案",
           可关闭: "工作已达到完成条件",
           "已关闭·证据缺失": "已结束，完成情况待核实",
-          未就绪: "准备中",
+          未就绪: item.status === "reviewing" ? "待审核" : "准备中",
           无法判断: "进展待确认",
         }[progress.value] ?? progress.value;
       const owner =
@@ -3406,7 +3406,11 @@ export class TrackingService {
       const followUp =
         item.nextStage && isStage(item.nextStage)
           ? stageNames[item.nextStage]
-          : "待确认";
+          : progress.value === "未就绪" && item.status === "reviewing"
+            ? "核对范围与验收条件，在禅道审核"
+            : progress.value === "未就绪" && item.status === "draft"
+              ? "待当前处理人评估"
+              : "待确认";
       const nextDate =
         item.nextDeadline && item.nextDeadline >= state.today
           ? item.nextDeadline

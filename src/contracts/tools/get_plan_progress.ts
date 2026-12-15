@@ -85,9 +85,20 @@ const plan = z.strictObject({
   asOf: z.iso.datetime(),
   ...planTotals,
   groups: z.array(
-    z.strictObject({ key: z.union([z.string(), id, z.null()]), ...planTotals }),
+    z.strictObject({
+      key: z.union([z.string(), id, z.null()]),
+      display: z
+        .strictObject({ name: text, untrusted: z.literal(true) })
+        .optional(),
+      ...planTotals,
+    }),
   ),
   planIds: ids,
+  plans: z
+    .array(
+      z.strictObject({ id, title: z.string(), untrusted: z.literal(true) }),
+    )
+    .optional(),
   members: z
     .array(
       z.strictObject({

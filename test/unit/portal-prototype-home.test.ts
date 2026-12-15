@@ -654,6 +654,31 @@ describe("M2 集中模式个人待办", () => {
     },
   );
 
+  it("设计主管可在跟进区看到自己维护的逾期未指派需求并辨认协调人", async () => {
+    const root = new ElementStub("div");
+    await renderPersonalHome(root, {
+      serverMode: true,
+      role: { id: "DM" },
+      navigation: [],
+      account: "designer",
+      call: async () =>
+        data({
+          maintained: [
+            {
+              ...story,
+              id: 105,
+              title: "快捷搜索开关",
+              currentOwner: undefined,
+              nextTimeState: "overdue",
+              receiver: { account: "rm", realname: "周林" },
+            },
+          ],
+        }),
+    });
+    const home = root.descendants((n) => n.className === "neon-dashboard")[0]!;
+    shows(home, "快捷搜索开关", "待指派", "周林");
+  });
+
   it.each(["DS", "PM"])(
     "AC-60c %s 没有任务时可以直接打开已核实的待评审需求，复核失败立即移除",
     async (id) => {
@@ -1364,7 +1389,7 @@ describe("WEB-03 原型角色工作台", () => {
     expect(ctx.navigate).not.toHaveBeenCalled();
   });
 
-  it("CR-021 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
+  it("CR-022 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
     const { root, ctx } = page(
       "FB",
       "业务反馈者",
@@ -1618,7 +1643,7 @@ describe("WEB-03 原型角色工作台", () => {
     expect(ctx.openTool).not.toHaveBeenCalled();
   });
 
-  it("CR-021 测试就绪单列本人可见的研发完成但无测试任务，不能冒充可开测", async () => {
+  it("CR-022 测试就绪单列本人可见的研发完成但无测试任务，不能冒充可开测", async () => {
     const { root, ctx } = page(
       "QA",
       "测试人员",
@@ -1646,7 +1671,7 @@ describe("WEB-03 原型角色工作台", () => {
     ]);
     expect(root.textContent).not.toContain("可开始");
   });
-  it("CR-021 主管查看需求评审和个人后续评审任务，按需求去重", async () => {
+  it("CR-022 主管查看需求评审和个人后续评审任务，按需求去重", async () => {
     const { root, ctx } = page(
       "DM",
       "设计主管",

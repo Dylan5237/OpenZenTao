@@ -452,6 +452,66 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(root.textContent).toContain(story.title);
   });
 
+  it("交接与评审保留禅道指派给本人的待审核需求，阶段记录去重且不推进已读", async () => {
+    const native = {
+      ...story,
+      id: 103,
+      status: "reviewing",
+      title: "审核搜索",
+    };
+    const listed = {
+      ...story,
+      id: 119,
+      status: "reviewing",
+      title: "申请协作",
+      progress: { value: "待评审", level: "recorded" },
+    };
+    const call = vi
+      .fn<Call>()
+      .mockImplementation(async (tool) =>
+        tool === "get_my_work"
+          ? result({ action: { toReview: [native, listed] } })
+          : result({ items: [listed], total: 1 }),
+      );
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, ctx);
+    await button(root, "评审与传递").emit("click");
+    expect(root.textContent).toContain(native.title);
+    expect(root.textContent).toContain("待审核");
+    expect(root.textContent.split(listed.title)).toHaveLength(2);
+    expect(call).toHaveBeenCalledWith("get_my_work", {
+      groups: ["action"],
+      markSeen: false,
+    });
+    await button(root, "研发接收").emit("click");
+    expect(root.textContent).not.toContain(native.title);
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(2);
+  });
+
+  it("个人审核读取失败时交接列表仍可核对，不把缺口当作清空", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockImplementation(async (tool) =>
+        tool === "get_my_work"
+          ? Promise.reject(new Error("timeout"))
+          : result({ items: [], total: 0 }),
+      );
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(
+      root,
+      context(call, ["query_stories", "get_story_progress", "get_my_work"]),
+    );
+    expect(root.textContent).toContain("本人待审核需求未完整读取");
+    expect(root.textContent).not.toContain("暂无需要跟进");
+  });
+
   it("团队进展展示可见的交接与评审，保留缺口，切换阶段后从服务端重新查询", async () => {
     const call = vi
       .fn<Call>()
@@ -913,6 +973,61 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     card: "已核实的进度卡",
   };
 
+  it("已建任务全部结束但缺少必需测试时，不把需求画成百分之百完成", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        ...designDetail,
+        story: { ...story, status: "active", category: "feature" },
+        progress: { value: "待测试", level: "recorded" },
+        stages: [
+          {
+            stage: "dev",
+            required: true,
+            state: "done",
+            tasks: [{ id: 51, name: "研发", status: "done" }],
+            evidence: [],
+          },
+          {
+            stage: "test",
+            required: true,
+            state: "missing",
+            tasks: [],
+            evidence: [],
+          },
+        ],
+      }),
+    );
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+    expect(root.textContent).toContain("已完成 1 / 1 项任务");
+    expect(root.textContent).toContain("仍缺测试任务");
+    expect(root.textContent).not.toContain("100%");
+  });
+
+  it.each([
+    ["reviewing", "待审核", "核对范围与验收条件"],
+    ["draft", "准备中", "待当前处理人评估"],
+  ])(
+    "未就绪记录 %s 在详情与业务进度卡给同样的下一步",
+    async (status, label, hint) => {
+      const call = vi.fn<Call>().mockResolvedValue(
+        result({
+          ...designDetail,
+          story: { ...story, status },
+          progress: story.progress,
+          stages: [],
+        }),
+      );
+      const root = new ElementStub("main");
+      await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+      expect(root.textContent).toContain(label);
+      expect(root.textContent).toContain(hint);
+      await button(root, "转发给业务").emit("click");
+      expect(root.textContent).toContain(label);
+      expect(root.textContent).toContain(hint);
+    },
+  );
+
   it.each(["可接收", "只读", "其他人", "数据不全", "已拆解"])(
     "CR-020 主管从本人新接收的需求打开拆解表单，%s",
     async (mode) => {
@@ -1149,7 +1264,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(root.textContent).toContain("#88");
   });
 
-  it("CR-021 只读查重返回能继续写，清空只影响当前草稿", async () => {
+  it("CR-022 只读查重返回能继续写，清空只影响当前草稿", async () => {
     const call = vi.fn<Call>();
     const ctx = {
       ...context(call, ["query_stories"]),
@@ -1178,7 +1293,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(JSON.stringify(call.mock.calls)).not.toContain("列表查重后可继续填");
   });
 
-  it("CR-021 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
+  it("CR-022 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
     const call = vi
       .fn<Call>()
       .mockResolvedValueOnce(

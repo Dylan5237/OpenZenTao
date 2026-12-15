@@ -522,7 +522,7 @@ describe("CR-002 WEB-04 门户写入", () => {
     expect(call).toHaveBeenCalledTimes(3);
   });
 
-  it("CR-021 研发主管可从本人可见的团队内选择成员，保留姓名输入和跨组协作", () => {
+  it("CR-022 研发主管可从本人可见的团队内选择成员，保留姓名输入和跨组协作", () => {
     const root = view(
       "decompose_stories",
       vi.fn<Call>(),
@@ -687,7 +687,7 @@ describe("CR-002 WEB-04 门户写入", () => {
     ).toHaveLength(0);
   });
 
-  it("CR-021 业务反馈校验指向屏幕可见的模块选择器", async () => {
+  it("CR-022 业务反馈校验指向屏幕可见的模块选择器", async () => {
     const call = vi.fn<Call>();
     const root = view(
       "create_story",

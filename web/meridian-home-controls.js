@@ -107,6 +107,15 @@ export function unique(items = []) {
   return [...new Map(items.map((item) => [item.id, item])).values()];
 }
 
+// docs/04 §4.6 只在已归类的同批数据上汇总排期标记，不改变主分类与主池分母。
+export function scheduleGaps(buckets) {
+  const all = unique(Object.values(buckets).flat());
+  return {
+    planNoIteration: all.filter((story) => story.planNoIteration),
+    iterationNoPlan: all.filter((story) => story.iterationNoPlan),
+  };
+}
+
 export function limited(result) {
   return result?.completeness === "partial" || result?.truncated;
 }
@@ -120,6 +129,20 @@ export function count(result, total, suffix = "") {
 export function emptyText(result, text) {
   if (!result?.data) return "暂未取得数据";
   return limited(result) ? "已读取范围内暂无可展示记录" : text;
+}
+
+// “未就绪”描述研发阶段。已有原生状态时，同时给出办理人可理解的当前步骤。
+export function preparation(story, progress = story?.progress) {
+  if (progress?.value !== "未就绪") return;
+  if (story.status === "reviewing")
+    return { label: "待审核", next: "核对范围与验收条件，在禅道审核" };
+  if (story.status === "draft")
+    return { label: "准备中", next: "待当前处理人评估" };
+}
+
+export function displayProgress(story, progress = story?.progress) {
+  const step = preparation(story, progress);
+  return step ? { ...progress, value: step.label } : progress;
 }
 
 export function progressTitle(progress) {
