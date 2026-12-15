@@ -336,6 +336,17 @@
   list-style: disc;
 }
 
+.daily-gap summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.daily-gap details ul {
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .daily-gap {
   display: grid;
   gap: 4px;

@@ -10,7 +10,11 @@ import {
   getRequirementDetail,
   listProductRequirements,
 } from "../api/requirement.ts";
-import { getStoryDetail, listProductStories } from "../api/story.ts";
+import {
+  getStoryDetail,
+  getStoryDetailV2,
+  listProductStories,
+} from "../api/story.ts";
 import { getTaskDetail, listExecutionTasks } from "../api/task.ts";
 import {
   getMyWorkInputSchema,
@@ -864,7 +868,12 @@ class TrackingRead {
         (ref.project != null && execution.project !== ref.project) ||
         (projects?.length && !projects.includes(execution.project)))
     ) {
-      this.gap("executions", "部分关联迭代无法核实。");
+      this.gap(
+        "executions",
+        execution && projects?.length && !projects.includes(execution.project)
+          ? "部分关联迭代超出产品配置的项目范围。"
+          : "部分关联迭代无法核实。",
+      );
       return undefined;
     }
     return execution;
@@ -1069,6 +1078,38 @@ class TrackingRead {
     if (pending.size) await this.loadTasks([...pending]);
   }
 
+  // docs/06 Q4：需求挂接的执行可能不包含任务所在执行。仅补核缺失的索引。
+  private async locateTaskExecutions(story: StoryDetail, linked: Set<number>) {
+    const missing = new Set(
+      story.tasks
+        ?.filter(({ id }) => {
+          const task = this.tasks.get(id);
+          return !task || !linked.has(task.execution);
+        })
+        .map(({ id }) => id),
+    );
+    if (!missing.size) return [];
+    const result = await this.read(`story:${story.id}:tasks`, () =>
+      getStoryDetailV2(this.options.client, story.id),
+    );
+    const detail = result?.story;
+    if (
+      !detail ||
+      detail.id !== story.id ||
+      detail.product !== story.product ||
+      detail.deleted
+    )
+      return [];
+    await this.allExecutions();
+    const extra = new Set<number>();
+    for (const { id, execution, project } of detail.tasks) {
+      if (!missing.has(id) || !execution || linked.has(execution)) continue;
+      if (this.visibleExecution(story.product, { id: execution, project }))
+        extra.add(execution);
+    }
+    return [...extra];
+  }
+
   async storyTasks(story: StoryDetail) {
     const fresh = this.options.fresh;
     if (fresh && story.executions.length) await this.allExecutions();
@@ -1078,6 +1119,11 @@ class TrackingRead {
     const executionIds = new Set(linked.map(({ id }) => id));
     let excluded = linked.length !== story.executions.length;
     const pages = await this.loadTasks([...executionIds]);
+    if (fresh) {
+      const extra = await this.locateTaskExecutions(story, executionIds);
+      for (const id of extra) executionIds.add(id);
+      if (extra.length) pages.push(...(await this.loadTasks(extra)));
+    }
     if (!fresh)
       await Promise.all(
         (story.tasks ?? [])

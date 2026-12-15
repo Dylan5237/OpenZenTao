@@ -139,13 +139,21 @@ const storyExecutionDto = z
   .transform((execution) => brandDto(execution, storyExecutionBrand));
 
 // docs/06 Q4：需求详情中的任务只作索引。完整截止日期和工时取自执行任务。
-const storyTaskDto = z
-  .object({
-    id: zId,
-    name: z.string(),
-    type: z.string(),
-    status: z.string(),
-    assignedTo: zAccount,
+const storyTaskShape = z.object({
+  id: zId,
+  name: z.string(),
+  type: z.string(),
+  status: z.string(),
+  assignedTo: zAccount,
+});
+const storyTaskDto = storyTaskShape.transform((task) =>
+  brandDto(task, storyTaskBrand),
+);
+// docs/06 Q4，v2 的位置只用于定位，不能代替本人执行清单。
+const locatedTask = storyTaskShape
+  .extend({
+    execution: zNullableId.optional(),
+    project: zNullableId.optional(),
   })
   .transform((task) => brandDto(task, storyTaskBrand));
 
@@ -224,7 +232,7 @@ export function storyDetailDtoFor(timezone?: string) {
   );
 }
 
-const groupedTasks = zCollection(z.array(storyTaskDto), true).transform(
+const groupedTasks = zCollection(z.array(locatedTask), true).transform(
   (groups) => groups.flat(),
 );
 const reviewerAccounts = z
@@ -239,7 +247,7 @@ function storyDetailV2Shape<T extends "story" | "requirement">(
     .object({
       story: storyDetailShape(timezone).extend({
         type: z.literal(type),
-        tasks: z.union([groupedTasks, z.array(storyTaskDto)]).default([]),
+        tasks: z.union([groupedTasks, z.array(locatedTask)]).default([]),
         reviewer: reviewerAccounts.default([]),
       }),
       actions: zCollection(storyActionDtoFor(timezone), true).default([]),
