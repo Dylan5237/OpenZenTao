@@ -729,6 +729,21 @@ tasksTest('mine uses a fixed number of batched queries independent of row counts
     tasksAssertSafeSql($many, 10);
 });
 
+tasksTest('an independent task remains visible after its module product is deleted, without assigning a product', function (): void {
+    $tasks = [tasksTaskRow(['id' => 70,'story' => 0,'module' => 6,'product' => null,
+        'moduleProduct' => 99, 'moduleProductDeleted' => 1]),
+        tasksTaskRow(['id' => 71,'story' => 0,'module' => 7,'product' => null,
+        'moduleProduct' => 98,'moduleProductDeleted' => 0])];
+    $h = new TasksHarness(['products' => [11], 'projects' => [21], 'sprints' => [31]],
+        ['task.view' => true], tasksResponder(['tasks' => $tasks]));
+    $r = $h->readTaskList();
+    tasksSame([70], tasksTaskIds($r['tasks']));
+    tasksSame(null, $r['tasks'][0]['product']);
+    tasksSame(0, $r['tasks'][0]['module']);
+    tasksSame(false, isset($r['tasks'][0]['moduleProductDeleted']));
+    tasksSame([['execution'=>31]], $r['incomplete']);
+});
+
 if ($GLOBALS['tasks_failed_count'] > 0) {
     echo "FAILED {$GLOBALS['tasks_failed_count']} of {$GLOBALS['tasks_test_count']} tests\n";
     exit(1);

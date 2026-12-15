@@ -78,9 +78,9 @@ final class QualityHarness
         throw new QualityReadFailure($status, $genericReason);
     }
 
-    public function readBugs(): array
+    public function readBugs(bool $projectLabels = false): array
     {
-        return $this->bugs();
+        return $this->bugs(false, $projectLabels);
     }
 
     public function readReleases(): array
@@ -1270,6 +1270,27 @@ qualityTest('collector bug scan keeps build gaps for lifecycle facts', function 
     qualitySame([['product' => 11]], $result['incomplete']);
     qualitySame([['project' => 21]], $result['projectIncomplete']);
     qualitySame('', $result['bugs'][0]['resolvedBuild']);
+});
+
+qualityTest('project API status matches 22.6 while lifecycle and product keep the original status', function (): void {
+    $rows = [];
+    foreach ([
+        ['active', 1, '', null, null],
+        ['active', 1, 'postponed', null, null],
+        ['active', 1, 'postponed', '2001-01-01', null],
+        ['resolved', 0, '', '2025-10-06', '2025-10-07 00:01:00'],
+        ['resolved', 0, '', '2025-10-06', '2025-10-06 23:59:00'],
+        ['closed', 0, '', '0000-00-00', '2025-10-06 23:59:00'],
+    ] as $i => [$status, $confirmed, $resolution, $deadline, $resolvedDate]) {
+        $rows[] = qualityBugRow(compact('status','confirmed','resolution','deadline','resolvedDate') + ['id' => 101 + $i]);
+    }
+    $h = new QualityHarness(['products' => [11], 'projects' => [21], 'sprints' => [31]],
+        ['bug.browse' => true, 'project.bug' => true, 'bug.view' => true], qualityRowsResponder(['bugs' => $rows]));
+    $result = $h->readBugs(true);
+    qualitySame(['confirmed', 'postponed', 'delay', 'delay', 'resolved', 'closed'], array_column($result['bugs'], 'projectStatus'));
+    qualitySame(array_column($rows, 'status'), array_column($result['bugs'], 'status'));
+    qualitySame(array_column($rows, 'status'), array_column($result['details'], 'status'));
+    qualitySame([], array_column($h->readBugs()['bugs'], 'projectStatus'));
 });
 
 if ($GLOBALS['quality_failed_count'] > 0) {

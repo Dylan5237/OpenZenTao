@@ -865,7 +865,9 @@ class TrackingRead {
     if (this.options.fresh) return this.detail(id);
     // 本地 Agent 的常规详情可能命中缓存。关联对象单独核权，缺口不泄露目标编号。
     return this.read("related", async () => {
-      const row = await getStoryDetail(this.options.client, id);
+      const row = await getStoryDetail(this.options.client, id, {
+        evidenceOnly: true,
+      });
       if (
         row.id !== id ||
         row.deleted ||
@@ -891,7 +893,9 @@ class TrackingRead {
     return this.read(
       this.options.fresh ? "requirements" : `requirement:${id}`,
       async () => {
-        const detail = await getRequirementDetail(this.options.client, id);
+        const detail = await getRequirementDetail(this.options.client, id, {
+          evidenceOnly: true,
+        });
         const row = detail.story;
         if (row.id !== id || row.deleted || row.type !== "requirement")
           throw new BztError(
@@ -923,7 +927,7 @@ class TrackingRead {
           (row) => row.id === id && !row.deleted,
         ),
       async () => {
-        const row = await getStoryDetail(client, id);
+        const row = await getStoryDetail(client, id, { evidenceOnly: true });
         if (row.id !== id || row.type !== "story")
           throw new BztError(
             "ZENTAO_SCHEMA_MISMATCH",
@@ -1262,7 +1266,7 @@ class TrackingRead {
     );
     if (!missing.size) return [];
     const result = await this.read(`story:${story.id}:tasks`, () =>
-      getStoryDetailV2(this.options.client, story.id),
+      getStoryDetailV2(this.options.client, story.id, { evidenceOnly: true }),
     );
     const detail = result?.story;
     if (
@@ -3255,7 +3259,8 @@ export class TrackingService {
         ...(hasMore || preview ? { truncated: true } : {}),
       };
     };
-    if (!product && !preview && !input.pageOnly) preferDatabaseOverview();
+    if (!product && !preview && !input.pageOnly)
+      preferDatabaseOverview(type === "story" && !role && !keyword);
     const [scope, me] = await Promise.all([
       this.resolveScope(state, { product, module, plan, month }),
       (role || maintainerTeam) && !who ? state.me() : undefined,

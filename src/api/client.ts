@@ -20,8 +20,8 @@ import {
   verifyDatabaseQuery as verifyQuery,
 } from "./internal/database-query.ts";
 
-export function preferDatabaseOverview(): void {
-  preferOverview();
+export function preferDatabaseOverview(progress = false): void {
+  preferOverview(progress);
 }
 export function afterDatabaseCheck(save: () => void) {
   afterCheck(save);

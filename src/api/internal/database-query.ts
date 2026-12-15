@@ -186,7 +186,7 @@ class Query {
     Group,
     Promise<Record<string, Row | null>>
   >();
-  private async loadMember(group: Group, part: Part, boundary: Boundary) {
+  private group(group: Group, boundary: Boundary) {
     let pending = this.grouped.get(group);
     if (!pending) {
       pending = this.request(group, boundary).then((raw) => {
@@ -195,6 +195,18 @@ class Query {
         return parsed.data;
       });
       this.grouped.set(group, pending);
+    }
+    return pending;
+  }
+  private async loadMember(group: Group, part: Part, boundary: Boundary) {
+    const pending = this.group(group, boundary);
+    if (
+      group === "overview" &&
+      context.getStore()?.progress &&
+      !this.grouped.has("progress")
+    ) {
+      // 即使台账没有匹配项，仍在 verify 等待授权结果。并行请求服从原有账号与实例预算。
+      void this.group("progress", boundary).catch(() => undefined);
     }
     const value = (await pending)[part];
     if (value === null)
@@ -226,19 +238,26 @@ class Query {
     )
       this.storyProducts.add(productId);
     const part = (kind: Part, product?: number) => {
-      const group = overview
-        ? Object.hasOwn(groups.overview.shape, kind)
-          ? "overview"
-          : Object.hasOwn(groups.progress.shape, kind)
-            ? "progress"
-            : undefined
-        : undefined;
+      // 组合只提供台账实际使用的历史和未关闭产品 Bug。完整接口即使在同一请求中也要独立读取。
+      const groupable =
+        (kind !== "details" || request.evidenceOnly) &&
+        (kind !== "bugs" ||
+          (request.pathTemplate === "/api.php/v1/products/{id}/bugs" &&
+            request.query?.status === "unclosed"));
+      const group =
+        overview && groupable
+          ? Object.hasOwn(groups.overview.shape, kind)
+            ? "overview"
+            : Object.hasOwn(groups.progress.shape, kind)
+              ? "progress"
+              : undefined
+          : undefined;
       if (group) product = undefined;
       if (kind === "details" && product !== undefined) {
         this.storyProducts.add(product);
         if (this.storyProducts.size > 1) product = undefined;
       }
-      const key = kind + "." + (product ?? "");
+      const key = (group ?? "") + "." + kind + "." + (product ?? "");
       let pending = this.data.get(key);
       if (!pending) {
         pending = group
@@ -255,6 +274,7 @@ class Query {
     return parsed.data;
   }
   async verify(force = false) {
+    if (this.grouped.size) await Promise.allSettled(this.grouped.values());
     if (this.failure) throw this.failure;
     if (!this.revision || !this.boundary || (!force && !this.dirty)) return;
     const isAuthorized = () => {
@@ -276,12 +296,16 @@ const context = new AsyncLocalStorage<{
   pending: Array<() => void>;
   active: boolean;
   overview: boolean;
+  progress: boolean;
 }>();
 
 // 仅为当前个人工作台请求选择组合。单项查询、写入和采集仍使用各自的最小范围。
-export function preferDatabaseOverview(): void {
+export function preferDatabaseOverview(progress = false): void {
   const batch = context.getStore();
-  if (batch?.active) batch.overview = true;
+  if (batch?.active) {
+    batch.overview = true;
+    batch.progress ||= progress;
+  }
 }
 
 // 可重建的本地索引只能在整次查询完成复核后更新。取消或迟到的结果不写回。
@@ -306,6 +330,7 @@ export function withIsolatedDatabaseQuery<T>(
     pending: new Array<() => void>(),
     active: true,
     overview: false,
+    progress: false,
   };
   return withReadCache(() =>
     context.run(batch, async () => {

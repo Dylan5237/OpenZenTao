@@ -39,6 +39,7 @@ export async function listProductRequirements(
 export function getRequirementDetail(
   client: ZentaoReadClient,
   requirementId: number,
+  options?: { readonly evidenceOnly?: true },
 ): Promise<RequirementDetail> {
   const { http, timezone } = getReadClient(client);
   return http.read(
@@ -46,6 +47,7 @@ export function getRequirementDetail(
       pathTemplate: "/api.php/v2/requirement/view",
       query: { storyID: requirementId },
       objectId: requirementId,
+      evidenceOnly: options?.evidenceOnly,
       schemaFields: ["story", "actions", "bugs", "relations"],
     },
     requirementDetailDtoFor(timezone),

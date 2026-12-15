@@ -147,15 +147,23 @@ trait BztQueryCatalog
         return ['plans' => array_values($plans), 'links' => $links];
     }
 
-    private function qualityScope(): array
+    private function qualityScope(bool $progressOnly = false): array
     {
-        $data = $this->bugs();
+        $data = $this->bugs(false, !$progressOnly && !$this->collection && $this->can('project', 'bug'));
         $products = $projects = [];
         foreach ($data['bugs'] as $bug) {
+            if ($progressOnly && $bug['status'] === 'closed') continue;
             $project = (int)$bug['project'];
+            $status = $bug['projectStatus'] ?? $bug['status'];
+            unset($bug['projectStatus']);
             if (!$project || $this->projectCan($project, 'bug', 'browse')) $products[] = $bug;
-            if ($project && $this->projectCan($project, 'project', 'bug')) $projects[] = $bug;
+            if (!$progressOnly && $project && $this->projectCan($project, 'project', 'bug')) {
+                $bug['status'] = $status;
+                $projects[] = $bug;
+            }
         }
+        if ($progressOnly) return ['incomplete' => $data['incomplete'],
+            'bugs' => $this->can('bug', 'browse') ? $products : null];
         return ['incomplete' => $data['incomplete'], 'projectIncomplete' => $data['projectIncomplete'],
                 'bugs' => $this->can('bug', 'browse') ? $products : null,
                 'projectBugs' => $this->can('project', 'bug') ? $projects : null,

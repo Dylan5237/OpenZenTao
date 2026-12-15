@@ -12,7 +12,7 @@ trait BztQueryQuality
     /**
      * @return array{bugs: array<int, array<string, mixed>>, details: array<int, array<string, mixed>>, incomplete: array<int, array{product: int}>, projectIncomplete: array<int, array{project: int}>, unverifiedMine: array<string, bool>}
      */
-    private function bugs(bool $personal = false): array
+    private function bugs(bool $personal = false, bool $projectLabels = false): array
     {
         $browseAll = $this->can('bug', 'browse');
         $projectBrowse = $this->can('project', 'bug');
@@ -23,7 +23,7 @@ trait BztQueryQuality
         [$products, $productSet, $projects, $projectSet, $sprints, $sprintSet] = $this->qualityScopeSets();
 
         $sql = 'SELECT b.id, b.product, b.project, b.module, b.execution, b.story, b.task,'
-            . ' b.title, b.status, b.severity, b.pri, b.feedbackBy, b.openedBy, b.assignedTo,'
+            . ' b.title, b.status, b.confirmed, b.severity, b.pri, b.feedbackBy, b.openedBy, b.assignedTo,'
             . ' b.openedDate, b.assignedDate, b.deadline, b.resolvedBy, b.resolution,'
             . ' b.resolvedBuild, b.resolvedDate, b.closedBy, b.closedDate, b.lastEditedDate,'
             . ' b.deleted'
@@ -113,6 +113,7 @@ trait BztQueryQuality
                 'resolution' => (string)($row['resolution'] ?? ''),
                 'resolvedBy' => $this->qualityAccount($row['resolvedBy'] ?? null),
                 'closedBy' => $this->qualityAccount($row['closedBy'] ?? null),
+                'projectStatus' => $projectLabels ? $this->projectBugStatus($row) : null,
                 'listVisible' => $listVisible,
                 'detailVisible' => $detailVisible,
             ];
@@ -236,6 +237,7 @@ trait BztQueryQuality
                     'deleted' => false,
                     'resolvedBuild' => $buildName,
                 ];
+                if ($projectLabels) $listRow['projectStatus'] = $entry['projectStatus'];
                 if ($unverifiedStory) $listRow['unverifiedStory'] = true;
                 if ($unverifiedTask) $listRow['unverifiedTask'] = true;
                 $list[] = $listRow;
@@ -522,6 +524,19 @@ trait BztQueryQuality
             $allowed[$id] = true;
         }
         return $allowed;
+    }
+
+    // api/v1/entries/projectbugs.php 与 bugTao::appendDelayedDays，按禅道本地日期判断。
+    private function projectBugStatus(array $row): string
+    {
+        $status = (string)$row['status'];
+        $deadline = $this->qualityDate($row['deadline'] ?? null);
+        $resolved = $this->qualityDate($row['resolvedDate'] ?? null);
+        $date = $resolved ?? ($status === 'active' ? date('Y-m-d') : null);
+        if ($deadline && $date && $date > $deadline) return 'delay';
+        if (($row['resolution'] ?? '') === 'postponed') return 'postponed';
+        if ($status === 'active' && !empty($row['confirmed'])) return 'confirmed';
+        return $status;
     }
 
     /**

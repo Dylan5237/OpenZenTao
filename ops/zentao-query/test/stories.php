@@ -90,9 +90,9 @@ final class StoryHarness
         return $this->storyRows();
     }
 
-    public function readDetails(int $product = 0): array
+    public function readDetails(int $product = 0, bool $evidenceOnly = false): array
     {
-        return $this->details($product);
+        return $this->details($product, $evidenceOnly);
     }
 
     public function readStoryList(): array
@@ -780,6 +780,17 @@ storyTest('stories resolves closed only when it is an actual account like native
         'lastEditedBy' => null,
         'closedBy' => null,
     ], $result['stories'][0]['v1Accounts']);
+});
+
+storyTest('progress reads all comment and activation evidence, full detail keeps every action', function (): void {
+    $h = new StoryHarness(['products' => [29]], storyPerms(), storyResponder([]));
+    foreach ([true, false] as $evidenceOnly) {
+        $h->executedSql = [];
+        $h->readDetails(0, $evidenceOnly);
+        $queries = array_values(array_filter($h->executedSql, fn($sql) => str_contains($sql, 'FROM ' . TABLE_ACTION)));
+        storySame(1, count($queries));
+        storySame($evidenceOnly, str_contains($queries[0], "LOWER(action) IN ('commented','activated')"));
+    }
 });
 
 if ($GLOBALS['story_failed_count'] > 0) {

@@ -135,9 +135,9 @@ final class BztQuery
                     'directory' => $this->directory(),
                     'plans'     => $this->plans(),
                     'stories'   => $this->stories(),
-                    'details'   => $this->details(0),
+                    'details'   => $this->details(0, true),
                     'tasks'     => $this->taskList(true),
-                    'bugs'      => $this->qualityScope(),
+                    'bugs'      => $this->qualityScope(true),
                 };
             } catch (BztQueryDenied $error) {
                 if ($error->getCode() !== 403) throw $error;

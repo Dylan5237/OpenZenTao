@@ -207,6 +207,7 @@ export interface ReadRequest extends HttpLogIds {
   readonly query?: Readonly<Record<string, string | number>>;
   readonly schemaFields?: readonly string[];
   readonly familyOnly?: true;
+  readonly evidenceOnly?: true;
 }
 
 export interface ReadCapture {

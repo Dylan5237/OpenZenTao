@@ -818,3 +818,75 @@ it("CR-025 v1 需求使用原生用户字段映射，v2 与个人工作保留本
     });
   });
 });
+
+it("CR-025 全量台账并行发起两组查询，即使尚未消费第二组也不能在范围变更后返回", async () => {
+  const { client, calls } = setup((p, d) => {
+    grouped(p, d);
+    if (p === "progress") d.revision = "d".repeat(64);
+  });
+  await expect(
+    withDatabaseQuery(async () => {
+      preferDatabaseOverview(true);
+      return listProducts(client);
+    }),
+  ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  expect(calls.sort()).toEqual(["overview", "progress"]);
+});
+
+it("CR-025 进展计算与完整操作历史、项目 Bug 查询不能串用裁剪后的集合", async () => {
+  const { client, calls } = setup((part, d) => {
+    grouped(part, d);
+    const actions = ["activated", "commented", "assigned"].map((action, i) => ({
+      id: i + 1,
+      action,
+      actor: "reader",
+      comment: "记录",
+      date: null,
+    }));
+    const payload = {
+      details: [
+        {
+          ...story,
+          actions: part === "overview" ? actions.slice(0, 2) : actions,
+          executions: [],
+          bugs: [],
+          tasks: [],
+          relations: [],
+        },
+      ],
+    };
+    if (part === "overview")
+      Object.assign(d.payload as Record<string, unknown>, { details: payload });
+    if (part === "details") d.payload = payload;
+    if (part === "progress")
+      Object.assign(d.payload as Record<string, unknown>, {
+        bugs: { bugs: [], incomplete: [{ product: 29 }] },
+      });
+    if (part === "bugs")
+      d.payload = {
+        bugs: [],
+        projectBugs: [],
+        incomplete: [],
+        projectIncomplete: [],
+        details: [],
+      };
+  });
+  await withDatabaseQuery(async () => {
+    preferDatabaseOverview();
+    const evidence = await getStoryDetail(client, 15, { evidenceOnly: true });
+    expect(evidence.actions?.map((x) => x.action)).toEqual([
+      "activated",
+      "commented",
+    ]);
+    expect((await listProductBugs(client, 29)).truncated).toBe(true);
+    expect(calls).toEqual(["overview", "progress"]);
+    expect(
+      (await getStoryDetailV2(client, 15)).actions.map((x) => x.action),
+    ).toEqual(["activated", "commented", "assigned"]);
+    expect((await listProjectBugs(client, 8)).truncated).toBe(false);
+    expect(
+      (await getStoryDetail(client, 15, { evidenceOnly: true })).actions,
+    ).toEqual(evidence.actions);
+  });
+  expect(calls).toEqual(["overview", "progress", "details", "bugs", "check"]);
+});

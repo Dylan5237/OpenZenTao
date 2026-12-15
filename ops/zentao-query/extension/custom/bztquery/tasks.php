@@ -19,10 +19,11 @@ trait BztQueryTasks
             t.status,t.pri,t.assignedTo,t.openedBy,t.finishedBy,t.closedReason,t.estStarted,t.deadline,t.estimate,
             t.consumed,t.left,t.openedDate,t.assignedDate,t.realStarted,t.finishedDate,t.closedDate,t.lastEditedDate,t.deleted,
             e.project owner,e.status executionStatus,p.status projectStatus,s.product,s.type storyType,s.title storyTitle,
-            s.deleted storyDeleted,s.vision storyVision,m.root moduleProduct
+            s.deleted storyDeleted,s.vision storyVision,m.root moduleProduct,mp.deleted moduleProductDeleted
             FROM ' . TABLE_TASK . ' t JOIN ' . TABLE_PROJECT . ' e ON e.id=t.execution
             JOIN ' . TABLE_PROJECT . ' p ON p.id=e.project LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story
             LEFT JOIN ' . TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
+            LEFT JOIN " . TABLE_PRODUCT . " mp ON mp.id=m.root
             WHERE t.execution IN ($sprints) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' $filter
             ORDER BY t.id DESC", $personal ? array_fill(0, 4, $this->account) : []);
         $tasks = [];
@@ -47,7 +48,12 @@ trait BztQueryTasks
                 continue;
             }
             if (!$hasStory || $row['storyDeleted'] || !$this->storyAllowed((string)$row['storyType'])) unset($row['storyTitle']);
-            if (!$hasStory && $row['moduleProduct']) {
+            // 原生执行保留独立任务。模块的根产品已删除时，仅保留本人可读的任务并标明归属缺口。
+            if (!$hasStory && $row['moduleProduct'] && !empty($row['moduleProductDeleted']) && empty($this->collection)) {
+                $incomplete[$execution] = ['execution' => $execution];
+                $row['module'] = 0;
+                $row['product'] = null;
+            } elseif (!$hasStory && $row['moduleProduct']) {
                 if (!isset($products[$row['moduleProduct']])) {
                     $incomplete[$execution] = ['execution' => $execution];
                     continue;
@@ -58,7 +64,7 @@ trait BztQueryTasks
             $row['delayed'] = in_array($row['status'], ['wait', 'doing'], true)
                 && $row['deadline'] > '1970-01-01' && $row['deadline'] < $today;
             unset($row['owner'], $row['executionStatus'], $row['projectStatus'], $row['storyType'], $row['storyVision'],
-                $row['storyDeleted'], $row['moduleProduct']);
+                $row['storyDeleted'], $row['moduleProduct'], $row['moduleProductDeleted']);
             $tasks[$row['id']] = $row;
         }
         return [$tasks, array_values($incomplete)];

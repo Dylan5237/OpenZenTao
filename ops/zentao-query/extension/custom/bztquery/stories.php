@@ -134,7 +134,7 @@ trait BztQueryStories
         }
     }
 
-    private function details(int $product): array
+    private function details(int $product, bool $evidenceOnly = false): array
     {
         if (!$this->can('product', 'browse')) $this->fail(403, 'stories_denied');
         $allProducts = $this->scope('products');
@@ -167,7 +167,7 @@ trait BztQueryStories
         }
         $this->storyRelations($details, $ids);
         $this->storyWork($details, $ids);
-        foreach ($this->actions('story', $ids) as $id => $actions) $details[$id]['actions'] = $actions;
+        foreach ($this->actions('story', $ids, $evidenceOnly) as $id => $actions) $details[$id]['actions'] = $actions;
         return ['details' => array_values($details)];
     }
 
@@ -334,12 +334,13 @@ trait BztQueryStories
         }
     }
 
-    private function actions(string $kind, string $ids): array
+    private function actions(string $kind, string $ids, bool $evidenceOnly = false): array
     {
         $task = $kind === 'task';
         $types = $task ? "'task'" : "'story','requirement','epic'";
+        $filter = $evidenceOnly && !$task ? " AND LOWER(action) IN ('commented','activated')" : '';
         $actions = $this->rows('SELECT id,objectID,actor,LOWER(action) action,date,comment FROM ' . TABLE_ACTION .
-            " WHERE objectType IN ($types) AND objectID IN ($ids) AND vision='rnd' ORDER BY id");
+            " WHERE objectType IN ($types) AND objectID IN ($ids) AND vision='rnd'$filter ORDER BY id");
         $history = $task ? $this->rows('SELECT h.action,h.field,h.old,h.new FROM ' . TABLE_HISTORY . ' h JOIN ' .
             TABLE_ACTION . " a ON a.id=h.action WHERE a.objectType='task' AND h.field='deadline'
                 AND a.objectID IN ($ids) AND a.vision='rnd' ORDER BY h.id") : [];
