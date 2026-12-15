@@ -640,6 +640,72 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       expect(allTools.query_stories.input.safeParse(input).success).toBe(true);
   });
 
+  it("集中台账先展示已核实的首批，允许翻页并可单独核对全量", async () => {
+    const slice = result({
+      items: [story],
+      countsByProgress: {},
+      hasMore: true,
+    });
+    const call = vi.fn<Call>().mockResolvedValue({ ...slice, truncated: true });
+    const root = new ElementStub("main");
+    await renderStories(
+      root,
+      { ...context(call, ["query_stories"]), serverMode: true },
+      { tab: "all-stories" },
+    );
+    expect(call).toHaveBeenNthCalledWith(1, "query_stories", {
+      status: ["all"],
+      page: 1,
+      limit: 6,
+      pageOnly: true,
+    });
+    expect(call).toHaveBeenNthCalledWith(2, "query_stories", {
+      status: ["all"],
+      page: 1,
+      limit: 20,
+      pageOnly: true,
+    });
+    expect(root.textContent).not.toContain("当前只显示部分结果");
+    expect(root.textContent).not.toContain("共 1 条");
+    await button(root, "下一页").emit("click");
+    expect(call).toHaveBeenLastCalledWith("query_stories", {
+      status: ["all"],
+      page: 2,
+      limit: 20,
+      pageOnly: true,
+    });
+    await button(root, "核对全部").emit("click");
+    expect(call).toHaveBeenLastCalledWith("query_stories", {
+      status: ["all"],
+      page: 2,
+      limit: 20,
+    });
+  });
+  it("CR-021 补齐本页期间可查看首批，后续拒绝访问则立即移除旧行", async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValueOnce(
+        result({ items: [story], hasMore: true, countsByProgress: {} }),
+      )
+      .mockReturnValueOnce(pending.promise);
+    const root = new ElementStub("main");
+    const loading = renderStories(
+      root,
+      { ...context(call, ["query_stories"]), serverMode: true },
+      { tab: "all-stories" },
+    );
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(root.textContent).toContain(story.title);
+    expect(root.textContent).toContain("正在核对本页其余需求");
+    pending.reject(
+      Object.assign(new Error("已撤权"), { code: "PERMISSION_DENIED" }),
+    );
+    await loading;
+    expect(root.textContent).not.toContain(story.title);
+    expect(root.textContent).toContain("当前范围内没有可显示的需求");
+  });
+
   it("台账折叠同类缺口，标记当前受影响的需求", async () => {
     const call = vi.fn<Call>().mockResolvedValue({
       ...result({ items: [story], countsByProgress: {} }, true),
