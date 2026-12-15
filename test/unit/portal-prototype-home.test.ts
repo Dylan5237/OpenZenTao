@@ -2188,7 +2188,7 @@ describe("Neon 首屏", () => {
       },
     });
     expect(call).toHaveBeenCalledWith("get_my_work", {
-      homeView: "full",
+      homeView: "agenda",
       markSeen: false,
     });
     shows(root, task.name, "范围未核实");

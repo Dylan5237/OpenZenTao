@@ -1,3 +1,4 @@
+import { currentReadSignal } from "../core/read-cache.ts";
 import { z } from "zod";
 import { listProductBugs } from "../api/bug.ts";
 import type { ZentaoReadClient } from "../api/client.ts";
@@ -415,9 +416,11 @@ class TrackingRead {
     load: () => T | Promise<T>,
     missingIsEmpty = false,
   ) {
+    currentReadSignal()?.throwIfAborted();
     try {
       return await load();
     } catch (error) {
+      currentReadSignal()?.throwIfAborted();
       if (!(error instanceof BztError) || error.code === "AMBIGUOUS_ENTITY")
         throw error;
       // O-11：授权拒绝后对象缓存可能仍含拒绝前的数据，先清理再记缺口。
@@ -2386,11 +2389,13 @@ export class TrackingService {
         if (task.story && !state.tasks.get(task.id)?.product)
           detailIds.add(task.story.id);
     const storyProducts = new Map<number, number>();
-    await Promise.all(
-      [...detailIds].map(async (id) => {
+    await mapWithConcurrency(
+      [...detailIds],
+      detailReadConcurrency,
+      async (id) => {
         const detail = await state.detail(id);
         if (detail) storyProducts.set(id, detail.product);
-      }),
+      },
     );
     const inProduct = (task: WorkTask) => {
       if (!productId) return true;
@@ -2456,10 +2461,13 @@ export class TrackingService {
     const firstPage =
       input.homeView === "tasks" || input.homeView === "priorities";
     const whole = input.homeView === "full";
+    const agenda = input.homeView === "agenda";
     const {
-      groups = firstPage
-        ? (["action", "new"] as const)
-        : myWorkGroupSchema.options,
+      groups = agenda
+        ? (["action", "new", "can_start"] as const)
+        : firstPage
+          ? (["action", "new"] as const)
+          : myWorkGroupSchema.options,
       horizonDays,
       since = "last_seen",
       markSeen = true,
@@ -2545,7 +2553,7 @@ export class TrackingService {
     let assigned:
       Awaited<ReturnType<TrackingRead["assignedTasks"]>> | undefined;
     const probeAssigned = () =>
-      state.assignedTasks(!tasksOnly).catch((error: unknown) => {
+      state.assignedTasks(!tasksOnly && !agenda).catch((error: unknown) => {
         // 禅道未授予 my.work、版本不提供该接口或读取失败时，回到逐执行扫描。
         if (error instanceof BztError) return undefined;
         throw error;
@@ -2558,6 +2566,7 @@ export class TrackingService {
       // 任务表而改变后续证据。只有清单完整时才能确认没有可用任务。
       if (
         tasksOnly ||
+        agenda ||
         (found?.usable === 0 && !found.truncated && !found.unverified)
       )
         assigned = found;
@@ -2576,10 +2585,10 @@ export class TrackingService {
       await Promise.all([
         fastTasks ? [assigned] : needsTasks ? state.allTasks(range) : [],
         // 游标不能越过来源列表的观察时间。
-        fastStories || preview
+        agenda || fastStories || preview
           ? []
           : state.stories(undefined, "story", selected.has("new") && markSeen),
-        selected.has("action") && !preview
+        selected.has("action") && !preview && !agenda
           ? state.page("myWork:reviewBy", () =>
               listMyWork(client, { mode: "story", browseType: "reviewBy" }),
             )
@@ -2791,7 +2800,9 @@ export class TrackingService {
         story: await state.detail(id, expectedStories.get(id)),
       })),
       // 指派清单跳过产品扫描，只补原生名称字典。
-      fastStories && candidates.size > 0 ? state.products() : undefined,
+      (fastStories || agenda) && candidates.size > 0
+        ? state.products()
+        : undefined,
     ]);
     const eligible = [];
     for (const { id, story } of details) {
@@ -2871,7 +2882,19 @@ export class TrackingService {
     await state.loadRelatedTasks(
       eligible.flatMap((row) => (row.story ? [row.story] : [])),
     );
-    for (const row of eligible) {
+    // CR-022 先有界并发取证，再按原顺序组装各组。
+    const evidenceRows = await mapWithConcurrency(
+      eligible,
+      detailReadConcurrency,
+      async (row) =>
+        row.story
+          ? {
+              ...row,
+              evidence: await storyEvidence(state, row.story, row.people),
+            }
+          : row,
+    );
+    for (const row of evidenceRows) {
       if (!row.story) {
         data.new.push(row.unverified);
         continue;
@@ -2889,7 +2912,7 @@ export class TrackingService {
         fresh,
       } = row;
       const { roles } = people;
-      const evidence = await storyEvidence(state, story, people);
+      const evidence = row.evidence;
       const { item } = evidence;
       if (fresh || freshAssignedIds.has(id))
         data.new.push({
@@ -3096,6 +3119,11 @@ export class TrackingService {
           row.openedDate == null ||
           activeStoryMonth(row, portalMonth, this.options.config.timezone)) &&
         (!category || row.category === category) &&
+        // docs/04 草稿和评审中不会进入交接、接收或验收。保留无法判断的候选。
+        (!progress?.length ||
+          progress.includes("未就绪") ||
+          progress.includes("无法判断") ||
+          (row.status !== "draft" && row.status !== "reviewing")) &&
         (!scope.module ||
           row.module == null ||
           row.module === scope.module.id) &&

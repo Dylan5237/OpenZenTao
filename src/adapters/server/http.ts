@@ -1,3 +1,4 @@
+import { withReadSignal } from "../../services/read-concurrency.ts";
 import { readFile } from "node:fs/promises";
 import {
   createServer,
@@ -252,6 +253,7 @@ export async function startServer(options: StartServerOptions) {
     const adminGet =
       adminAction === "state" ||
       adminAction === "catalog" ||
+      adminAction === "catalog-basic" ||
       adminAction === "bugs" ||
       adminAction === "directory";
     if (req.method === "GET" && path === "/healthz") {
@@ -611,16 +613,35 @@ export async function startServer(options: StartServerOptions) {
       return failure(res, 400, "INVALID_INPUT", "表单参数不合法。");
     }
     try {
-      return reply(
-        res,
-        200,
-        await runtime.invokeTool(
-          sessionId,
-          fields.data,
-          agent ? "agent" : "portal",
-        ),
-      );
+      const invoke = () =>
+        runtime.invokeTool(sessionId, fields.data, agent ? "agent" : "portal");
+      if (
+        ![
+          "resolve_context",
+          "get_my_work",
+          "query_stories",
+          "get_story_progress",
+          "get_team_work",
+          "get_member_schedule",
+          "get_plan_progress",
+          "get_monthly_dev_queue",
+          "scan_workflow_risks",
+        ].includes(fields.data.tool)
+      )
+        return reply(res, 200, await invoke());
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      res.once("close", stop);
+      if (res.destroyed) stop();
+      try {
+        const result = await withReadSignal(controller.signal, invoke);
+        if (!res.destroyed) return reply(res, 200, result);
+        return;
+      } finally {
+        res.off("close", stop);
+      }
     } catch (error) {
+      if (res.destroyed) return;
       // 不在工具请求上清 Cookie：旧请求可能在新标签页重新登录后才返回 401，
       // 它对同名 Cookie 的 Max-Age=0 会覆盖浏览器里刚签发的新会话。
       return businessError(res, runtime.projectError(error, true));

@@ -465,7 +465,8 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
                 receiver: { account: "rm", realname: "研发主管" },
               },
             ],
-            total: 1,
+            hasMore: true,
+            countsByProgress: {},
           },
           true,
         ),
@@ -477,11 +478,12 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       "handoff_story",
     ]);
     const root = new ElementStub("main");
-    await dailyPages.renderCoordination(root, ctx);
+    await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
     expect(call).toHaveBeenCalledWith(
       "query_stories",
       expect.objectContaining({
         status: ["unclosed"],
+        pageOnly: true,
         progress: expect.arrayContaining([
           "待接收",
           "待评审",
@@ -492,6 +494,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     );
     expect(root.textContent).toContain("读取超时");
     expect(root.textContent).toContain("研发主管");
+    expect(button(root, "下一页")).toMatchObject({ disabled: false });
     await button(root, "核对移交").emit("click");
     expect(ctx.openStory).toHaveBeenCalledWith(72);
     await button(root, "研发接收").emit("click");

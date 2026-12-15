@@ -201,6 +201,20 @@ it("AC-53 研发完成后提示测试缺口，超过阈值升级为滞留并注�
   ).toMatch(/滞留.*已确认配置.*0/u);
 });
 
+it("CR-022 单查 R04 不读取已激活需求详情", async () => {
+  const draft = { ...story, id: 32, status: "draft" };
+  const { service, fetch } = setup({
+    "/api.php/v1/products/29/stories": { stories: [story, draft] },
+    "/api.php/v1/stories/32": draft,
+  });
+  const result = await service.scanWorkflowRisks({ scope: {}, rules: ["R04"] });
+  expect(result.data.hits.map((h) => h.rule)).toEqual(["R04"]);
+  expect(
+    fetch.mock.calls.some(([url]) =>
+      String(url).includes("/stories/" + story.id),
+    ),
+  ).toBe(false);
+});
 it("AC-69 默认执行 P1 规则，分组并按产品、团队、模块、月份和本人过滤", async () => {
   const draft = { ...story, id: 32, status: "draft", spec: "正文不可回传" };
   const active = {

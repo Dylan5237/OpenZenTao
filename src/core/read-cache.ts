@@ -17,3 +17,14 @@ export function currentReadScope(): number | null {
   const current = scope.getStore();
   return current === undefined ? 0 : current;
 }
+
+const readSignal = new AsyncLocalStorage<AbortSignal>();
+export function withReadSignal<T>(
+  signal: AbortSignal,
+  run: () => Promise<T>,
+): Promise<T> {
+  return readSignal.run(signal, run);
+}
+export function currentReadSignal() {
+  return readSignal.getStore();
+}
