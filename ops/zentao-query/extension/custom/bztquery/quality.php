@@ -94,7 +94,7 @@ trait BztQueryQuality
                 'module' => (int)($row['module'] ?? 0),
                 'story' => (int)($row['story'] ?? 0),
                 'task' => (int)($row['task'] ?? 0),
-                'title' => (string)($row['title'] ?? ''),
+                'title' => $personal ? (string)($row['title'] ?? '') : htmlspecialchars_decode((string)($row['title'] ?? ''), ENT_QUOTES),
                 'status' => (string)($row['status'] ?? ''),
                 'severity' => (int)($row['severity'] ?? 0),
                 'pri' => (int)($row['pri'] ?? 0),

@@ -197,7 +197,9 @@ export async function databaseProjection(
         rows.filter(
           (r) =>
             r.type === type &&
-            ((query.browseType ?? query.status) === "all" ||
+            ((type === "requirement"
+              ? query.browseType !== "unclosed"
+              : query.status === "all") ||
               r.status !== "closed"),
         ),
       );
@@ -215,7 +217,10 @@ export async function databaseProjection(
         base.version !== detail.version
       )
         mismatch();
-      if (path.endsWith("{id}")) return nativeV1(story);
+      if (path.endsWith("{id}")) {
+        if (Array.isArray(story.tasks)) story.tasks = story.tasks.map(nativeV1);
+        return nativeV1(story);
+      }
       return {
         story,
         actions: story.actions,
@@ -228,22 +233,47 @@ export async function databaseProjection(
       const scopeIncomplete =
         data.by("incomplete", "execution", id()).length > 0;
       const rows = await scoped("tasks", "tasks", "execution");
-      const result = paged(
-        "tasks",
-        rows.filter((r) => {
-          switch (query.status) {
-            case "all":
-              return true;
-            case "undone":
-              return r.status !== "done" && r.status !== "closed";
-            case "delayed":
-              return r.delayed === true;
-            default:
-              return query.status === r.status;
-          }
-        }),
-      );
-      return { ...result, scopeIncomplete };
+      const selected = rows.filter((r) => {
+        // 22.6 先按库内状态分页，随后 processTask 才标出待确认的需求变更。
+        const status = r.filterStatus ?? r.status;
+        switch (query.status) {
+          case "all":
+            return true;
+          case "undone":
+            return status !== "done" && status !== "closed";
+          case "delayed":
+            return r.delayed === true;
+          default:
+            return query.status === status;
+        }
+      });
+      const slice = selected.slice(offset, offset + limit);
+      const current = new Set(slice.map((r) => Number(r.id)));
+      const tasks = slice.map((row) => {
+        const task = nativeV1(row);
+        const parent = Number(row.parent);
+        const prefix =
+          parent > 0 && !current.has(parent)
+            ? data.by("tasks", "id", parent)[0]
+            : undefined;
+        const name = task.executionName ?? task.name;
+        if (
+          !prefix &&
+          task.executionName === undefined &&
+          task.executionAssignedTo === undefined
+        )
+          return task;
+        return {
+          ...task,
+          name: prefix
+            ? `${prefix.executionName ?? prefix.name} / ${name}`
+            : name,
+          ...(task.executionAssignedTo !== undefined && {
+            assignedTo: task.executionAssignedTo,
+          }),
+        };
+      });
+      return { tasks, page, limit, total: selected.length, scopeIncomplete };
     }
     case "/api.php/v1/tasks/{id}":
     case "/api.php/v2/task/view": {

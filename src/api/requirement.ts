@@ -8,7 +8,7 @@ import { pageSchema } from "./internal/read-page.ts";
 export async function listProductRequirements(
   client: ZentaoReadClient,
   productId: number,
-  status: "all" | "unclosed" = "unclosed",
+  status?: "all" | "unclosed",
 ): Promise<{ items: Story[]; truncated: boolean }> {
   const { http, timezone } = getReadClient(client);
   const result = await paginate(
@@ -18,7 +18,7 @@ export async function listProductRequirements(
       query: {
         productID: productId,
         storyType: "requirement",
-        ...(status === "all" && { browseType: "all" }),
+        ...(status && { browseType: status }),
       },
       objectId: productId,
       schemaFields: ["stories", "total", "pager"],
@@ -27,6 +27,9 @@ export async function listProductRequirements(
       mode: "v2",
       pageSize: 100,
       schema: pageSchema("stories", storyDtoFor(timezone)),
+      // 06 Q3，appendChildren 附带的研发需求不占用户需求的分页名额。
+      countItems: (items) =>
+        items.filter((item) => item.type === "requirement").length,
     },
   );
 

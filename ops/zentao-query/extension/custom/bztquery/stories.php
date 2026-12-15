@@ -79,22 +79,29 @@ trait BztQueryStories
         }
         $rows = $this->storyRows();
         foreach ($rows as &$row) {
-            if ($row['type'] === 'story') $this->addUtcTimes($row, ['openedDate','assignedDate','reviewedDate','lastEditedDate','closedDate']);
+            if ($row['type'] !== 'story') continue;
+            $row['title'] = htmlspecialchars_decode($row['title'], ENT_QUOTES);
+            $this->addUtcTimes($row, ['openedDate','assignedDate','reviewedDate','lastEditedDate','closedDate']);
         }
         unset($row);
         $this->addV1Accounts($rows);
         return ['stories' => $rows, 'types' => $types];
     }
 
-    // 22.6 entries-stories/story 均对同一个 format 串执行 openedBy/assignedTo/reviewedBy/
-    // lastEditedBy/closedBy:user。原版先 trim 两端逗号，再按整串账号表查找；多账号
-    // reviewedBy 不是 userList，查不到即 null。仅 SELECT account 核实出现过的值。
-    private function addV1Accounts(array &$rows): void
+    // 22.6 entry::formatFields 的 :user 先 trim 两端逗号，再以整串查账号。
+    // 字段取自对应的 v1 入口，不将 v1 的空值覆盖到 v2 个人工作或项目 Bug。
+    private function addV1Accounts(array &$rows, string $kind = 'story'): void
     {
-        $fields = ['openedBy', 'assignedTo', 'reviewedBy', 'lastEditedBy', 'closedBy'];
+        $fields = match ($kind) {
+            'story'     => ['openedBy', 'assignedTo', 'reviewedBy', 'lastEditedBy', 'closedBy'],
+            'task'      => ['openedBy', 'assignedTo', 'finishedBy'],
+            'storyTask' => ['assignedTo'],
+            'bug'       => ['openedBy', 'assignedTo'],
+            'bugDetail' => ['resolvedBy', 'closedBy'],
+        };
         $candidates = [];
         foreach ($rows as $row) {
-            if ($row['type'] !== 'story') continue;
+            if ($kind === 'story' && $row['type'] !== 'story') continue;
             foreach ($fields as $field) {
                 $value = trim((string)($row[$field] ?? ''), ',');
                 if ($value === '' || $value === '0') continue;
@@ -110,13 +117,23 @@ trait BztQueryStories
             }
         }
         foreach ($rows as &$row) {
-            if ($row['type'] !== 'story') continue;
+            if ($kind === 'story' && $row['type'] !== 'story') continue;
             $projected = [];
             foreach ($fields as $field) {
                 $value = trim((string)($row[$field] ?? ''), ',');
                 $projected[$field] = $value !== '' && $value !== '0' && isset($found[$value]) ? $value : null;
             }
-            $row['v1Accounts'] = $projected;
+            if ($kind === 'bug' || $kind === 'bugDetail') {
+                $row = array_replace($row, $projected);
+            } else {
+                // 同一批任务可供 v1 和 v2 使用，只传发生转换的覆盖项。
+                if ($kind !== 'story') {
+                    foreach ($fields as $field) {
+                        if (($row[$field] ?? null) === $projected[$field]) unset($projected[$field]);
+                    }
+                }
+                if ($projected) $row['v1Accounts'] = $projected;
+            }
         }
         unset($row);
     }
@@ -307,6 +324,7 @@ trait BztQueryStories
             e.project owner,e.deleted executionDeleted
             FROM ' . TABLE_TASK . ' t LEFT JOIN ' . TABLE_PROJECT . " e ON e.id=t.execution
             WHERE t.story IN ($ids) AND t.deleted='0' AND t.isTpl='0' AND t.vision='rnd' ORDER BY t.id DESC");
+        $visibleTasks = [];
         foreach ($tasks as $task) {
             $owner = $task['story'];
             if (!isset($sprints[$task['execution']]) || (int)$task['project'] !== (int)($task['owner'] ?? 0)
@@ -316,7 +334,14 @@ trait BztQueryStories
                 $details[$owner]['unverifiedExecutions'] = true;
                 continue;
             }
-            unset($task['story'], $task['owner'], $task['executionDeleted'], $task['deleted']);
+            unset($task['owner'], $task['executionDeleted'], $task['deleted']);
+            $visibleTasks[] = $task;
+        }
+        unset($tasks);
+        $this->addV1Accounts($visibleTasks, 'storyTask');
+        foreach ($visibleTasks as $task) {
+            $owner = $task['story'];
+            unset($task['story']);
             $details[$owner]['tasks'][] = $task;
         }
         $bugs = $this->rows('SELECT id,product,story,project,execution,title,status,severity FROM ' . TABLE_BUG .

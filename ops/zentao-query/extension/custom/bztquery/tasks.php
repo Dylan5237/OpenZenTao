@@ -19,7 +19,8 @@ trait BztQueryTasks
             t.status,t.pri,t.assignedTo,t.openedBy,t.finishedBy,t.closedReason,t.estStarted,t.deadline,t.estimate,
             t.consumed,t.left,t.openedDate,t.assignedDate,t.realStarted,t.finishedDate,t.closedDate,t.lastEditedDate,t.deleted,
             e.project owner,e.status executionStatus,p.status projectStatus,s.product,s.type storyType,s.title storyTitle,
-            s.deleted storyDeleted,s.vision storyVision,m.root moduleProduct,mp.deleted moduleProductDeleted
+            s.deleted storyDeleted,s.vision storyVision,m.root moduleProduct,mp.deleted moduleProductDeleted,
+            t.storyVersion,s.status storyStatus,s.version latestStoryVersion
             FROM ' . TABLE_TASK . ' t JOIN ' . TABLE_PROJECT . ' e ON e.id=t.execution
             JOIN ' . TABLE_PROJECT . ' p ON p.id=e.project LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story
             LEFT JOIN ' . TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
@@ -29,6 +30,20 @@ trait BztQueryTasks
         $tasks = [];
         $incomplete = [];
         $today = date('Y-m-d');
+        // 原版 processTasks 使用本人的步骤确认版本，执行列表另按步骤状态显示本人指派。
+        // 一次取齐当前成员的步骤，不在每条任务上重复加载成员表。
+        $steps = $versions = [];
+        $ids = [];
+        foreach ($rows as $task) {
+            if ($personal || !empty($task['mode']) || !empty($task['storyStatus'])) $ids[] = (int)$task['id'];
+        }
+        if ($ids) {
+            foreach ($this->rows('SELECT task,status,storyVersion FROM ' . TABLE_TASKTEAM . ' WHERE account=? AND task IN (' .
+                $this->ids($ids) . ') ORDER BY `order`,id', [$this->account]) as $step) {
+                $steps[$step['task']][$step['status']] = true;
+                $versions[$step['task']] = $step['storyVersion'] ?? null;
+            }
+        }
         foreach ($rows as $row) {
             $project = (int)$row['project'];
             $execution = (int)$row['execution'];
@@ -47,7 +62,9 @@ trait BztQueryTasks
                 $incomplete[$execution] = ['execution' => $execution];
                 continue;
             }
-            if (!$hasStory || $row['storyDeleted'] || !$this->storyAllowed((string)$row['storyType'])) unset($row['storyTitle']);
+            if (!empty($this->collection)) unset($row['storyTitle']);
+            elseif (!$hasStory) $row['storyTitle'] = '';
+            elseif ($row['storyDeleted'] || !$this->storyAllowed((string)$row['storyType'])) unset($row['storyTitle']);
             // 原生执行保留独立任务。模块的根产品已删除时，仅保留本人可读的任务并标明归属缺口。
             if (!$hasStory && $row['moduleProduct'] && !empty($row['moduleProductDeleted']) && empty($this->collection)) {
                 $incomplete[$execution] = ['execution' => $execution];
@@ -60,14 +77,30 @@ trait BztQueryTasks
                 }
                 $row['product'] = (int)$row['moduleProduct'];
             }
+            // task::processTask 用 isZeroDate 排除历史占位日期，真实起止时间不能推断。
+            foreach (['assignedDate','finishedDate','closedDate','lastEditedDate','deadline','openedDate','realStarted','estStarted'] as $field) {
+                if (isset($row[$field]) && substr((string)$row[$field], 0, 4) <= '1970') $row[$field] = null;
+            }
+            $row['name'] = htmlspecialchars_decode((string)$row['name'], ENT_QUOTES);
             if ($personal) $row['suspended'] = $row['executionStatus'] === 'suspended' && $row['projectStatus'] === 'suspended';
             $row['delayed'] = in_array($row['status'], ['wait', 'doing'], true)
                 && $row['deadline'] > '1970-01-01' && $row['deadline'] < $today;
+            $version = $versions[$row['id']] ?? $row['storyVersion'] ?? 0;
+            if (($row['storyStatus'] ?? '') === 'active' && !in_array($row['status'], ['cancel','closed'], true)
+                && (int)$row['latestStoryVersion'] > (int)$version) {
+                if (!$personal) $row['filterStatus'] = $row['status'];
+                $row['status'] = 'changed';
+            }
+            if (!$personal && $row['mode'] === 'multi' && !in_array($row['status'], ['done','closed','cancel'], true)) {
+                $pending = array_diff(array_keys($steps[$row['id']] ?? []), ['done']);
+                $row['executionAssignedTo'] = $pending ? $this->account : null;
+            }
+            unset($row['storyVersion'], $row['storyStatus'], $row['latestStoryVersion']);
             unset($row['owner'], $row['executionStatus'], $row['projectStatus'], $row['storyType'], $row['storyVision'],
                 $row['storyDeleted'], $row['moduleProduct'], $row['moduleProductDeleted']);
             $tasks[$row['id']] = $row;
         }
-        return [$tasks, array_values($incomplete)];
+        return [$tasks, array_values($incomplete), $steps];
     }
 
     private function taskTeams(string $ids): array
@@ -85,11 +118,15 @@ trait BztQueryTasks
     private function taskList(bool $family = false): array
     {
         [$rows, $incomplete] = $this->taskRows();
+        $this->addV1Accounts($rows, 'task');
         $teams = $family ? $this->taskTeams($this->ids(array_keys($rows))) : [];
         $gaps = [];
         foreach ($incomplete as $gap) $gaps[(int)$gap['execution']] = ['execution' => (int)$gap['execution']];
         foreach ($rows as &$row) {
             $this->addUtcTimes($row, ['openedDate','assignedDate','realStarted','finishedDate','closedDate','lastEditedDate']);
+            // execution::task 额外解码一次任务名，不覆盖详情里的名称。
+            $name = htmlspecialchars_decode($row['name'], ENT_QUOTES);
+            if ($name !== $row['name']) $row['executionName'] = $name;
             if ($family) $row['team'] = $teams[$row['id']] ?? [];
             $parent = (int)$row['parent'];
             if ($parent && !isset($rows[$parent])) {
@@ -128,7 +165,7 @@ trait BztQueryTasks
         $gaps = [];
         $taskGap = false;
         if ($this->can('task', 'view')) {
-            [$tasks, $incomplete] = $this->taskRows(true);
+            [$tasks, $incomplete, $mine] = $this->taskRows(true);
             $parentIds = [];
             foreach ($tasks as $task) {
                 $parent = (int)$task['parent'];
@@ -136,10 +173,6 @@ trait BztQueryTasks
             }
             $parents = [];
             if ($parentIds) [$parents] = $this->taskRows(false, array_values($parentIds));
-            $mine = [];
-            foreach ($this->rows('SELECT task,status FROM ' . TABLE_TASKTEAM . ' WHERE account=? ORDER BY id', [$account]) as $step) {
-                $mine[$step['task']][$step['status']] = true;
-            }
             $assigned = $opened = $finished = [];
             foreach ($tasks as $task) {
                 $parent = (int)$task['parent'];

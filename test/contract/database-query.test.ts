@@ -473,7 +473,7 @@ it("CR-025 执行 v2 默认只含未完结，v1 核对已关闭执行，不能�
     (await listExecutionsIncludingClosed(client)).items.map((r) => r.id),
   ).toEqual([81, 82, 83]);
 });
-it("CR-025 原生用户需求缺省未关闭，台账显式全量时保留已关闭与可见祖先链", async () => {
+it("CR-025 原生用户需求缺省全量，显式筛选未关闭，保留已关闭与可见祖先链", async () => {
   const { client } = setup((p, d) => {
     seed(p, d);
     if (p === "stories")
@@ -493,6 +493,11 @@ it("CR-025 原生用户需求缺省未关闭，台账显式全量时保留已关
   });
   expect(
     (await listProductRequirements(client, 29)).items.map((r) => r.id),
+  ).toEqual([15, 9]);
+  expect(
+    (await listProductRequirements(client, 29, "unclosed")).items.map(
+      (r) => r.id,
+    ),
   ).toEqual([15]);
   expect(
     (await listProductRequirements(client, 29, "all")).items[1],
@@ -778,6 +783,125 @@ it("CR-025 合批后单项无权不隐去其他结果，缺键和修订变更仍
       await listExecutionTasks(client, 81).catch(() => {});
     }),
   ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+});
+
+it("CR-025 当前页之外的可见父任务补名称，详情及同页任务不附加前缀", async () => {
+  const { client } = setup((part, d) => {
+    seed(part, d);
+    if (part === "tasks")
+      (d.payload as Record<string, unknown>).tasks = [
+        {
+          ...task,
+          name: "child",
+          executionName: "子任务",
+          parent: 71,
+          status: "wait",
+        },
+        { ...task, name: "父任务", id: 71, isParent: true, status: "done" },
+      ];
+  });
+  await withDatabaseQuery(async () => {
+    expect(
+      (await listExecutionTasks(client, 81, "wait")).items[0]?.name,
+    ).toEqual("父任务 / 子任务");
+    expect((await listExecutionTasks(client, 81)).items[0]?.name).toEqual(
+      "子任务",
+    );
+    expect((await getTaskDetail(client, 70)).name).toEqual("child");
+  });
+});
+
+it("CR-025 执行列表按变更前状态筛选、按当前成员显示指派，详情保持原生指派", async () => {
+  const { client } = setup((part, d) => {
+    seed(part, d);
+    if (part === "tasks")
+      (d.payload as Record<string, unknown>).tasks = [
+        {
+          ...task,
+          mode: "multi",
+          assignedTo: "original",
+          executionAssignedTo: "reader",
+          filterStatus: "wait",
+          status: "changed",
+        },
+        {
+          ...task,
+          id: 71,
+          mode: "multi",
+          assignedTo: "other",
+          executionAssignedTo: null,
+          filterStatus: "done",
+          status: "changed",
+        },
+      ];
+  });
+  await withDatabaseQuery(async () => {
+    expect((await listExecutionTasks(client, 81, "wait")).items).toMatchObject([
+      { id: 70, status: "changed", assignedTo: "reader" },
+    ]);
+    expect(
+      (await listExecutionTasks(client, 81, "undone")).items.map((i) => i.id),
+    ).toEqual([70]);
+    expect((await listExecutionTasks(client, 81)).items[1]).toMatchObject({
+      assignedTo: null,
+    });
+    expect(await getTaskDetail(client, 70)).toMatchObject({
+      id: 70,
+      assignedTo: "original",
+      status: "changed",
+    });
+  });
+});
+
+it("CR-025 任务的 v1 单账号仅替换已核实字段，个人工作保留原值", async () => {
+  const { client } = setup((part, d) => {
+    seed(part, d);
+    const t = {
+      ...task,
+      assignedTo: "closed",
+      openedBy: ",dev",
+      finishedBy: "dev,po",
+      v1Accounts: {
+        assignedTo: null,
+        openedBy: "dev",
+        finishedBy: null,
+        execution: 723,
+        story: 91,
+      },
+    };
+    const data = d.payload as Record<string, unknown>;
+    if (part === "tasks") data.tasks = [t];
+    if (part === "mine") data.task_assignedTo = [t];
+    if (part === "details")
+      data.details = [
+        {
+          ...(data.details as object[])[0],
+          tasks: [{ ...t, v1Accounts: { assignedTo: null, id: 651 } }],
+        },
+      ];
+  });
+  await withDatabaseQuery(async () => {
+    const expected = {
+      id: 70,
+      execution: 81,
+      story: 15,
+      assignedTo: null,
+      openedBy: "dev",
+      finishedBy: null,
+    };
+    expect((await listExecutionTasks(client, 81)).items[0]).toMatchObject(
+      expected,
+    );
+    expect(await getTaskDetail(client, 70)).toMatchObject(expected);
+    expect((await getStoryDetail(client, 15)).tasks?.[0]).toMatchObject({
+      id: 70,
+      assignedTo: null,
+    });
+    expect(
+      (await listMyWork(client, { mode: "task", browseType: "assignedTo" }))
+        .items[0],
+    ).toMatchObject({ assignedTo: "closed" });
+  });
 });
 
 it("CR-025 v1 需求使用原生用户字段映射，v2 与个人工作保留本身的账号口径", async () => {

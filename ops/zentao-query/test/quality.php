@@ -1293,6 +1293,15 @@ qualityTest('project API status matches 22.6 while lifecycle and product keep th
     qualitySame([], array_column($h->readBugs()['bugs'], 'projectStatus'));
 });
 
+qualityTest('v1 bug title decodes native special characters', function (): void {
+    $h = new QualityHarness(['products'=>[11],'projects'=>[21],'sprints'=>[31]],
+        ['bug.browse'=>true,'bug.view'=>true],
+        qualityRowsResponder(['bugs'=>[qualityBugRow(['title'=>'A &amp; B'])]]));
+    $data=$h->readBugs();
+    qualitySame('A & B', $data['bugs'][0]['title']);
+    qualitySame('A & B', $data['details'][0]['title']);
+});
+
 if ($GLOBALS['quality_failed_count'] > 0) {
     echo "FAILED {$GLOBALS['quality_failed_count']} of {$GLOBALS['quality_test_count']} tests\n";
     exit(1);

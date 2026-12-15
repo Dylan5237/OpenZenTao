@@ -36,6 +36,10 @@ const task = row(
   "id project execution module story parent isParent name desc type mode status pri assignedTo openedBy finishedBy closedReason estStarted deadline estimate consumed left openedDate assignedDate realStarted finishedDate closedDate lastEditedDate deleted product storyTitle delayed unverifiedParent",
   {
     team: taskTeam,
+    v1Accounts: row("openedBy assignedTo finishedBy").optional(),
+    filterStatus: z.string().optional(),
+    executionAssignedTo: z.string().nullish(),
+    executionName: z.string().optional(),
     utc: row(
       "openedDate assignedDate realStarted finishedDate closedDate lastEditedDate",
     ).optional(),
@@ -56,7 +60,11 @@ const ref = row("id title type status");
 const detail = row(
   "id type product version parent spec verify moduleTitle unverifiedSpec unverifiedRelations unverifiedExecutions",
   {
-    tasks: list(row("id execution project name type status assignedTo")),
+    tasks: list(
+      row("id execution project name type status assignedTo", {
+        v1Accounts: row("assignedTo").optional(),
+      }),
+    ),
     executions: list(row("id name type project status")),
     bugs: list(row("id title status severity")),
     actions: list(action),

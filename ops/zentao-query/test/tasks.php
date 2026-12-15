@@ -1,4 +1,5 @@
 <?php
+if (!defined('TABLE_USER')) define('TABLE_USER', 'zt_user');
 if (!defined('TABLE_BUG')) define('TABLE_BUG', 'zt_bug');
 if (!defined('TABLE_BUILD')) define('TABLE_BUILD', 'zt_build');
 if (!defined('TABLE_RELEASE')) define('TABLE_RELEASE', 'zt_release');
@@ -92,6 +93,12 @@ final class TasksHarness
     public function readMine(): array
     {
         return $this->mine();
+    }
+
+    public function usersFor(array $rows, string $projection): array
+    {
+        $this->addV1Accounts($rows, $projection);
+        return $rows;
     }
 
     public function readFamily(): array { return $this->taskList(true); }
@@ -257,8 +264,9 @@ function tasksStoryRow(array $overrides = []): array
 function tasksResponder(array $tables): callable
 {
     return static function (string $sql, array $params) use ($tables): array {
+        if (str_starts_with($sql, 'SELECT account FROM ' . TABLE_USER)) return $tables['users'] ?? [];
         if (str_contains($sql, 'SELECT task,account,estimate')) return $tables['members'] ?? [];
-        if (str_contains($sql, 'SELECT task,status FROM ' . TABLE_TASKTEAM)) return $tables['team'] ?? [];
+        if (str_contains($sql, 'SELECT task,status,storyVersion FROM ' . TABLE_TASKTEAM)) return $tables['team'] ?? [];
         if (str_contains($sql, 'SELECT DISTINCT r.story FROM ' . TABLE_STORYREVIEW)) return $tables['reviews'] ?? [];
         if (str_contains($sql, 'SELECT b.status, b.assignedTo, b.openedBy FROM ')) return $tables['bugProbe'] ?? [];
         if (str_contains($sql, 'FROM ' . TABLE_BUILD)) return $tables['builds'] ?? [];
@@ -327,7 +335,7 @@ tasksTest('family batch returns visible team steps without requiring task action
     $result = $h->readFamily();
     tasksSame([['account'=>'reader','status'=>'doing']], $result['tasks'][0]['team'] ?? null);
     tasksSame([], $result['tasks'][1]['team']);
-    tasksSame(2, count($h->executedSql));
+    tasksSame(3, count($h->executedSql)); // tasks, v1 account lookup, team members
     tasksTrue(!str_contains(implode(' ', $h->executedSql), 'zt_action'), 'no historical actions in the family query');
 });
 
@@ -363,7 +371,7 @@ tasksTest('taskList keeps independent tasks and multi-product visibility, masks 
     tasksAssertSafeSql($harness, 2);
     tasksSame(gmdate('Y-m-d\TH:i:s\Z', strtotime($byId[70]['openedDate'])), $byId[70]['utc']['openedDate'] ?? '');
     tasksTrue(str_contains($harness->executedSql[0], 't.`desc`'), 'preserve task stage evidence in lists');
-    tasksSame(1, count($harness->executedSql));
+    tasksSame(2, count($harness->executedSql)); // tasks and a single account lookup
 });
 
 tasksTest('taskList does not mark tasks incomplete solely for missing execution.task, while task.view stays required for list and details', function (): void {
@@ -742,6 +750,68 @@ tasksTest('an independent task remains visible after its module product is delet
     tasksSame(0, $r['tasks'][0]['module']);
     tasksSame(false, isset($r['tasks'][0]['moduleProductDeleted']));
     tasksSame([['execution'=>31]], $r['incomplete']);
+});
+
+tasksTest('v1 uses one native account lookup and keeps v2 input intact', function (): void {
+    $h = new TasksHarness(['products'=>[11],'projects'=>[21],'sprints'=>[31]], ['task.view'=>true],
+        tasksResponder(['tasks'=>[
+            tasksTaskRow(['id'=>13,'assignedTo'=>'closed','openedBy'=>',dev,','finishedBy'=>'dev,po']),
+            tasksTaskRow(['id'=>12,'assignedTo'=>'dev','openedBy'=>'po','finishedBy'=>'po']),
+        ], 'users'=>[['account'=>'dev'],['account'=>'po']]]));
+    $data = $h->readTaskList()['tasks'];
+    tasksSame('closed', $data[0]['assignedTo']);
+    tasksSame(['openedBy'=>'dev','assignedTo'=>null,'finishedBy'=>null], $data[0]['v1Accounts'] ?? []);
+    tasksSame('dev', $data[1]['assignedTo']);
+    tasksSame(2, count($h->queries));
+    tasksSame(['dev','closed','dev,po','po'], $h->queries[1][1]);
+});
+
+tasksTest('v1 product issue accounts and embedded task assignments use only their own fields', function (): void {
+    $h = new TasksHarness([], [], tasksResponder(['users' => [['account'=>'dev']]]));
+    $row = ['openedBy'=>'dev','assignedTo'=>'closed','resolvedBy'=>',dev','closedBy'=>'dev,dev'];
+    tasksSame(array_replace($row,['assignedTo'=>null]), $h->usersFor([$row], 'bug')[0]);
+    tasksSame(array_replace($row,['resolvedBy'=>'dev','closedBy'=>null]), $h->usersFor([$row], 'bugDetail')[0]);
+    tasksSame($row + ['v1Accounts'=>['assignedTo'=>null]], $h->usersFor([$row], 'storyTask')[0]);
+});
+
+tasksTest('native changed status, active multi assignee and zero-date semantics are distinct from raw filters', function (): void {
+    $base = ['story'=>7,'storyStatus'=>'active','storyVersion'=>1,'latestStoryVersion'=>2,
+        'storyVision'=>'rnd','storyType'=>'story','mode'=>'multi','status'=>'wait'];
+    $tasks = [
+        tasksTaskRow(['id'=>100, 'name'=>'A &amp;amp; B', 'realStarted'=>'1970-01-01 08:00:00']+$base),
+        tasksTaskRow(['id'=>101]+$base),
+        tasksTaskRow(['id'=>102,'status'=>'closed']+$base),
+        tasksTaskRow(['id'=>103,'mode'=>'','status'=>'done']+$base),
+        tasksTaskRow(['id'=>104,'status'=>'cancel']+$base),
+        tasksTaskRow(['id'=>105,'storyStatus'=>'draft']+$base),
+        tasksTaskRow(['id'=>106,'mode'=>'linear']+$base),
+    ];
+    $h = new TasksHarness(['products'=>[11], 'projects'=>[21], 'sprints'=>[31]], ['task.view'=>true,'story.view'=>true],
+        tasksResponder(['tasks'=>$tasks,'users'=>[['account'=>'other']], 'team'=>[
+            ['task'=>100,'storyVersion'=>2,'status'=>'wait'],
+            ['task'=>101,'storyVersion'=>1,'status'=>'done'],
+            ['task'=>106,'storyVersion'=>2,'status'=>'doing']
+        ]]));
+    $rows=array_column($h->readTaskList()['tasks'], null, 'id');
+    tasksSame('reader', $rows[100]['executionAssignedTo']);
+    tasksSame('other', $rows[100]['assignedTo']);
+    tasksSame('wait',$rows[100]['status']);
+    tasksSame(null,$rows[100]['realStarted']);
+    tasksSame('A &amp; B',$rows[100]['name']);
+    tasksSame('A & B',$rows[100]['executionName']);
+    tasksTrue(array_key_exists('executionAssignedTo',$rows[101]) && $rows[101]['executionAssignedTo'] === null, 'member finished');
+    tasksSame('changed',$rows[101]['status']);
+    tasksSame('wait',$rows[101]['filterStatus']);
+    tasksSame('closed',$rows[102]['status']);
+    tasksSame('changed',$rows[103]['status']);
+    tasksSame('done',$rows[103]['filterStatus']);
+    tasksSame('cancel',$rows[104]['status']);
+    tasksSame('wait',$rows[105]['status']);
+    tasksSame('wait',$rows[106]['status']);
+    foreach ([102,103,104,106] as $id) tasksTrue(!array_key_exists('executionAssignedTo',$rows[$id]), 'no assignment override');
+    foreach ($rows as $row) foreach (['storyStatus','storyVersion','latestStoryVersion'] as $field)
+        tasksTrue(!array_key_exists($field,$row),'proof not public');
+    tasksAssertSafeSql($h,3);
 });
 
 if ($GLOBALS['tasks_failed_count'] > 0) {

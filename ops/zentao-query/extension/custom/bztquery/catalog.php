@@ -110,7 +110,7 @@ trait BztQueryCatalog
     private function directory(): array
     {
         if (!$this->can('company', 'browse')) $this->fail(403, 'directory_denied');
-        $departments = $this->rows('SELECT id,parent,name FROM ' . TABLE_DEPT . ' ORDER BY grade,`order`,id');
+        $departments = $this->rows('SELECT id,parent,name FROM ' . TABLE_DEPT . ' ORDER BY grade DESC,`order`');
         $users = $this->rows('SELECT id,account,realname,role,dept,pinyin,deleted FROM ' . TABLE_USER .
             " WHERE deleted='0' AND type='inside' AND FIND_IN_SET('rnd',visions) AND account <> 'guest' ORDER BY id");
         return compact('users', 'departments');
@@ -162,6 +162,9 @@ trait BztQueryCatalog
                 $projects[] = $bug;
             }
         }
+        // projectbugs.php 不做 :user 转换，使用独立的产品列表副本。
+        $this->addV1Accounts($products, 'bug');
+        if (!$progressOnly) $this->addV1Accounts($data['details'], 'bugDetail');
         if ($progressOnly) return ['incomplete' => $data['incomplete'],
             'bugs' => $this->can('bug', 'browse') ? $products : null];
         return ['incomplete' => $data['incomplete'], 'projectIncomplete' => $data['projectIncomplete'],

@@ -791,7 +791,7 @@ export class RiskService {
     for (const id of products) {
       if (enabled.has("R08")) {
         const requirements = await page(gaps, "requirements:" + id, () =>
-          listProductRequirements(client, id),
+          listProductRequirements(client, id, "all"),
         );
         for (const row of requirements?.items ?? []) {
           if (

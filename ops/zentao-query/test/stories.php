@@ -793,6 +793,14 @@ storyTest('progress reads all comment and activation evidence, full detail keeps
     }
 });
 
+storyTest('v1 story title decodes the additional entry escaping without interpreting markup', function (): void {
+    $h = new StoryHarness(['products'=>[11]], storyPerms(), storyResponder([
+        'stories'=>[storyListRow(['id'=>101,'path'=>',101,','title'=>'A &amp;amp; B'])],
+    ]));
+    storySame('A & B', $h->readStoryList()['stories'][0]['title']);
+    storySame('A &amp; B', $h->readStories()[0]['title']);
+});
+
 if ($GLOBALS['story_failed_count'] > 0) {
     echo "FAILED {$GLOBALS['story_failed_count']} of {$GLOBALS['story_test_count']} tests\n";
     exit(1);
