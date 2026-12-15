@@ -1443,15 +1443,31 @@ export function renderCoordination(container, ctx) {
         ["全部", "评审与传递"].includes(selected) &&
         ["DM", "DS"].includes(ctx.role.id) &&
         can(ctx, "get_my_work");
+      const input = {
+        type: "story",
+        status: ["unclosed"],
+        progress,
+        ...(ctx.serverMode && { pageOnly: true }),
+        page: pageNo,
+        limit,
+      };
+      if (pageNo === 1 && ctx.readFirstBatch && !ctx.isSyncing?.()) {
+        const first = await ctx
+          .readFirstBatch(input)
+          .then(accepted)
+          .catch(() => null);
+        if (!current()) return;
+        if (first?.data.items.length) {
+          tally.textContent =
+            "已核实 " +
+            first.data.items.length +
+            " 条 · 正在核对本页和本人待审核";
+          statusOf(body, first, true);
+          for (const story of first.data.items) storyRow(body, ctx, { story });
+        }
+      }
       const [stages, inbox] = await Promise.all([
-        ctx.call("query_stories", {
-          type: "story",
-          status: ["unclosed"],
-          progress,
-          ...(ctx.serverMode && { pageOnly: true }),
-          page: pageNo,
-          limit,
-        }),
+        ctx.call("query_stories", input),
         checkReviews
           ? ctx
               .call("get_my_work", { groups: ["action"], markSeen: false })
@@ -1460,6 +1476,7 @@ export function renderCoordination(container, ctx) {
       ]);
       const result = accepted(stages);
       if (!current()) return;
+      body.replaceChildren();
       const { items } = result.data;
       const size = result.data.total ?? total(result);
       const unknown = result.data.total == null && result.data.hasMore;
@@ -1968,16 +1985,20 @@ export async function renderStories(container, ctx, initial = {}) {
       };
       let result;
       if (board && input.pageOnly) {
-        const first = accepted(
-          await ctx.call("query_stories", { ...input, limit: 6 }),
-        );
+        const preview = ctx.readFirstBatch && !ctx.isSyncing?.();
+        const first = preview
+          ? await ctx
+              .readFirstBatch(input)
+              .then(accepted)
+              .catch(() => null)
+          : accepted(await ctx.call("query_stories", { ...input, limit: 6 }));
         if (!current()) return;
-        if (first.data.hasMore) {
+        if (preview ? first?.data.items.length : first.data.hasMore) {
           finish();
           designBoard(boardOther, ctx, columns, first.data.items, false);
           statusOf(status, first, true);
           put(status, "span", "正在核对其余设计需求…", "daily-evidence");
-        } else result = first;
+        } else if (!preview) result = first;
       }
       if (
         pageOnly &&

@@ -1,3 +1,4 @@
+import { StoryReadIndex } from "./story-read-index.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -143,6 +144,7 @@ export class LocalStore {
   public readonly storyRoles: StoryRoleRepository;
   public readonly seenCursor: SeenCursorRepository;
   public readonly cache: CacheRepository;
+  public readonly storyIndex: StoryReadIndex;
   public readonly stageRequirements: StageRequirementsRepository;
   public readonly waivers: WaiversRepository;
   public readonly snapshots: SnapshotsRepository;
@@ -168,6 +170,7 @@ export class LocalStore {
     this.sourceLinks = new SourceLinkRepository(database);
     this.storyRoles = new StoryRoleRepository(database);
     this.seenCursor = new SeenCursorRepository(database);
+    this.storyIndex = new StoryReadIndex(location, clock);
     this.cache = new CacheRepository(
       database,
       clock,
@@ -217,6 +220,7 @@ export class LocalStore {
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.storyIndex.close();
     this.database.close();
   }
 }

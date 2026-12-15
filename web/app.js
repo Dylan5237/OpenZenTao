@@ -2434,6 +2434,23 @@ function mountPortal(
         ? openNotificationPreview
         : undefined,
       serverMode: session.identity?.serverMode === true,
+      readRecent:
+        session.identity?.serverMode &&
+        role.actions.includes("get_my_work") &&
+        role.actions.includes("get_story_progress")
+          ? () => call("get_my_work", { homeView: "recent", markSeen: false })
+          : undefined,
+      readFirstBatch:
+        session.identity?.serverMode && role.actions.includes("query_stories")
+          ? (input) =>
+              call("query_stories", {
+                ...input,
+                firstBatch: true,
+                pageOnly: true,
+                page: 1,
+                limit: 3,
+              })
+          : undefined,
       readOnly: Boolean(session.identity?.readOnly),
       localDraft: session.localDraft,
       account: session.identity.account,

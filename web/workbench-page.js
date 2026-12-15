@@ -2454,6 +2454,34 @@ export async function renderWorkbench(container, ctx, initialReadMode) {
           { signal: ctx.signal, current },
         );
     try {
+      if (
+        ctx.role.id === "FB" &&
+        mode !== "zentao" &&
+        ctx.readRecent &&
+        !ctx.isSyncing?.()
+      ) {
+        const first = await ctx.readRecent().catch(() => null);
+        if (!current()) return;
+        if (first?.ok && first.data?.raised?.length) {
+          finish();
+          body.replaceChildren();
+          add(
+            body,
+            "p",
+            first.gaps?.length
+              ? "部分记录未读取，正在核对其余反馈。"
+              : "近期提出的需求 · 正在核对其余反馈。",
+            "page-sub",
+          );
+          for (const story of first.data.raised)
+            button(
+              body,
+              "#" + story.id + " " + story.title,
+              storyAction(ctx, story.id, "card"),
+              "btn-secondary",
+            );
+        }
+      }
       await Promise.all(
         queries.map(async (input) => {
           const [key, result] = await read(ctx, input, readMode);

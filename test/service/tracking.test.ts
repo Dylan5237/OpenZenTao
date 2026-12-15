@@ -327,6 +327,7 @@ function setup({
         intake: localStore.intake,
         storyRoles: localStore.storyRoles,
         cache: useCache ? localStore.cache : undefined,
+        storyIndex: localStore.storyIndex,
       },
     }),
     fetch,
@@ -2789,4 +2790,54 @@ it("CR-023 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片
   );
   if (!("related" in limited.data)) throw new Error("缺关联");
   expect(limited.data.related.bugs[0]?.assignedTo).toBeUndefined();
+});
+
+it("CR-024 首批不提供总数，索引命中仍须重新验证详情", async () => {
+  const stories = Array.from({ length: 20 }, (_, i) => ({
+    ...story,
+    id: 700 + i,
+    executions: [],
+    openedDate: "2026-11-02 11:00:00",
+  }));
+  const input = { firstBatch: true, pageOnly: true, status: ["all"], limit: 2 };
+  const { service, fetch } = setup({
+    fresh: true,
+    stories,
+    tasks: [],
+    useCache: true,
+  });
+  const result = await service.queryStories(input, "2026-11");
+  expect(result.truncated).toBe(true);
+  expect(result.data.total).toBeUndefined();
+  expect(result.data.hasMore).toBeUndefined();
+  expect(result.data.items.map((x) => x.id)).toEqual([700, 701]);
+  expect(paths(fetch)).not.toContain("/api.php/v1/stories/712");
+  const denied = setup({
+    fresh: true,
+    stories,
+    tasks: [],
+    useCache: true,
+    detailStatus: { 700: 403 },
+  });
+  const next = await denied.service.queryStories(input, "2026-11");
+  expect(next.data.items.some((x) => x.id === 700)).toBe(false);
+  expect(next.completeness).toBe("partial");
+  await expect(
+    service.queryStories({ ...input, page: 2 }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+});
+it("CR-024 最近提出的首批只验证个人贡献，不扫描所有产品需求", async () => {
+  const own = { ...story, openedBy: "dev", openedDate: "2026-11-02 11:00:00" };
+  const { service, fetch } = setup({
+    fresh: true,
+    stories: [own],
+    myContributions: [own],
+  });
+  const r = await service.getMyWork(
+    { homeView: "recent", markSeen: false },
+    "2026-11",
+  );
+  expect(r.data.raised.map((x) => x.id)).toEqual([31]);
+  expect(r.truncated).toBe(true);
+  expect(paths(fetch).some((x) => x.endsWith("/stories"))).toBe(false);
 });

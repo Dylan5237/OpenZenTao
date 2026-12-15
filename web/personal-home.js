@@ -698,6 +698,12 @@ export async function renderPersonalHome(container, ctx) {
         );
 
   const statusHost = add(root, "div", undefined, "ph-status-host");
+  const recentHost = add(root, "div", undefined, "page-sub");
+  function clearRecent() {
+    recentHost.replaceChildren();
+    recentHost.hidden = true;
+  }
+  clearRecent();
   const dashboard = staged
     ? add(root, "div", undefined, "neon-dashboard")
     : undefined;
@@ -1905,6 +1911,7 @@ export async function renderPersonalHome(container, ctx) {
     try {
       const rest = await read(restGroups, mode);
       if (!isCurrent() || currentRun !== runId) return;
+      clearRecent();
       const gaps = Array.isArray(rest?.gaps) ? [...rest.gaps] : [];
       // 两次查询间可能发生改派或撤权，第二次只交付当前能证明的集合。
       if (staged) {
@@ -1943,6 +1950,7 @@ export async function renderPersonalHome(container, ctx) {
       redrawAll();
     } catch (error) {
       if (!isCurrent() || currentRun !== runId) return;
+      clearRecent();
       if (staged) {
         data = emptyData();
         followUps.clear();
@@ -1967,6 +1975,7 @@ export async function renderPersonalHome(container, ctx) {
 
   async function loadAll(mode) {
     const currentRun = ++runId;
+    clearRecent();
     root.removeAttribute?.("data-home-ready");
     root.removeAttribute?.("data-home-complete");
     maintenanceHint = undefined;
@@ -2018,6 +2027,28 @@ export async function renderPersonalHome(container, ctx) {
       inbox().length
     )
       root.setAttribute("data-home-ready", "true");
+    else if (ctx.readRecent && !mode && ctx.openStory) {
+      const firstRows = await ctx.readRecent().catch(() => null);
+      if (!isCurrent() || currentRun !== runId) return;
+      if (firstRows?.ok && firstRows.data?.raised?.length) {
+        recentHost.hidden = false;
+        add(
+          recentHost,
+          "p",
+          firstRows.gaps?.length
+            ? "近期提出的需求 · 部分未读取，正在核对完整工作清单。"
+            : "近期提出的需求 · 正在核对完整工作清单。",
+        );
+        for (const story of firstRows.data.raised)
+          button(
+            recentHost,
+            "#" + story.id + " " + story.title,
+            () => ctx.openStory(story.id),
+            "btn-secondary btn-sm",
+          );
+        root.setAttribute("data-home-ready", "true");
+      }
+    }
     await Promise.all([loadStage2(currentRun, mode), noticeRead]);
   }
 

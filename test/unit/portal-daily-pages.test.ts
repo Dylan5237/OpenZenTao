@@ -495,6 +495,26 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     ).toHaveLength(2);
   });
 
+  it("CR-024 交接先展示已核实需求，最终复核时移除失效项", async () => {
+    const root = new ElementStub("main");
+    const call = vi.fn<Call>().mockImplementation(async () => {
+      expect(root.textContent).toContain("首批候选");
+      return result({
+        items: [{ ...story, id: 120, title: "完整结果" }],
+        countsByProgress: {},
+      });
+    });
+    const ctx = context(call, ["query_stories", "get_story_progress"]);
+    await dailyPages.renderCoordination(root, {
+      ...ctx,
+      serverMode: true,
+      readFirstBatch: async () =>
+        result({ items: [{ ...story, id: 119, title: "首批候选" }] }),
+    });
+    expect(root.textContent).toContain("完整结果");
+    expect(root.textContent).not.toContain("首批候选");
+  });
+
   it("CR-023 分页交接只显示本页阶段事项，补充个人待审核且不把补充项算到下一页", async () => {
     const call = vi.fn<Call>().mockImplementation(async (tool) =>
       tool === "get_my_work"

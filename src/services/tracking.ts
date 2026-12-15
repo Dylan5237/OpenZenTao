@@ -1,3 +1,4 @@
+import type { StoryReadIndex } from "../core/store/story-read-index.ts";
 import { currentReadSignal } from "../core/read-cache.ts";
 import { z } from "zod";
 import { listProductBugs } from "../api/bug.ts";
@@ -104,7 +105,9 @@ interface TrackingOptions {
     LocalStore,
     "seenCursor" | "sourceLinks" | "intake" | "storyRoles"
   > &
-    Partial<Pick<LocalStore, "cache" | "stageRequirements" | "waivers">>;
+    Partial<
+      Pick<LocalStore, "cache" | "storyIndex" | "stageRequirements" | "waivers">
+    >;
 }
 
 type WorkTask = Pick<Task, Extract<keyof Task, string>> & {
@@ -368,6 +371,7 @@ class TrackingRead {
     horizon?: number,
   ) {
     const { clock, config } = options;
+    this.index = options.fresh ? options.store.storyIndex : undefined;
     this.now = clock();
     this.today = formatLocalDate(this.now, config.timezone);
     this.time = {
@@ -637,6 +641,7 @@ class TrackingRead {
     };
   }
 
+  readonly index?: StoryReadIndex;
   async stories(
     product?: number,
     type: "story" | "requirement" = "story",
@@ -674,6 +679,18 @@ class TrackingRead {
         ),
       ),
     );
+    if (type === "story" && this.options.fresh)
+      for (const [i, page] of pages.entries()) {
+        const product = products[i]?.id;
+        if (
+          product &&
+          page &&
+          page.items.every(
+            (row) => row.product === product && row.type === "story",
+          )
+        )
+          this.index?.sync(product, page.items, !page.truncated);
+      }
     const stories = [
       ...indexById(
         pages
@@ -709,6 +726,7 @@ class TrackingRead {
     match: (
       row: Awaited<ReturnType<TrackingRead["stories"]>>[number],
     ) => Promise<StoryItem | undefined>,
+    preview?: { month?: string; category?: string; progress?: string[] },
   ) {
     const batchSize = 4;
     if (through === undefined) {
@@ -725,13 +743,59 @@ class TrackingRead {
     }
     const seen = new Set<number>();
     const items: StoryItem[] = [];
-    for (const product of await this.products(productId)) {
-      const rows = (await this.stories(product.id, type)).filter((row) => {
+    const products = await this.products(productId);
+    const hints = new Map<number, Set<number>>();
+    if (preview) {
+      for (const p of products)
+        hints.set(
+          p.id,
+          this.index?.candidates(p.id, preview.category, preview.progress) ??
+            new Set<number>(),
+        );
+      products.sort(
+        (a, b) =>
+          Number(!!hints.get(b.id)?.size) - Number(!!hints.get(a.id)?.size),
+      );
+    }
+    for (const product of products) {
+      let source;
+      if (preview) {
+        const page = await this.read("stories", () =>
+          listProductStories(this.options.client, product.id, "all", true),
+        );
+        if (!page) continue;
+        source = page.items.filter(
+          (row) =>
+            !row.deleted && row.product === product.id && row.type === "story",
+        );
+        if (source.length !== page.items.length)
+          this.gap("stories", "部分需求与列表范围不一致。");
+        this.index?.sync(
+          product.id,
+          source,
+          !page.truncated && source.length === page.items.length,
+        );
+      } else source = await this.stories(product.id, type);
+      const rows = source.filter((row) => {
         if (seen.has(row.id)) return false;
         seen.add(row.id);
         return accept(row);
       });
+      if (preview) {
+        const score = (row: (typeof rows)[number]) =>
+          Number(hints.get(product.id)?.has(row.id)) * 2 +
+          Number(
+            !preview.month ||
+              activeStoryMonth(
+                row,
+                preview.month,
+                this.options.config.timezone,
+              ),
+          );
+        rows.sort((a, b) => score(b) - score(a));
+      }
       for (let i = 0; i < rows.length; i += batchSize) {
+        if (preview && i >= batchSize) break;
         const batch = await Promise.all(
           rows.slice(i, i + batchSize).map(match),
         );
@@ -2480,12 +2544,15 @@ export class TrackingService {
       input.homeView === "tasks" || input.homeView === "priorities";
     const whole = input.homeView === "full";
     const agenda = input.homeView === "agenda";
+    const recent = input.homeView === "recent";
     const {
-      groups = agenda
-        ? (["action", "new", "can_start"] as const)
-        : firstPage
-          ? (["action", "new"] as const)
-          : myWorkGroupSchema.options,
+      groups = recent
+        ? (["raised"] as const)
+        : agenda
+          ? (["action", "new", "can_start"] as const)
+          : firstPage
+            ? (["action", "new"] as const)
+            : myWorkGroupSchema.options,
       horizonDays,
       since = "last_seen",
       markSeen = true,
@@ -2603,7 +2670,7 @@ export class TrackingService {
       await Promise.all([
         fastTasks ? [assigned] : needsTasks ? state.allTasks(range) : [],
         // 游标不能越过来源列表的观察时间。
-        agenda || fastStories || preview
+        recent || agenda || fastStories || preview
           ? []
           : state.stories(undefined, "story", selected.has("new") && markSeen),
         selected.has("action") && !preview && !agenda
@@ -2635,7 +2702,12 @@ export class TrackingService {
           !item.deleted,
       );
     const reviewRows = storyRows(review);
-    const contributionRows = storyRows(contributions);
+    const contributionRows = storyRows(contributions).filter(
+      (row) =>
+        !recent ||
+        !month ||
+        activeStoryMonth(row, month, this.options.config.timezone),
+    );
     const assignedStoryRows = storyRows(assignedStories);
     const reviewIds = new Set(reviewRows.map(({ id }) => id));
     const contributionIds = new Set(contributionRows.map(({ id }) => id));
@@ -2704,7 +2776,9 @@ export class TrackingService {
         ).filter((story) => story !== undefined)
       : allStories;
     const storyIdsInMonth =
-      month && !fastStories ? new Set(stories.map(({ id }) => id)) : undefined;
+      month && !fastStories && !recent
+        ? new Set(stories.map(({ id }) => id))
+        : undefined;
     const [maintainedIds, feedbackIds] = await Promise.all([
       selected.has("maintained")
         ? state.maintainedCandidates(stories, me.account)
@@ -2805,6 +2879,11 @@ export class TrackingService {
       }
     }
     const ids = [...candidates];
+    if (recent) {
+      ids.sort((a, b) => b - a);
+      ids.splice(3);
+      hints.push("仅核对本人近期提出的需求，完整反馈仍需查询。");
+    }
     if (inbox) {
       hints.push("首批只核对本人评审与指派清单，全部事项请查看完整工作。");
       if (ids.length > 6) {
@@ -2845,7 +2924,8 @@ export class TrackingService {
         continue;
       }
       if (
-        (fastStories ||
+        (recent ||
+          fastStories ||
           (whole && storyIdsInMonth && !storyIdsInMonth.has(id))) &&
         month &&
         !activeStoryMonth(story, month, this.options.config.timezone)
@@ -2980,6 +3060,7 @@ export class TrackingService {
           me.account,
         );
     }
+    if (recent) return { ...finish(), truncated: true };
     if (markSeen && selected.has("new") && newInputsComplete) {
       await state.read("seenCursor:my_work", () => {
         const previous = store.seenCursor.get("my_work")?.lastSeenAt;
@@ -3071,6 +3152,15 @@ export class TrackingService {
     const page = input.page ?? 1;
     const limit = Math.min(100, input.limit ?? 20);
     const offset = (page - 1) * limit;
+    const preview = input.firstBatch === true;
+    if (
+      preview &&
+      (!input.pageOnly || page !== 1 || type !== "story" || !this.options.fresh)
+    )
+      throw new BztError(
+        "INVALID_INPUT",
+        "首批核实仅用于实时按页查询研发需求的第一页。",
+      );
     const filters: Record<string, unknown> = {
       ...input,
       type,
@@ -3084,7 +3174,7 @@ export class TrackingService {
       stopped = false,
     ): QueryStoriesOutput => {
       const counts = new Map<string, number>();
-      if (!stopped)
+      if (!stopped && !preview)
         for (const { progress } of items)
           counts.set(progress.value, (counts.get(progress.value) ?? 0) + 1);
       const pageItems = items.slice(offset, offset + limit);
@@ -3095,18 +3185,20 @@ export class TrackingService {
           countsByProgress: Object.fromEntries(counts),
           page,
           pageSize: limit,
-          ...(!stopped && { total: items.length }),
-          hasMore,
+          ...(!stopped && !preview && { total: items.length }),
+          ...(!preview && { hasMore }),
         },
         filters,
-        (stopped
-          ? "只核对至本页和下一页的首条匹配记录，未统计全部需求。"
-          : "") +
+        (preview
+          ? "首批按索引和当前权限核实，不代表完整清单。"
+          : stopped
+            ? "只核对至本页和下一页的首条匹配记录，未统计全部需求。"
+            : "") +
           "阶段依据关联工作记录；月份按计划与执行日期，反馈查询也纳入诉求登记日期；登记日期范围按业务时区。",
       );
       return {
         ...output,
-        ...(hasMore ? { truncated: true } : {}),
+        ...(hasMore || preview ? { truncated: true } : {}),
       };
     };
     const [scope, me] = await Promise.all([
@@ -3127,10 +3219,14 @@ export class TrackingService {
     if (scope.product) filters.product = scope.product.id;
     if (scope.module) filters.module = scope.module.id;
     if (scope.plan) filters.plan = scope.plan.id;
+    const observed = new Map<
+      number,
+      Map<number, { row: Story; phase: string }>
+    >();
     const matched = await state.matchStories(
       scope.product?.id,
       type,
-      input.pageOnly ? offset + limit : undefined,
+      preview ? 0 : input.pageOnly ? offset + limit : undefined,
       (row) =>
         (!portalMonth ||
           type !== "requirement" ||
@@ -3197,7 +3293,8 @@ export class TrackingService {
           story = detail?.story ?? row;
         } else {
           storyDetail = await state.detail(row.id, row);
-          if (state.rejectedStories.has(row.id)) return undefined;
+          if ((preview && !storyDetail) || state.rejectedStories.has(row.id))
+            return undefined;
           if (storyDetail && storyDetail.product !== row.product) {
             state.gap(`story:${row.id}`, "需求详情与列表产品不一致。");
             return undefined;
@@ -3331,11 +3428,22 @@ export class TrackingService {
               [],
               selected,
             );
+        if (storyDetail && this.options.fresh && input.pageOnly) {
+          let group = observed.get(row.product);
+          if (!group) {
+            group = new Map();
+            observed.set(row.product, group);
+          }
+          group.set(row.id, { row, phase: item.progress.value });
+        }
         return !progress?.length || progress.includes(item.progress.value)
           ? item
           : undefined;
       },
+      preview ? { month, category, progress } : undefined,
     );
+    for (const [productId, entries] of observed)
+      state.index?.record(productId, entries);
     return finish(matched.items, matched.stopped);
   }
 

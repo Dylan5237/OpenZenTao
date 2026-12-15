@@ -306,7 +306,7 @@ export function runPortalAction(
     const data = fields.data;
     if (name === "get_my_work") {
       data.markSeen = false;
-      if (role === "FB") {
+      if (role === "FB" && data.homeView !== "recent") {
         delete data.homeView;
         data.groups = ["raised"];
       }
