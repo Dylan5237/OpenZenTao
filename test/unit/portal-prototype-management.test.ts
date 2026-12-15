@@ -518,6 +518,32 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     expect(qaCtx.call).toHaveBeenCalledTimes(1);
   });
 
+  it("CR-025 门禁可切回上次输入的标识，不复用其他版本的发布事实", async () => {
+    const root = new ElementStub("main");
+    const ctx = context("QA", ["get_plan_progress"], (_, input) =>
+      query({
+        view: "release",
+        version: input.version,
+        productId: 29,
+        releaseDate: input.version === "V7.1.1" ? "2026-12-05" : "2026-12-18",
+        gate: "ready",
+        testCompletionRate: { numerator: 1, denominator: 1, rate: 1 },
+        waivers: [],
+      }),
+    );
+    renderReleaseRisks(root, ctx, { tab: "gate", version: "V7.1.1" });
+    await vi.waitFor(() => expect(root.textContent).toContain("2026-12-05"));
+    root.get((node) => node.name === "version").value = "V7.1.2";
+    root.get((node) => node.tagName === "form").emit("submit");
+    expect(root.button("V7.1.1").textContent).not.toContain("2026-12-05");
+    await vi.waitFor(() => expect(root.textContent).toContain("2026-12-18"));
+    expect(root.textContent).not.toContain("2026-12-05");
+    root.button("V7.1.1").emit("click");
+    await vi.waitFor(() => expect(root.textContent).toContain("2026-12-05"));
+    expect(root.textContent).not.toContain("2026-12-18");
+    expect(ctx.call).toHaveBeenCalledTimes(3);
+  });
+
   it("QA 可读取实际版本，部分数据不能给绿灯，切换风险标签保留版本查询", async () => {
     const root = new ElementStub("main");
     const ctx = context(
@@ -554,8 +580,13 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     expect(root.textContent).toContain("不代表团队没有风险");
     root.button("版本发布门禁").emit("click");
     expect(root.get((node) => node.name === "version").value).toBe("V7.1.1");
-    expect(root.textContent).toContain("门禁待核实");
-    expect(ctx.call).toHaveBeenCalledTimes(2);
+    expect(root.textContent).not.toContain("产品缺陷读取超时");
+    await vi.waitFor(() => expect(root.textContent).toContain("门禁待核实"));
+    expect(ctx.call).toHaveBeenCalledTimes(3);
+    expect(ctx.call).toHaveBeenLastCalledWith("get_plan_progress", {
+      view: "release",
+      version: "V7.1.1",
+    });
     expect(ctx.openTool).not.toHaveBeenCalled();
   });
 
@@ -604,6 +635,73 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     });
   });
 
+  it("CR-025 计划切回及展开按当前权限重新取证，撤权清除旧统计", async () => {
+    const root = new ElementStub("main");
+    let count = 0;
+    const ctx = context(
+      "PJ",
+      ["get_plan_progress", "scan_workflow_risks"],
+      (tool, input) => {
+        if (tool === "scan_workflow_risks")
+          return query({ hits: [], summary: [] });
+        if (input.view === "plan") {
+          count++;
+          if (count === 3)
+            throw Object.assign(new Error("计划已撤权"), {
+              status: 403,
+              code: "PERMISSION_DENIED",
+            });
+          return query({
+            view: "plan",
+            groups: [],
+            planIds: [1],
+            storyDeliveryRate: {
+              numerator: count,
+              denominator: 4,
+              rate: count / 4,
+            },
+            taskCompletionRate: { numerator: 3, denominator: 4, rate: 0.75 },
+          });
+        }
+        return query({
+          view: input.view,
+          executionIds: [],
+          storyIds: [],
+          snapshots: [],
+          snapshotAvailable: false,
+          missingSnapshotProductIds: [29],
+          carriedOver: [],
+        });
+      },
+    );
+    renderReleaseRisks(root, ctx, { tab: "plans", product: "29", plan: "51" });
+    await vi.waitFor(() => expect(root.textContent).toContain("25%（1 / 4）"));
+    root.button("风险与卡点").emit("click");
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("当前筛选范围暂未发现卡点"),
+    );
+    root.button("L3 计划与承诺").emit("click");
+    expect(root.textContent).not.toContain("25%（1 / 4）");
+    await vi.waitFor(() => expect(root.textContent).toContain("50%（2 / 4）"));
+    root.button("查看月度承诺与迭代").emit("click");
+    expect(root.textContent).not.toContain("50%（2 / 4）");
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("未能核对所选范围"),
+    );
+    expect(root.textContent).not.toContain("缺少月初承诺快照");
+    expect(ctx.call.mock.calls.slice(-3).map(([, input]) => input)).toEqual([
+      {
+        view: "plan",
+        groupBy: "module",
+        includeMembers: true,
+        product: "29",
+        plan: "51",
+      },
+      { view: "commitment", product: "29" },
+      { view: "iteration", product: "29" },
+    ]);
+  });
+
   it("AC-60 / AC-65 计划比率分开展示，无快照显示待补齐", async () => {
     const root = new ElementStub("main");
     const ctx = context("PJ", ["get_plan_progress"], (_, input) =>
@@ -637,7 +735,13 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     await vi.waitFor(() =>
       expect(root.textContent).toContain("缺少月初承诺快照"),
     );
-    expect(ctx.call).toHaveBeenCalledTimes(3);
+    expect(ctx.call).toHaveBeenCalledTimes(4);
+    expect(ctx.call.mock.calls.map(([, input]) => input.view)).toEqual([
+      "plan",
+      "plan",
+      "commitment",
+      "iteration",
+    ]);
     expect(root.textContent).toContain("50%（2 / 4）");
     expect(root.textContent).toContain("75%（3 / 4）");
     expect(root.textContent).toContain("#29");

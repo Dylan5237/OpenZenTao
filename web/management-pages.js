@@ -470,7 +470,7 @@ function mountTabs(
   const reloads = new Map();
   let activeTab;
   function activate(id, options = {}) {
-    if (!ctx.current()) return;
+    if (!ctx.current() || activeTab === id) return;
     activeTab = id;
     ctx.onSync?.(reloads.get(id));
     try {
@@ -485,6 +485,8 @@ function mountTabs(
     }
     const panel = panels.get(id);
     if (panel) {
+      // 保存筛选条件，切回时先清空旧结果，再以当前权限查询。
+      void reloads.get(id)?.();
       body.replaceChildren(panel);
       return;
     }
@@ -495,6 +497,7 @@ function mountTabs(
       fresh,
       {
         ...ctx,
+        current: () => ctx.current() && activeTab === id,
         onSync(callback) {
           reloads.set(id, callback);
           if (activeTab === id) ctx.onSync?.(callback);
@@ -1775,26 +1778,34 @@ function release(parent, ctx, initial) {
   const output = add(parent, "div", undefined, "management-section");
   const versionKey = (product, version) =>
     JSON.stringify([String(product ?? ""), version]);
+  // 只记住用户填写的条件和配置日历，禅道返回的产品、版本与日期只用于当前结果。
   const history = new Map(
     configured.map(({ product, version, date }) => [
       versionKey(product, version),
       { product: String(product), version, releaseDate: date },
     ]),
   );
-  const paint = (key) => {
+  const paint = (key, current) => {
     versions.replaceChildren();
     for (const [id, entry] of history) {
+      const selected = id === key;
+      const label = selected
+        ? (current?.version ?? entry.version)
+        : entry.version;
+      const date = selected
+        ? (current?.releaseDate ?? entry.releaseDate)
+        : entry.releaseDate;
       const control = button(
         versions,
-        `${entry.version}${entry.releaseDate ? `（${entry.releaseDate}）` : ""}`,
+        `${label}${date ? `（${date}）` : ""}`,
         () => {
           product.value = entry.product ?? "";
           version.value = entry.version;
           void refresh();
         },
-        `seg-tab${id === key ? " is-active" : ""}`,
+        `seg-tab${selected ? " is-active" : ""}`,
       );
-      control.setAttribute("aria-pressed", String(id === key));
+      control.setAttribute("aria-pressed", String(selected));
     }
   };
   const run = loading(
@@ -1802,27 +1813,19 @@ function release(parent, ctx, initial) {
     ctx,
     reportTool(ctx, "get_plan_progress"),
     (report, input) => {
-      const { version: returnedVersion, productId, releaseDate } = report.data;
-      const actualProduct =
-        productId == null ? input.product : String(productId);
-      const requestedKey = versionKey(input.product, returnedVersion);
-      const existing = history.get(requestedKey);
-      const key = existing
-        ? requestedKey
-        : versionKey(actualProduct, returnedVersion);
-      history.set(key, {
-        product: existing?.product ?? actualProduct,
-        version: returnedVersion,
-        releaseDate: releaseDate ?? existing?.releaseDate,
-      });
-      paint(key);
+      const key = versionKey(input.product, input.version);
+      if (!history.has(key))
+        history.set(key, { product: input.product, version: input.version });
+      paint(key, report.data);
       showGate(output, ctx, report);
     },
-    (mount) => showGate(output, ctx, undefined, mount),
+    (mount, input) => {
+      paint(versionKey(input.product, input.version));
+      showGate(output, ctx, undefined, mount);
+    },
   );
   const refresh = () => {
     const input = pick({ product, version });
-    paint(versionKey(input.product, input.version));
     return run({ view: "release", ...input });
   };
   submit(form, "查询发布门禁", () => {
@@ -2712,44 +2715,43 @@ function plans(parent, ctx, initial) {
   const run = loading(
     output,
     ctx,
-    ({ plan, ...filters }) =>
-      read({
+    async ({ expanded, plan, ...filters }) => {
+      const primary = read({
         view: "plan",
         groupBy: "module",
         includeMembers: true,
         ...filters,
         ...(plan && { plan }),
-      }),
-    (result, selection) => {
-      const slot = add(output, "div", undefined, "management-section");
-      const first = { status: "fulfilled", value: result };
-      // 二级查询只更新本次绘制的节点。重新筛选或切页后，迟到结果不会替换新内容。
-      drawPlans(slot, ctx, [first], undefined, async (control) => {
-        if (control.disabled || !ctx.current()) return;
-        control.disabled = true;
-        control.textContent = "正在核对月度承诺与迭代…";
-        const filters = selection.product ? { product: selection.product } : {};
-        const extra = await Promise.allSettled(
-          ["commitment", "iteration"].map((view) => read({ view, ...filters })),
-        );
-        if (!ctx.current()) return;
-        slot.replaceChildren();
-        if (
-          extra.some(
-            (r) =>
-              r.status === "rejected" &&
-              ([401, 403, 404].includes(r.reason?.status) ||
-                ["AUTH_FAILED", "PERMISSION_DENIED", "NOT_FOUND"].includes(
-                  r.reason?.code,
-                )),
-          )
-        ) {
-          notice(slot, "当前访问权限无法确认，请重新查询计划。", "danger");
-          return;
-        }
-        drawPlans(slot, ctx, [first, ...extra]);
-        button(slot, "返回计划内需求", () => run(selection));
       });
+      if (!expanded) return [{ status: "fulfilled", value: await primary }];
+      // AC-60b 二级口径按需展开。三份报告同批核实，单个 L3 只限制第一份。
+      const reports = await Promise.allSettled([
+        primary,
+        read({ view: "commitment", ...filters }),
+        read({ view: "iteration", ...filters }),
+      ]);
+      for (const report of reports) {
+        if (report.status !== "rejected") continue;
+        if (
+          [401, 403, 404].includes(report.reason?.status) ||
+          ["AUTH_FAILED", "PERMISSION_DENIED", "NOT_FOUND"].includes(
+            report.reason?.code,
+          )
+        )
+          throw report.reason;
+      }
+      return reports;
+    },
+    (reports, { expanded, ...selection }) => {
+      const slot = add(output, "div", undefined, "management-section");
+      if (expanded) {
+        drawPlans(slot, ctx, reports);
+        button(slot, "返回计划内需求", () => run(selection));
+      } else {
+        drawPlans(slot, ctx, reports, undefined, () =>
+          run({ ...selection, expanded: true }),
+        );
+      }
     },
     (mount) => drawPlans(output, ctx, undefined, mount),
   );
