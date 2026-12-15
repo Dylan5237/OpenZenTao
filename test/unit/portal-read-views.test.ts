@@ -350,7 +350,7 @@ describe("WEB-03 门户查询结果", () => {
     );
   });
 
-  it("CR-022 无基线不报零，研发分类和排期标记分别说明", () => {
+  it("CR-023 无基线不报零，研发分类和排期标记分别说明", () => {
     const missing = render("get_plan_progress", {
       view: "commitment",
       snapshots: [],

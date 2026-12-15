@@ -520,7 +520,7 @@ it.each([
   },
 );
 
-it("CR-022 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
+it("CR-023 未安排的阶段不在转发卡中冒充已确认的下一步", async () => {
   const { service } = setup({ tasks: [] });
   const result = await service.getStoryProgress({
     storyId: 31,
@@ -1033,6 +1033,19 @@ it("B3 只读取未关闭的候选详情，命中统一缓存键，缓存失效�
   }
 });
 
+it.each([200, 403])(
+  "CR-022 排期只补本人任务的关联需求，指派入口状态 %i",
+  async (myWorkStatus) => {
+    const { service, fetch } = setup({ fresh: true, myWorkStatus });
+    const result = await service.getMyWork(
+      { homeView: "agenda", markSeen: false },
+      "2026-11",
+    );
+    expect(result.data.action.overdue.map((t) => t.id)).toEqual([11]);
+    expect(paths(fetch).some((p) => p.endsWith("/stories"))).toBe(false);
+    expect(result.data.raised).toEqual([]);
+  },
+);
 it.each([200, 403])(
   "AC-60c 本人任务先交付，完整工作重新核对，任务清单状态 %i",
   async (myWorkStatus) => {
@@ -2734,7 +2747,7 @@ it("CR-020 完整页按同产品 L3 计划纳入月外需求，保留原顺序",
   expect(result.gaps).toEqual([]);
 });
 
-it("CR-022 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
+it("CR-023 关联缺陷显示禅道指派，不从需求猜人，反馈者卡片不带缺陷处理人", async () => {
   const issue = {
     id: 81,
     product: 29,

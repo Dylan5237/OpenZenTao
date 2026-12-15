@@ -188,7 +188,14 @@ export async function renderNotificationAdminPage(
         scope.canManageNotifications === true
       : true;
     const [nextState, nextCatalog] = canManageNotifications
-      ? await Promise.all([scope.request("state"), scope.request("catalog")])
+      ? await Promise.all([
+          scope.request("state"),
+          scope.request(
+            scope.basicCatalog && pageId === "notify-policy"
+              ? "catalog-basic"
+              : "catalog",
+          ),
+        ])
       : [{}, {}];
     if (!current() || load !== loads) return;
     unifiedPeople = Boolean(directory);

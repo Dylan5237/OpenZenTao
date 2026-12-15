@@ -1309,7 +1309,7 @@ it("CR-020 AC-60a 计划成员逐条验证，共享同一批执行任务页", as
   expect(paths.filter((p) => p.endsWith("/tasks"))).toHaveLength(40);
 });
 
-it("CR-022 版本核对只显示已获准读取的实际缺陷指派人", async () => {
+it("CR-023 版本核对只显示已获准读取的实际缺陷指派人", async () => {
   const { service, requests } = setup({
     useDirectory: true,
     bugs: [
@@ -1336,7 +1336,7 @@ it("CR-022 版本核对只显示已获准读取的实际缺陷指派人", async 
   expect(data.openSeriousBugs[1]?.assignedTo).toBeUndefined();
 });
 
-it("CR-022 月度队列优先采用模块明确指定的团队，不因人员跨组混入其他队列", async () => {
+it("CR-023 月度队列优先采用模块明确指定的团队，不因人员跨组混入其他队列", async () => {
   const { service } = setup({
     teamConfig: teamConfigSchema.parse({
       ...config,

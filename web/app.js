@@ -1111,6 +1111,7 @@ export function createPortalSession(send = fetch) {
       return {
         current,
         canManageNotifications,
+        basicCatalog: initial?.serverMode === true,
         peopleDirectory:
           people && initial?.serverMode === true
             ? () => request("/api/admin/people/directory")
@@ -2145,6 +2146,7 @@ function mountPortal(
       !input.keyword &&
       !input.product &&
       !input.module &&
+      (!input.pageOnly || data.total != null) &&
       data.countsByProgress
     ) {
       if (input.type === "requirement" && input.unlinked)

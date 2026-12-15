@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "./read-concurrency.ts";
 import { z } from "zod";
 import { getCapability } from "../api/capabilities.ts";
 import { listProductBugs } from "../api/bug.ts";
@@ -297,24 +298,27 @@ export class RiskService {
         account === team.lead ||
         (account != null && team.members.includes(account)));
 
-    const details = await Promise.all(
-      [...storyRows.values()]
-        .filter(
-          (story) =>
-            storyRules &&
-            (!module || story.module == null || story.module === module),
-        )
-        .map(async (story) =>
-          read(gaps, `story:${story.id}`, async () => {
-            const detail = await getStoryDetail(client, story.id);
-            if (detail.id !== story.id || detail.product !== story.product)
-              throw new BztError(
-                "ZENTAO_SCHEMA_MISMATCH",
-                "需求详情与巡检对象不一致。",
-              );
-            return detail;
-          }),
-        ),
+    const details = await mapWithConcurrency(
+      [...storyRows.values()].filter(
+        (story) =>
+          storyRules &&
+          (enabled.size !== 1 ||
+            !enabled.has("R04") ||
+            story.status === "draft" ||
+            story.status === "reviewing") &&
+          (!module || story.module == null || story.module === module),
+      ),
+      8,
+      async (story) =>
+        read(gaps, `story:${story.id}`, async () => {
+          const detail = await getStoryDetail(client, story.id);
+          if (detail.id !== story.id || detail.product !== story.product)
+            throw new BztError(
+              "ZENTAO_SCHEMA_MISMATCH",
+              "需求详情与巡检对象不一致。",
+            );
+          return detail;
+        }),
     );
     const stories = details.filter(
       (story): story is StoryDetail =>
@@ -414,16 +418,16 @@ export class RiskService {
         if (p2 || (story.category === "feature" && story.status === "active"))
           for (const { id } of story.executions) executionIds.add(id);
     const taskPages = new Map(
-      await Promise.all(
-        [...executionIds].map(
-          async (id) =>
-            [
-              id,
-              await page(gaps, `tasks:${id}`, () =>
-                listExecutionTasks(client, id),
-              ),
-            ] as const,
-        ),
+      await mapWithConcurrency(
+        [...executionIds],
+        8,
+        async (id) =>
+          [
+            id,
+            await page(gaps, `tasks:${id}`, () =>
+              listExecutionTasks(client, id),
+            ),
+          ] as const,
       ),
     );
     const tasks = [

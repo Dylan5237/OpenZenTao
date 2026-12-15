@@ -472,7 +472,7 @@ describe("CR-002 WEB-01 至 WEB-04 门户界面", () => {
     expect(request).toHaveBeenCalledTimes(5);
   });
 
-  it("CR-022 只读草稿不跨账号、授权变化和退出", async () => {
+  it("CR-023 只读草稿不跨账号、授权变化和退出", async () => {
     const identity = {
       account: "demo",
       serverMode: true,

@@ -73,6 +73,7 @@ import {
 export const notificationAdminActions = [
   "state",
   "catalog",
+  "catalog-basic",
   "bugs",
   "bugs/test-title",
   "outbox",
@@ -263,13 +264,16 @@ export function createNotificationAdmin(options: {
       }));
     };
     switch (action) {
+      case "catalog-basic":
       case "catalog": {
+        const basic = action === "catalog-basic";
         const [taskScope, cached] = await Promise.all([
           context.catalogReader(),
-          context.evidence(false),
+          basic ? undefined : context.evidence(false),
         ]);
         const [result, available] = await Promise.all([
           notificationCatalog(scope, {
+            basic,
             taskScope,
             cachedInventory:
               cached && cached.inventory.gaps.length === 0

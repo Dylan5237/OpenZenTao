@@ -435,7 +435,7 @@ it("P2-1 若历史已确认任务缺失于当前候选列表或带有阻塞原�
   }
 });
 
-it("CR-022 评审改期只在预览中排版所选日期，确认后提交预览中的原因并回读", async () => {
+it("CR-023 评审改期只在预览中排版所选日期，确认后提交预览中的原因并回读", async () => {
   const root = deadlineDocument();
   const submit = vi.fn(async () => ({
     writeState: "confirmed",
@@ -486,7 +486,7 @@ it.each([
   "请看 https://example.org",
   "联系 @test",
   "日期 2026-12-15",
-])("CR-022 不放行长数字、联系方式或范围外的日期 %s", async (reason) => {
+])("CR-023 不放行长数字、联系方式或范围外的日期 %s", async (reason) => {
   const root = deadlineDocument();
   const submit = vi.fn();
   await renderTaskDeadline(root, { current, candidates, submit }, 31);

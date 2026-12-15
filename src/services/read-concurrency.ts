@@ -1,3 +1,6 @@
+export { currentReadSignal, withReadSignal } from "../core/read-cache.ts";
+import { currentReadSignal } from "../core/read-cache.ts";
+
 // 限制同一清单进入实例队列的在途数量。每次读完即补位，按输入顺序汇总，
 // 不因某一条较慢而闲置其他通道。实际上游并发和撤权仍由客户端控制。
 export async function mapWithConcurrency<T, R>(
@@ -11,6 +14,7 @@ export async function mapWithConcurrency<T, R>(
   await Promise.all(
     Array.from({ length: workers }, async () => {
       while (next < items.length) {
+        currentReadSignal()?.throwIfAborted();
         const index = next++;
         try {
           result[index] = await run(items[index]!);

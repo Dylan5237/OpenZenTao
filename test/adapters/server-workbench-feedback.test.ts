@@ -200,7 +200,7 @@ it("限制每人每分钟新增反馈数量，重试不占用名额，窗口后�
   expect(rows()).toHaveLength(21);
 });
 
-it("CR-022 标注仅可记录固定弹窗名，不接受动态业务标题", async () => {
+it("CR-023 标注仅可记录固定弹窗名，不接受动态业务标题", async () => {
   await setup();
   const alice = browser(await fixture.start({ readOnly: true }));
   await login(alice);

@@ -348,7 +348,7 @@ describe("WEB-03 / WEB-04 原型管理页面", () => {
     });
   });
 
-  it("CR-022 项目经理显式带出唯一可见研发团队，试算失败时在推荐栏解释下一步", async () => {
+  it("CR-023 项目经理显式带出唯一可见研发团队，试算失败时在推荐栏解释下一步", async () => {
     const root = new ElementStub("main");
     const ctx = {
       ...context("PJ", ["get_member_schedule"], (_name, input) => {

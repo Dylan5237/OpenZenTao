@@ -578,7 +578,7 @@ export async function renderAgenda(container, ctx) {
     body.replaceChildren();
     add(body, "p", "正在核对任务日期…", "neon-empty");
     try {
-      const input = { homeView: "full", markSeen: false };
+      const input = { homeView: "agenda", markSeen: false };
       const report = await (mode
         ? ctx.call("get_my_work", input, mode)
         : ctx.call("get_my_work", input));

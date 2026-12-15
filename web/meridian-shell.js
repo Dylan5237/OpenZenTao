@@ -535,6 +535,7 @@ export function createMeridianShell({
     const controller = new AbortController(),
       ctx = contextFor(controller.signal);
     let timer,
+      searchController,
       finishSearch,
       revision = 0,
       focus = 0;
@@ -542,6 +543,7 @@ export function createMeridianShell({
       "close",
       () => {
         clearTimeout(timer);
+        searchController?.abort();
         controller.abort();
       },
       { once: true },
@@ -648,6 +650,7 @@ export function createMeridianShell({
     function update() {
       clearTimeout(timer);
       finishSearch?.();
+      searchController?.abort();
       const request = ++revision;
       focus = 0;
       const q = input.value.trim(),
@@ -704,9 +707,12 @@ export function createMeridianShell({
       finishSearch = finish;
       timer = setTimeout(async () => {
         try {
-          const report = await ctx.call("query_stories", {
+          searchController = new AbortController();
+          const search = contextFor(searchController.signal);
+          const report = await search.call("query_stories", {
             keyword: q,
             limit: 8,
+            ...(ctx.serverMode && { pageOnly: true }),
           });
           if (request !== revision || controller.signal.aborted) return;
           const hits = (report.data?.items ?? []).map((story) => ({

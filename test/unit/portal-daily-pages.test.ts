@@ -495,6 +495,46 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     ).toHaveLength(2);
   });
 
+  it("CR-023 分页交接只显示本页阶段事项，补充个人待审核且不把补充项算到下一页", async () => {
+    const call = vi
+      .fn<Call>()
+      .mockImplementation(async (tool) =>
+        tool === "get_my_work"
+          ? result({
+              action: {
+                toReview: [
+                  {
+                    ...story,
+                    id: 103,
+                    status: "reviewing",
+                    title: "待审核搜索",
+                  },
+                ],
+              },
+            })
+          : result({
+              items: [{ ...story, id: 119, title: "交接申请" }],
+              countsByProgress: {},
+              hasMore: true,
+            }),
+      );
+    const ctx = context(call, [
+      "query_stories",
+      "get_story_progress",
+      "get_my_work",
+    ]);
+    const root = new ElementStub("main");
+    await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
+    expect(root.textContent).toContain("本页 1 条阶段事项 · 另有 1 条待我审核");
+    expect(root.textContent).toContain("待审核搜索");
+    await button(root, "下一页").emit("click");
+    expect(root.textContent).toContain("本页 1 条阶段事项");
+    expect(root.textContent).not.toContain("待审核搜索");
+    expect(
+      call.mock.calls.filter(([tool]) => tool === "get_my_work"),
+    ).toHaveLength(1);
+  });
+
   it("个人审核读取失败时交接列表仍可核对，不把缺口当作清空", async () => {
     const call = vi
       .fn<Call>()
@@ -525,7 +565,8 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
                 receiver: { account: "rm", realname: "研发主管" },
               },
             ],
-            total: 1,
+            hasMore: true,
+            countsByProgress: {},
           },
           true,
         ),
@@ -537,11 +578,12 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
       "handoff_story",
     ]);
     const root = new ElementStub("main");
-    await dailyPages.renderCoordination(root, ctx);
+    await dailyPages.renderCoordination(root, { ...ctx, serverMode: true });
     expect(call).toHaveBeenCalledWith(
       "query_stories",
       expect.objectContaining({
         status: ["unclosed"],
+        pageOnly: true,
         progress: expect.arrayContaining([
           "待接收",
           "待评审",
@@ -552,6 +594,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     );
     expect(root.textContent).toContain("读取超时");
     expect(root.textContent).toContain("研发主管");
+    expect(button(root, "下一页")).toMatchObject({ disabled: false });
     await button(root, "核对移交").emit("click");
     expect(ctx.openStory).toHaveBeenCalledWith(72);
     await button(root, "研发接收").emit("click");
@@ -1330,7 +1373,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(root.textContent).toContain("#88");
   });
 
-  it("CR-022 只读查重返回能继续写，清空只影响当前草稿", async () => {
+  it("CR-023 只读查重返回能继续写，清空只影响当前草稿", async () => {
     const call = vi.fn<Call>();
     const ctx = {
       ...context(call, ["query_stories"]),
@@ -1359,7 +1402,7 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(JSON.stringify(call.mock.calls)).not.toContain("列表查重后可继续填");
   });
 
-  it("CR-022 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
+  it("CR-023 集中详情核验范围后仍能辨认原需求，撤权立即撤下原内容", async () => {
     const call = vi
       .fn<Call>()
       .mockResolvedValueOnce(

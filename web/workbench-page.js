@@ -531,7 +531,10 @@ function renderDesignMember(parent, ctx, { unlinked }) {
         0,
       )
     : requirements.length;
-  const unlinkedScope = { ...unlinked, truncated: false };
+  const unlinkedScope = {
+    ...unlinked,
+    truncated: unlinked.data?.total == null && unlinked.data?.hasMore,
+  };
   ctx.setBadge?.(
     "intake",
     unlinked.data && !limited(unlinkedScope) ? unlinkedTotal : undefined,
@@ -736,6 +739,7 @@ function renderDesignMember(parent, ctx, { unlinked }) {
         status: [statusFilter],
         ...(keyword && { keyword }),
         page,
+        ...(ctx.serverMode && { pageOnly: true }),
         limit: pageSize,
       });
       if (!stillHere()) return;
@@ -765,15 +769,20 @@ function renderDesignMember(parent, ctx, { unlinked }) {
           (sum, n) => sum + n,
           0,
         );
-      const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+      const unknown = result.data?.total == null && result.data?.hasMore;
+      const totalPages = unknown
+        ? page + 1
+        : Math.max(1, Math.ceil(totalItems / pageSize));
       if (page > totalPages && !items.length) {
         page = totalPages;
         return loadStories();
       }
       const isPartial = result.completeness === "partial";
-      totalTag.textContent = isPartial
-        ? `已读 ${totalItems} 条`
-        : `${totalItems} 条`;
+      totalTag.textContent = unknown
+        ? `本页 ${items.length} 条`
+        : isPartial
+          ? `已读 ${totalItems} 条`
+          : `${totalItems} 条`;
       noticeHost.replaceChildren();
       if (isPartial) {
         add(
@@ -887,9 +896,11 @@ function renderDesignMember(parent, ctx, { unlinked }) {
         add(
           pagerHost,
           "span",
-          isPartial
-            ? `第 ${page} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
-            : `第 ${page} / ${totalPages} 页（共 ${totalItems} 条）`,
+          unknown
+            ? `第 ${page} 页`
+            : isPartial
+              ? `第 ${page} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
+              : `第 ${page} / ${totalPages} 页（共 ${totalItems} 条）`,
           "ds-pager-info",
         );
         const next = button(
@@ -1039,7 +1050,10 @@ function renderDesign(parent, ctx, { work, unlinked, design }) {
         0,
       )
     : requirements.length;
-  const unlinkedScope = { ...unlinked, truncated: false };
+  const unlinkedScope = {
+    ...unlinked,
+    truncated: unlinked.data?.total == null && unlinked.data?.hasMore,
+  };
   ctx.setBadge?.(
     "intake",
     unlinked.data && !limited(unlinkedScope) ? unlinkedTotal : undefined,
@@ -2257,6 +2271,12 @@ function homeQueries(ctx, profile, selectedTeam) {
       return [key, label, tool, input];
     });
   }
+  if (ctx.serverMode)
+    return reads.map(([key, label, tool, input]) =>
+      tool === "query_stories"
+        ? [key, label, tool, { ...input, pageOnly: true }]
+        : [key, label, tool, input],
+    );
   return reads;
 }
 
@@ -2438,6 +2458,42 @@ export async function renderWorkbench(container, ctx, initialReadMode) {
         queries.map(async (input) => {
           const [key, result] = await read(ctx, input, readMode);
           reads[key] = result;
+          if (
+            ctx.serverMode &&
+            ctx.role.id === "FB" &&
+            mode !== "zentao" &&
+            current() &&
+            !ctx.isSyncing?.() &&
+            (result.data?.raised?.length || result.data?.items?.length) &&
+            Object.values(reads).some((r) => !r.data && !r.error)
+          ) {
+            finish();
+            body.replaceChildren();
+            add(
+              body,
+              "p",
+              "正在核对其余反馈，以下仅显示已读记录。",
+              "page-sub",
+            );
+            for (const story of (result.data.raised ?? result.data.items).slice(
+              0,
+              6,
+            )) {
+              if (key === "feedback")
+                externalLink(
+                  body,
+                  "受理单 #" + story.id + " " + story.title,
+                  story.url,
+                );
+              else
+                button(
+                  body,
+                  "#" + story.id + " " + story.title,
+                  storyAction(ctx, story.id, "card"),
+                  "btn-secondary",
+                );
+            }
+          }
         }),
       );
       if (!current()) return;

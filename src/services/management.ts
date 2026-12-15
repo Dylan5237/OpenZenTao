@@ -2099,10 +2099,8 @@ export class ManagementService {
     const plans = indexById(
       (await Promise.all(products.map(({ id }) => state.plans(id)))).flat(),
     );
-    const scoped = await Promise.all(
-      [...rows.values()].map((row) =>
-        storyEvidence(state, row, grouped.get(row.id) ?? [], complete),
-      ),
+    const scoped = await mapLimit([...rows.values()], evidenceBatch, (row) =>
+      storyEvidence(state, row, grouped.get(row.id) ?? [], complete),
     );
     const accounts = new Set(
       teamIds.flatMap((id) => {

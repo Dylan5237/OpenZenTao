@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "./read-concurrency.ts";
 import type { ZentaoReadClient } from "../api/client.ts";
 import { listExecutionsIncludingClosed } from "../api/execution.ts";
 import { getCurrentUser } from "../api/org.ts";
@@ -95,20 +96,6 @@ async function readRows<T>(
     state.gaps.push({ source, reason: "分页未读完整。" });
   }
   return rows?.items ?? [];
-}
-
-async function readInBatches<T, U>(
-  items: readonly T[],
-  load: (item: T) => Promise<U>,
-): Promise<U[]> {
-  const results: U[] = [];
-  const concurrency = 8;
-  for (let index = 0; index < items.length; index += concurrency) {
-    results.push(
-      ...(await Promise.all(items.slice(index, index + concurrency).map(load))),
-    );
-  }
-  return results;
 }
 
 function toTaskItem(
@@ -416,8 +403,9 @@ export class ScheduleService {
         )
         .map((execution) => [execution.id, execution]),
     );
-    const lists = await readInBatches(
+    const lists = await mapWithConcurrency(
       [...uniqueExecutions.values()],
+      8,
       async (execution) => {
         const items = await readRows(state, `tasks:${execution.id}`, () =>
           listExecutionTasks(client, execution.id),
@@ -453,7 +441,7 @@ export class ScheduleService {
         inPeriod(taskId) &&
         rows.get(taskId)?.task.mode === "multi",
     );
-    await readInBatches(multiIds, async ({ taskId }) => {
+    await mapWithConcurrency(multiIds, 8, async ({ taskId }) => {
       const detail = await read(state, `task:${taskId}:detail`, () =>
         getTaskDetail(client, taskId),
       );

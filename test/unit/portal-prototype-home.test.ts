@@ -1389,7 +1389,7 @@ describe("WEB-03 原型角色工作台", () => {
     expect(ctx.navigate).not.toHaveBeenCalled();
   });
 
-  it("CR-022 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
+  it("CR-023 我的反馈识别完整 INT 回执，按本人权限核对进度，不把回执当标题搜", async () => {
     const { root, ctx } = page(
       "FB",
       "业务反馈者",
@@ -1643,7 +1643,7 @@ describe("WEB-03 原型角色工作台", () => {
     expect(ctx.openTool).not.toHaveBeenCalled();
   });
 
-  it("CR-022 测试就绪单列本人可见的研发完成但无测试任务，不能冒充可开测", async () => {
+  it("CR-023 测试就绪单列本人可见的研发完成但无测试任务，不能冒充可开测", async () => {
     const { root, ctx } = page(
       "QA",
       "测试人员",
@@ -1671,7 +1671,7 @@ describe("WEB-03 原型角色工作台", () => {
     ]);
     expect(root.textContent).not.toContain("可开始");
   });
-  it("CR-022 主管查看需求评审和个人后续评审任务，按需求去重", async () => {
+  it("CR-023 主管查看需求评审和个人后续评审任务，按需求去重", async () => {
     const { root, ctx } = page(
       "DM",
       "设计主管",
@@ -2311,7 +2311,7 @@ describe("Neon 首屏", () => {
       },
     });
     expect(call).toHaveBeenCalledWith("get_my_work", {
-      homeView: "full",
+      homeView: "agenda",
       markSeen: false,
     });
     shows(root, task.name, "范围未核实");

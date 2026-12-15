@@ -69,6 +69,7 @@ export async function notificationCatalog(
   scope: TaskDeadlineScope,
   options?: {
     readonly taskScope?: TaskDeadlineScope;
+    readonly basic?: boolean;
     readonly cachedInventory?: Awaited<ReturnType<typeof scanTaskInventory>>;
   },
 ) {
@@ -94,11 +95,13 @@ export async function notificationCatalog(
     read("executions", "无法读取禅道执行目录。", () =>
       listExecutions(directoryScope.client, boundary(directoryScope)),
     ),
-    options?.cachedInventory !== undefined
-      ? Promise.resolve(options.cachedInventory)
-      : read("tasks", "无法读取规则模拟所用任务。", () =>
-          scanTaskInventory(directoryScope),
-        ),
+    options?.basic
+      ? undefined
+      : options?.cachedInventory !== undefined
+        ? Promise.resolve(options.cachedInventory)
+        : read("tasks", "无法读取规则模拟所用任务。", () =>
+            scanTaskInventory(directoryScope),
+          ),
   ]);
   const pages = {
     users: userList,
@@ -154,7 +157,7 @@ export async function notificationCatalog(
       modules.set(key, { productId, id, name });
   }
   for (const { id } of products) {
-    if (!scope.isAuthorized()) break;
+    if (options?.basic || !scope.isAuthorized()) break;
     const entries = await read(`modules:${id}`, "无法读取该产品的模块。", () =>
       getProductModules(client, id),
     );
@@ -189,6 +192,7 @@ export async function notificationCatalog(
         status,
       }),
     ),
+    ...(options?.basic && { basic: true }),
     sampleTasks: (inventory?.tasks ?? [])
       .slice(0, 200)
       .map(({ id, name, product, module, project, execution, assignedTo }) => ({
