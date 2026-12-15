@@ -1,3 +1,8 @@
+import {
+  verifyDatabaseQuery,
+  withDatabaseQuery,
+  withIsolatedDatabaseQuery,
+} from "../api/client.ts";
 import { assertCapabilityExecutable } from "../api/capabilities.ts";
 import { listExecutions } from "../api/execution.ts";
 import { getInstanceConfig } from "../api/org.ts";
@@ -786,139 +791,149 @@ export function createTaskDeadlineAdjustService(options: Options) {
     receipt: DeadlineChange,
     routingDirectory?: NotificationDirectory,
   ): RevalidateDelivery {
-    return async (record, signal) => {
-      if (
-        mode === "off" ||
-        mode !== receipt.deliveryMode ||
-        record.scenario !== "task_deadline_changed" ||
-        record.objectType !== "task" ||
-        record.objectId !== receipt.taskId ||
-        record.instanceId !== receipt.instanceId ||
-        record.eventVersion !== receipt.requestId ||
-        receipt.instanceId !== scope.instanceId ||
-        receipt.writeState !== "confirmed"
-      )
-        return { valid: false, reasonCode: "scope_changed" };
-
-      const managerAccount = record.recipientAccount;
-      if (
-        hub
-          .listDeadlineChangeNotifications(receipt.requestId)
-          .some(
-            ({ recipientKey, state }) =>
-              recipientKey === managerAccount &&
-              settledDeadlineRecipients.has(state),
-          )
-      )
-        return { valid: false, reasonCode: "deadline_recipient_settled" };
-      const directory =
-        routingDirectory ??
-        (await freshManagerDirectory(scope, receipt, signal));
-      const reader = onlineManager(receipt.instanceId, managerAccount);
-      let detail: TaskDetail | undefined;
-      if (reader) {
-        detail = await readManagerTask(reader, receipt.taskId, signal);
-        if (!detail || typeof detail.product !== "number")
-          return { valid: false, reasonCode: "manager_acl_denied" };
-      } else {
+    return async (record, signal) =>
+      withIsolatedDatabaseQuery(async () => {
         if (
-          !isActive(scope) ||
-          (receipt.source === "bzt_workbench" &&
-            !scope.backgroundRead &&
-            scope.account !== receipt.operatorAccount &&
-            !options.adminAccounts?.includes(scope.account))
+          mode === "off" ||
+          mode !== receipt.deliveryMode ||
+          record.scenario !== "task_deadline_changed" ||
+          record.objectType !== "task" ||
+          record.objectId !== receipt.taskId ||
+          record.instanceId !== receipt.instanceId ||
+          record.eventVersion !== receipt.requestId ||
+          receipt.instanceId !== scope.instanceId ||
+          receipt.writeState !== "confirmed"
         )
-          throw new BztError("AUTH_FAILED", "等待有效的任务复核会话。");
-        const boundary = {
-          signal: scope.signal
-            ? AbortSignal.any([signal, scope.signal])
-            : signal,
-          isAuthorized: scope.isAuthorized,
-        };
-        try {
-          detail = await getTaskDetail(scope.client, receipt.taskId, boundary);
-          detail = await resolveTaskDetailProduct(
-            scope.client,
-            detail,
-            boundary,
-          );
-        } catch (error) {
-          if (
-            error instanceof BztError &&
-            (error.code === "PERMISSION_DENIED" || error.code === "NOT_FOUND")
-          )
-            throw new BztError("AUTH_FAILED", "等待主管的有效复核会话。");
-          throw error;
-        }
-        const proof = await verifyManagerAuthorization(
-          scope,
-          detail,
-          managerAccount,
-          directory,
-          signal,
-        );
-        if (!proof.allowed) {
-          if (proof.reasonCode === "manager_acl_denied")
-            return { valid: false, reasonCode: proof.reasonCode };
-          throw new BztError("AUTH_FAILED", "等待主管独立权限核验。");
-        }
-      }
-      if (receipt.source === "zentao_native")
-        detail = await nativeProject(
-          scope.instanceId,
-          detail,
-          reader ?? scope,
-          signal,
-        );
-      if (
-        options.authorizeAdjustmentNotice?.(receipt, detail) === false ||
-        (receipt.source === "zentao_native"
-          ? !matchesDeadlineChange(
-              await verifiedTaskActions(
-                (reader ?? scope).client,
-                detail,
-                { signal, isAuthorized: (reader ?? scope).isAuthorized },
-                (receipt.zentaoActionId ?? 1) - 1,
-              ),
-              receipt,
+          return { valid: false, reasonCode: "scope_changed" };
+
+        const managerAccount = record.recipientAccount;
+        if (
+          hub
+            .listDeadlineChangeNotifications(receipt.requestId)
+            .some(
+              ({ recipientKey, state }) =>
+                recipientKey === managerAccount &&
+                settledDeadlineRecipients.has(state),
             )
-          : hasLaterConfirmedChange(receipt) ||
-            detail.id !== receipt.taskId ||
-            detail.deleted !== false ||
-            detail.assignedTo !== receipt.operatorAccount ||
-            detail.deadline !== receipt.newDeadline) ||
-        !managers(scope, detail, receipt.source, directory).some(
-          (route) => route.managerAccount === managerAccount,
         )
-      )
-        return { valid: false, reasonCode: "manager_or_deadline_changed" };
-      if (
-        reader &&
-        (await options.authorizeManager?.(
-          scope,
-          detail,
-          managerAccount,
-          directory,
-        )) === false
-      )
-        return { valid: false, reasonCode: "manager_acl_denied" };
-      if (
-        !(await notificationLeafAllowed(scope, reader ?? scope, detail, signal))
-      )
-        return { valid: false, reasonCode: "parent_task_blocked" };
-      assertManagerDirectory(scope.instanceId, receipt, directory);
-      if (options.authorizeAdjustmentNotice?.(receipt, detail) === false)
-        return { valid: false, reasonCode: "manager_or_deadline_changed" };
-      return receipt.source === "zentao_native"
-        ? {
-            valid: true,
-            message: buildTaskDeadlineChangedMessage(detail, receipt, {
-              ...scope,
-              account: receipt.operatorAccount,
-            }),
+          return { valid: false, reasonCode: "deadline_recipient_settled" };
+        const directory =
+          routingDirectory ??
+          (await freshManagerDirectory(scope, receipt, signal));
+        const reader = onlineManager(receipt.instanceId, managerAccount);
+        let detail: TaskDetail | undefined;
+        if (reader) {
+          detail = await readManagerTask(reader, receipt.taskId, signal);
+          if (!detail || typeof detail.product !== "number")
+            return { valid: false, reasonCode: "manager_acl_denied" };
+        } else {
+          if (
+            !isActive(scope) ||
+            (receipt.source === "bzt_workbench" &&
+              !scope.backgroundRead &&
+              scope.account !== receipt.operatorAccount &&
+              !options.adminAccounts?.includes(scope.account))
+          )
+            throw new BztError("AUTH_FAILED", "等待有效的任务复核会话。");
+          const boundary = {
+            signal: scope.signal
+              ? AbortSignal.any([signal, scope.signal])
+              : signal,
+            isAuthorized: scope.isAuthorized,
+          };
+          try {
+            detail = await getTaskDetail(
+              scope.client,
+              receipt.taskId,
+              boundary,
+            );
+            detail = await resolveTaskDetailProduct(
+              scope.client,
+              detail,
+              boundary,
+            );
+          } catch (error) {
+            if (
+              error instanceof BztError &&
+              (error.code === "PERMISSION_DENIED" || error.code === "NOT_FOUND")
+            )
+              throw new BztError("AUTH_FAILED", "等待主管的有效复核会话。");
+            throw error;
           }
-        : { valid: true };
-    };
+          const proof = await verifyManagerAuthorization(
+            scope,
+            detail,
+            managerAccount,
+            directory,
+            signal,
+          );
+          if (!proof.allowed) {
+            if (proof.reasonCode === "manager_acl_denied")
+              return { valid: false, reasonCode: proof.reasonCode };
+            throw new BztError("AUTH_FAILED", "等待主管独立权限核验。");
+          }
+        }
+        if (receipt.source === "zentao_native")
+          detail = await nativeProject(
+            scope.instanceId,
+            detail,
+            reader ?? scope,
+            signal,
+          );
+        if (
+          options.authorizeAdjustmentNotice?.(receipt, detail) === false ||
+          (receipt.source === "zentao_native"
+            ? !matchesDeadlineChange(
+                await verifiedTaskActions(
+                  (reader ?? scope).client,
+                  detail,
+                  { signal, isAuthorized: (reader ?? scope).isAuthorized },
+                  (receipt.zentaoActionId ?? 1) - 1,
+                ),
+                receipt,
+              )
+            : hasLaterConfirmedChange(receipt) ||
+              detail.id !== receipt.taskId ||
+              detail.deleted !== false ||
+              detail.assignedTo !== receipt.operatorAccount ||
+              detail.deadline !== receipt.newDeadline) ||
+          !managers(scope, detail, receipt.source, directory).some(
+            (route) => route.managerAccount === managerAccount,
+          )
+        )
+          return { valid: false, reasonCode: "manager_or_deadline_changed" };
+        if (
+          reader &&
+          (await options.authorizeManager?.(
+            scope,
+            detail,
+            managerAccount,
+            directory,
+          )) === false
+        )
+          return { valid: false, reasonCode: "manager_acl_denied" };
+        if (
+          !(await notificationLeafAllowed(
+            scope,
+            reader ?? scope,
+            detail,
+            signal,
+          ))
+        )
+          return { valid: false, reasonCode: "parent_task_blocked" };
+        assertManagerDirectory(scope.instanceId, receipt, directory);
+        if (options.authorizeAdjustmentNotice?.(receipt, detail) === false)
+          return { valid: false, reasonCode: "manager_or_deadline_changed" };
+        return receipt.source === "zentao_native"
+          ? {
+              valid: true,
+              message: buildTaskDeadlineChangedMessage(detail, receipt, {
+                ...scope,
+                account: receipt.operatorAccount,
+              }),
+            }
+          : { valid: true };
+      });
   }
 
   function hasLaterConfirmedChange(receipt: DeadlineChange) {
@@ -1357,35 +1372,49 @@ export function createTaskDeadlineAdjustService(options: Options) {
     if (!routingPending && !commentPending)
       return summary(receipt, receipt.notifyState === "pending");
     const boundary = { signal: scope.signal, isAuthorized: scope.isAuthorized };
-    const current = await getTaskDetail(
-      scope.client,
-      receipt.taskId,
-      boundary,
-    ).catch(() => undefined);
-    if (
-      !current ||
-      current.id !== receipt.taskId ||
-      current.deleted === undefined
-    )
+    let resume:
+      | { readonly kind: "stop" }
+      | { readonly kind: "skip" }
+      | { readonly kind: "ready"; readonly task: TaskDetail };
+    try {
+      resume = await withDatabaseQuery(async () => {
+        const current = await getTaskDetail(
+          scope.client,
+          receipt.taskId,
+          boundary,
+        ).catch(() => undefined);
+        if (
+          !current ||
+          current.id !== receipt.taskId ||
+          current.deleted === undefined
+        )
+          return { kind: "stop" as const };
+        if (
+          current.deleted ||
+          current.assignedTo !== receipt.operatorAccount ||
+          current.deadline !== receipt.newDeadline
+        )
+          return { kind: "skip" as const };
+        const task = await resolveTaskDetailProduct(
+          scope.client,
+          current,
+          boundary,
+        ).catch(() => current);
+        if (!isActive(scope)) return { kind: "stop" as const };
+        const skip =
+          routingPending &&
+          options.authorizeAdjustmentNotice?.(receipt, task) === false;
+        await verifyDatabaseQuery();
+        return skip
+          ? { kind: "skip" as const }
+          : { kind: "ready" as const, task };
+      });
+    } catch {
       return summary(receipt);
-    if (
-      current.deleted ||
-      current.assignedTo !== receipt.operatorAccount ||
-      current.deadline !== receipt.newDeadline
-    )
-      return skipRouting(receipt);
-    const task = await resolveTaskDetailProduct(
-      scope.client,
-      current,
-      boundary,
-    ).catch(() => current);
-    if (!isActive(scope)) return summary(receipt);
-    const currentReceipt =
-      routingPending &&
-      options.authorizeAdjustmentNotice?.(receipt, task) === false
-        ? skipRouting(receipt)
-        : receipt;
-    return finishConfirmedWorkbench(scope, currentReceipt, task, {});
+    }
+    if (resume.kind === "stop") return summary(receipt);
+    if (resume.kind === "skip") return skipRouting(receipt);
+    return finishConfirmedWorkbench(scope, receipt, resume.task, {});
   }
 
   function workbenchActionLink(zentaoActionId: number | null) {
@@ -1444,12 +1473,101 @@ export function createTaskDeadlineAdjustService(options: Options) {
     const taskWatermarks = { ...baseline?.taskWatermarks };
     const gaps: TaskScan["gaps"] = [];
     let processingFailed = false;
-    for (const [taskId, visible] of tasks) {
-      const actionViews = visible.filter(
-        ({ task }) => task.actionsPresent === true,
-      );
-      const current = actionViews[0];
-      if (!current) {
+    type NativeEvent = {
+      action: TaskDetail["actions"][number];
+      history: ReturnType<typeof nativeDeadlineActions>[number]["history"];
+      scope: TaskDeadlineAdjustScope;
+      task: TaskDetail;
+    };
+    type NativeTaskPlan =
+      | { readonly kind: "missing"; readonly taskId: number }
+      | {
+          readonly kind: "failed";
+          readonly taskId: number;
+        }
+      | {
+          readonly kind: "baseline";
+          readonly taskId: number;
+          readonly taskKey: string;
+          readonly maxActionId: number;
+          readonly scope: TaskDeadlineAdjustScope;
+        }
+      | {
+          readonly kind: "events";
+          readonly taskId: number;
+          readonly taskKey: string;
+          readonly maxActionId: number;
+          readonly watermark: number;
+          readonly scope: TaskDeadlineAdjustScope;
+          readonly events: readonly NativeEvent[];
+        };
+    const plans = await withDatabaseQuery(async () => {
+      const planned: NativeTaskPlan[] = [];
+      for (const [taskId, visible] of tasks) {
+        const actionViews = visible.filter(
+          ({ task }) => task.actionsPresent === true,
+        );
+        const current = actionViews[0];
+        if (!current) {
+          planned.push({ kind: "missing", taskId });
+          continue;
+        }
+        const taskKey = String(taskId);
+        const maxActionId = Math.max(
+          ...actionViews.map(({ task }) => latestTaskActionId(task)),
+        );
+        const watermark =
+          taskWatermarks[taskKey] ??
+          (baseline?.legacyFloorActionId !== undefined &&
+          hub.hasNativeDeadlineCoverage(instanceId, taskId, deliveryMode)
+            ? baseline.legacyFloorActionId
+            : undefined);
+        if (watermark === undefined) {
+          planned.push({
+            kind: "baseline",
+            taskId,
+            taskKey,
+            maxActionId,
+            scope: current.scope,
+          });
+          continue;
+        }
+        try {
+          const events = new Map<number, NativeEvent>();
+          for (const { scope, task: raw } of actionViews) {
+            // 只核实水位之后的改期，读不到原生账号就保留水位和缺口。
+            const task = await verifiedTaskActions(
+              scope.client,
+              raw,
+              { signal: scope.signal, isAuthorized: scope.isAuthorized },
+              watermark,
+            );
+            for (const event of nativeDeadlineActions(task)) {
+              if (event.action.id > watermark && !events.has(event.action.id))
+                events.set(event.action.id, { ...event, scope, task });
+            }
+          }
+          planned.push({
+            kind: "events",
+            taskId,
+            taskKey,
+            maxActionId,
+            watermark,
+            scope: current.scope,
+            events: [...events.values()].sort(
+              (a, b) => a.action.id - b.action.id,
+            ),
+          });
+        } catch {
+          planned.push({ kind: "failed", taskId });
+        }
+      }
+      await verifyDatabaseQuery();
+      return planned;
+    });
+    for (const plan of plans) {
+      const { taskId } = plan;
+      if (plan.kind === "missing") {
         gaps.push({
           source: `任务 #${taskId}`,
           reasonCode: "schema_mismatch",
@@ -1457,58 +1575,34 @@ export function createTaskDeadlineAdjustService(options: Options) {
         });
         continue;
       }
-      const taskKey = String(taskId);
+      if (plan.kind === "failed") {
+        processingFailed = true;
+        gaps.push({
+          source: `任务 #${taskId}`,
+          reasonCode: "read_unavailable",
+          reason: "任务的原生改期需要后续轮次复核。",
+        });
+        continue;
+      }
       try {
         const processed = await options.coordinator.withTargets(
-          current.scope.instanceHash,
+          plan.scope.instanceHash,
           [{ type: "task", id: taskId }],
           async () => {
-            const maxActionId = Math.max(
-              ...actionViews.map(({ task }) => latestTaskActionId(task)),
-            );
-            const watermark =
-              taskWatermarks[taskKey] ??
-              (baseline?.legacyFloorActionId !== undefined &&
-              hub.hasNativeDeadlineCoverage(instanceId, taskId, deliveryMode)
-                ? baseline.legacyFloorActionId
-                : undefined);
-            if (watermark === undefined) {
-              taskWatermarks[taskKey] = maxActionId;
+            if (plan.kind === "baseline") {
+              taskWatermarks[plan.taskKey] = plan.maxActionId;
               return true;
             }
-            const events = new Map<
-              number,
-              {
-                action: TaskDetail["actions"][number];
-                history: ReturnType<
-                  typeof nativeDeadlineActions
-                >[number]["history"];
-                scope: TaskDeadlineAdjustScope;
-                task: TaskDetail;
-              }
-            >();
-            for (const { scope, task: raw } of actionViews) {
-              // 只核实水位之后的改期，读不到原生账号就保留水位和缺口。
-              const task = await verifiedTaskActions(
-                scope.client,
-                raw,
-                { signal: scope.signal, isAuthorized: scope.isAuthorized },
-                watermark,
-              );
-              for (const event of nativeDeadlineActions(task)) {
-                if (event.action.id > watermark && !events.has(event.action.id))
-                  events.set(event.action.id, { ...event, scope, task });
-              }
-            }
-            for (const event of [...events.values()].sort(
-              (a, b) => a.action.id - b.action.id,
-            )) {
+            for (const event of plan.events) {
               if (!(await processEvent(event))) return false;
             }
-            taskWatermarks[taskKey] = Math.max(watermark, maxActionId);
+            taskWatermarks[plan.taskKey] = Math.max(
+              plan.watermark,
+              plan.maxActionId,
+            );
             return true;
           },
-          { signal: current.scope.signal },
+          { signal: plan.scope.signal },
         );
         if (processed) continue;
       } catch {
@@ -1833,35 +1927,42 @@ export function createTaskDeadlineAdjustService(options: Options) {
     },
   ) {
     const boundary = { signal, isAuthorized: scope.isAuthorized };
-    let task: TaskDetail;
+    let evidence:
+      { readonly task: TaskDetail; readonly resolved: TaskDetail } | undefined;
     try {
-      task =
-        knownTask ??
-        (await getTaskDetail(scope.client, receipt.taskId, boundary));
-      task = await verifiedTaskActions(
-        scope.client,
-        task,
-        boundary,
-        receipt.previousMaxActionId ?? 0,
-      );
-      if (
-        task.id !== receipt.taskId ||
-        task.deleted !== false ||
-        task.deadline !== receipt.newDeadline ||
-        (requireAssignee && task.assignedTo !== scope.account)
-      )
-        return;
+      evidence = await withDatabaseQuery(async () => {
+        let task =
+          knownTask ??
+          (await getTaskDetail(scope.client, receipt.taskId, boundary));
+        task = await verifiedTaskActions(
+          scope.client,
+          task,
+          boundary,
+          receipt.previousMaxActionId ?? 0,
+        );
+        if (
+          task.id !== receipt.taskId ||
+          task.deleted !== false ||
+          task.deadline !== receipt.newDeadline ||
+          (requireAssignee && task.assignedTo !== scope.account)
+        )
+          return undefined;
+        if (signal?.aborted || !scope.isAuthorized()) return undefined;
+        const resolved = await resolveTaskDetailProduct(
+          scope.client,
+          task,
+          boundary,
+        ).catch(() => task);
+        if (signal?.aborted || !scope.isAuthorized()) return undefined;
+        await verifyDatabaseQuery();
+        return { task, resolved };
+      });
     } catch {
       // 禅道未能提供确证，留待后续对账。
       return;
     }
-    if (signal?.aborted || !scope.isAuthorized()) return;
-    const resolved = await resolveTaskDetailProduct(
-      scope.client,
-      task,
-      boundary,
-    ).catch(() => task);
-    if (signal?.aborted || !scope.isAuthorized()) return;
+    if (!evidence) return;
+    const { resolved } = evidence;
     const zentaoActionId = findTaskDeadlineWriteAction(
       resolved,
       receipt.operatorAccount,

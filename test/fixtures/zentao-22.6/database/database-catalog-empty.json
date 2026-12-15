@@ -1,0 +1,7 @@
+{
+  "endpoint": "database-catalog",
+  "status": 200,
+  "body": {
+    "products": []
+  }
+}

@@ -15,6 +15,7 @@ const {
   initializePortalSession,
   loginModeNoteText,
   navigationFor,
+  readNavCounts,
   resolveDeadlineLocationAction,
   takeLaunchFragment,
   watchLaunchFragment,
@@ -1041,4 +1042,142 @@ it("成员排期在管理岗单一可见团队时带出成员，保留指定范�
     expect(app.schedulePreset(role, [])).toBeUndefined();
   }
   expect(app.schedulePreset("QA", [team])).toBeUndefined();
+});
+
+it("CR-025 同一次页面加载的并行读取只提交一组，保持顺序、隔离失败，写入及下一次刷新单独发送", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      json({ account: "demo", roles: [fb], serverMode: true, readBatch: true }),
+    )
+    .mockResolvedValueOnce(
+      json({
+        results: [
+          { statusCode: 200, body: { ok: true, data: { total: 7 } } },
+          {
+            statusCode: 400,
+            body: { code: "INVALID_INPUT", message: "查询条件无效" },
+          },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(json({ ok: true, data: { total: 8 } }))
+    .mockResolvedValueOnce(json({ ok: true }));
+  const portal = createPortalSession(request);
+  await portal.restore();
+  const scope = portal.scope();
+  const [left, right] = await Promise.allSettled([
+    scope.call("query_stories", { limit: 20 }),
+    scope.call("get_my_work", { markSeen: false }),
+  ]);
+  expect(left).toMatchObject({
+    status: "fulfilled",
+    value: { data: { total: 7 } },
+  });
+  expect(right).toMatchObject({
+    status: "rejected",
+    reason: { status: 400, code: "INVALID_INPUT" },
+  });
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({
+    reads: [
+      { role: "FB", tool: "query_stories", input: { limit: 20 } },
+      { role: "FB", tool: "get_my_work", input: { markSeen: false } },
+    ],
+  });
+  await expect(
+    scope.call("query_stories", { limit: 20 }),
+  ).resolves.toMatchObject({ data: { total: 8 } });
+  await scope.call("create_story", {});
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(String(request.mock.calls[3]?.[1]?.body))).toMatchObject({
+    tool: "create_story",
+  });
+});
+
+it("CR-025 导航计数禁用旧快照后实时读取，不补发缓存或重复请求", async () => {
+  const slotAttributes = new Map<string, string>();
+  const slot = {
+    className: "",
+    textContent: "",
+    setAttribute: (name: string, value: string) =>
+      slotAttributes.set(name, value),
+    removeAttribute: (name: string) => slotAttributes.delete(name),
+    remove: () => {},
+  };
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      className: "",
+      textContent: "",
+      setAttribute: slot.setAttribute,
+      removeAttribute: slot.removeAttribute,
+      remove: slot.remove,
+    }),
+  });
+  try {
+    const controller = new AbortController();
+    const role = {
+      id: "DS",
+      label: "设计人员",
+      actions: [
+        "get_monthly_dev_queue",
+        "scan_workflow_risks",
+        "query_stories",
+        "create_story",
+        "get_story_progress",
+      ],
+    };
+    const sections = accountSections({ roles: [role], serverMode: true });
+    const targets = new Map(
+      ["schedule", "release-risks", "intake", "stories"].map((id) => [
+        id,
+        { disabled: false, append: () => {} },
+      ]),
+    );
+    const nav = {
+      querySelector: (selector: string) => {
+        const id = selector.match(/data-view="([^"]+)"/u)?.[1] ?? "";
+        return targets.get(id) ?? null;
+      },
+    };
+    const calls: unknown[][] = [];
+    const viewContext = vi.fn(() => ({
+      signal: controller.signal,
+      current: () => true,
+      call: vi.fn(async (...args: unknown[]) => {
+        calls.push(args);
+        return { ok: false };
+      }),
+    }));
+    await readNavCounts(controller.signal, {
+      sections,
+      nav: nav as never,
+      badges: new Map<string, number>(),
+      viewContext: viewContext as never,
+    });
+    expect(calls).toHaveLength(4);
+    expect(calls.every((args) => args.length === 2)).toBe(true);
+    expect(calls.every((args) => !args.includes("cached"))).toBe(true);
+    expect(calls.map(([tool]) => tool)).toEqual([
+      "get_monthly_dev_queue",
+      "scan_workflow_risks",
+      "query_stories",
+      "query_stories",
+    ]);
+    expect(calls[2]?.[1]).toEqual({
+      type: "requirement",
+      unlinked: true,
+      role: "assigned",
+      limit: 1,
+    });
+    expect(calls[3]?.[1]).toEqual({
+      type: "story",
+      category: "design",
+      progress: ["待移交"],
+      limit: 1,
+    });
+    expect(viewContext).toHaveBeenCalledTimes(4);
+    expect(slotAttributes.has("aria-busy")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

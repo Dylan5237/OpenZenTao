@@ -20,7 +20,7 @@ export const freeTextFields = words(
 // Unrecognized object keys may themselves be account IDs or business labels.
 const structuralFields = words(`
   endpoint body response profile user userinfo users departments department depttree todos
-  data item items rows records list payload result error errors message status code detail
+  data item items rows records list payload incomplete result error errors message status code detail
   metadata meta nested children root parent path paths object objecttype objectid action
   id ids active disabled deleted isparent required optional total totalcount page pageid
   pager pagecount rectotal pagetotal recperpage limit offset count hasmore browsetype mode module moduleid
@@ -126,7 +126,7 @@ const endpointSlugs = words(`
   story-view story-view-v2 requirement-list requirements requirement-detail requirement-view
   projects executions executions-v1 executions-v2 active-executions all-executions execution-tasks
   tasks task-detail product-bugs project-bugs product-releases releases story-create story-create-meta
-  product-stories product-requirements story-create-metadata
+  product-stories product-requirements story-create-metadata database-catalog database-collector
 `);
 
 export const isIdString = (value: string): boolean => /^-?\d+$/u.test(value);

@@ -8,13 +8,18 @@ import { pageSchema } from "./internal/read-page.ts";
 export async function listProductRequirements(
   client: ZentaoReadClient,
   productId: number,
+  status: "all" | "unclosed" = "unclosed",
 ): Promise<{ items: Story[]; truncated: boolean }> {
   const { http, timezone } = getReadClient(client);
   const result = await paginate(
     http,
     {
       pathTemplate: "/api.php/v2/product/browse",
-      query: { productID: productId, storyType: "requirement" },
+      query: {
+        productID: productId,
+        storyType: "requirement",
+        ...(status === "all" && { browseType: "all" }),
+      },
       objectId: productId,
       schemaFields: ["stories", "total", "pager"],
     },

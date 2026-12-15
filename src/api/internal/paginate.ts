@@ -13,6 +13,7 @@ interface PaginationOptions<T> {
   readonly schema: z.ZodType<{
     items: readonly T[];
     total?: number;
+    scopeIncomplete?: boolean;
     page?: number;
     limit?: number;
   }>;
@@ -41,6 +42,7 @@ export async function paginate<T>(
   const items: T[] = [];
   const seen = new Set<number>();
   let received = 0;
+  let scopeIncomplete = false;
   let total: number | undefined;
   const [sizeKey, pageKey] =
     mode === "v1"
@@ -54,6 +56,7 @@ export async function paginate<T>(
       },
       schema,
     );
+    scopeIncomplete ||= data.scopeIncomplete === true;
     if (stableScope) {
       if (
         data.total === undefined ||
@@ -76,8 +79,9 @@ export async function paginate<T>(
     received += pageCount;
     total = data.total ?? total;
     if (total !== undefined && received >= total)
-      return { items, truncated: false };
-    if (pageCount < pageSize) return { items, truncated: total !== undefined };
+      return { items, truncated: scopeIncomplete };
+    if (pageCount < pageSize)
+      return { items, truncated: scopeIncomplete || total !== undefined };
   }
   return { items, truncated: true };
 }

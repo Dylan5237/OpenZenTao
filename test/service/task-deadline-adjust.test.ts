@@ -1,11 +1,15 @@
+import { withDatabaseFixture } from "../native-contract.setup.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { loadNotificationDirectory } from "../../src/services/background-notifications.ts";
-import type { ZentaoReadClient } from "../../src/api/client.ts";
+import {
+  createZentaoReadClient,
+  type ZentaoReadClient,
+} from "../../src/api/client.ts";
 import type { WecomApplicationWithVisibility } from "../../src/api/wecom-application.ts";
 import { teamConfigSchema } from "../../src/core/config.ts";
 import { departmentNodeDto, userDto } from "../../src/core/dto/org.ts";
@@ -2680,4 +2684,204 @@ it("P2-1c 后台出箱重试前若任务已被后续确认改期覆盖，即便�
     reasonCode: "manager_or_deadline_changed",
   });
   expect(fx.send).toHaveBeenCalledTimes(2);
+});
+
+describe("CR-025 改期原生扫描数据库批次", () => {
+  const taskDay = "2026-12-03";
+  function databaseAdjustFixture() {
+    const parts: string[] = [];
+    const actions = new Map<number, unknown[]>([
+      [31, []],
+      [32, []],
+    ]);
+    let failCheck = false;
+    const baseTask = (id: number, execution: number) => ({
+      id,
+      execution,
+      project: 108,
+      product: 29,
+      module: 4,
+      story: 0,
+      parent: 0,
+      isParent: false,
+      name: "测试工作",
+      type: "devel",
+      mode: "single",
+      status: "doing",
+      assignedTo: "alice",
+      openedBy: "bob",
+      deadline: taskDay,
+      estStarted: "2026-12-01",
+      lastEditedDate: "2026-12-02 09:00:00",
+      deleted: false,
+      estimate: 3,
+      left: 2,
+      consumed: 1,
+    });
+    const tasks = [31, 32].map((id, index) => baseTask(id, 7 + index));
+    const fetchMock = vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      parts.push(part);
+      if (part === "check" && failCheck)
+        return Response.json({
+          version: 1,
+          part,
+          account: "alice",
+          viewer: 1,
+          revision: "b".repeat(64),
+          complete: true,
+          payload: {},
+        });
+      const detailRows = tasks.map((task) => ({
+        id: task.id,
+        execution: task.execution,
+        story: 0,
+        actions: actions.get(task.id) ?? [],
+        team: [],
+      }));
+      const payload: Record<string, unknown> =
+        part === "catalog"
+          ? {
+              incomplete: [],
+              productScopes: [{ id: 29 }],
+              taskScopes: [{ id: 7 }, { id: 8 }],
+              products: [
+                { id: 29, name: "离线产品", status: "normal", deleted: false },
+              ],
+              projects: [{ id: 108, name: "项目", status: "doing" }],
+              executions: [
+                {
+                  id: 7,
+                  project: 108,
+                  name: "执行 7",
+                  type: "sprint",
+                  status: "doing",
+                  begin: null,
+                  end: null,
+                },
+                {
+                  id: 8,
+                  project: 108,
+                  name: "执行 8",
+                  type: "sprint",
+                  status: "doing",
+                  begin: null,
+                  end: null,
+                },
+              ],
+              modules: [],
+              teams: [],
+            }
+          : part === "tasks"
+            ? { tasks, incomplete: [] }
+            : part === "taskDetails"
+              ? { details: detailRows }
+              : {};
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision: "a".repeat(64),
+        complete: true,
+        payload,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = withDatabaseFixture(() =>
+      createZentaoReadClient({
+        baseUrl: "https://zentao.invalid",
+        account: "alice",
+        token: "offline-token",
+        clock: () => taskNow,
+        logSink: () => {},
+      }),
+    );
+    return {
+      parts,
+      client,
+      setActions: (id: number, next: unknown[]) => actions.set(id, next),
+      setFailCheck: (value: boolean) => {
+        failCheck = value;
+      },
+    };
+  }
+  it("同一次扫描复用任务动作批次且复核失败不推进基线", async () => {
+    const fx = fixture();
+    const db = databaseAdjustFixture();
+    const scope = { ...fx.scope, client: db.client };
+    const service = fx.createService("send", { managerScopes: [] });
+    try {
+      const first = await scanTaskInventory(scope);
+      expect(first.tasks.map(({ id }) => id).sort()).toEqual([31, 32]);
+      const baselineKey = "native-deadline-actions:instanceA:send";
+      fx.hub.saveBaseline(baselineKey, {
+        version: 2,
+        establishedAt: taskNow,
+        taskWatermarks: { "31": 0, "32": 0 },
+      });
+      for (const id of [31, 32])
+        db.setActions(id, [
+          {
+            id: 100 + id,
+            actor: "pm",
+            action: "edited",
+            date: "2026-12-03 09:00:00",
+            comment: null,
+            history: [{ field: "deadline", old: "", new: taskDay }],
+          },
+        ]);
+      const second = await scanTaskInventory(scope);
+      db.parts.length = 0;
+      await service.discoverNativeDeadlineChanges([
+        { scope, inventory: second },
+      ]);
+      expect(db.parts.filter((part) => part === "tasks")).toHaveLength(1);
+      expect(db.parts.filter((part) => part === "taskDetails")).toHaveLength(1);
+      expect(db.parts.filter((part) => part === "check")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("原生改期扫描复核失败时不保存基线", async () => {
+    const fx = fixture();
+    const db = databaseAdjustFixture();
+    const scope = { ...fx.scope, client: db.client };
+    const service = fx.createService("send", { managerScopes: [] });
+    try {
+      const baselineKey = "native-deadline-actions:instanceA:send";
+      fx.hub.saveBaseline(baselineKey, {
+        version: 2,
+        establishedAt: taskNow,
+        taskWatermarks: { "31": 0, "32": 0 },
+      });
+      for (const id of [31, 32])
+        db.setActions(id, [
+          {
+            id: 200 + id,
+            actor: "pm",
+            action: "edited",
+            date: "2026-12-03 09:00:00",
+            comment: null,
+            history: [{ field: "deadline", old: "", new: taskDay }],
+          },
+        ]);
+      const inventory = await scanTaskInventory(scope);
+      db.setFailCheck(true);
+      await expect(
+        service.discoverNativeDeadlineChanges([{ scope, inventory }]),
+      ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+      expect(fx.hub.getBaseline(baselineKey, z.json())).toMatchObject({
+        taskWatermarks: { "31": 0, "32": 0 },
+      });
+      expect(
+        fx.hub.findDeadlineChangeByZentaoAction("instanceA", 231),
+      ).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

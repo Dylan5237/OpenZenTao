@@ -1,3 +1,8 @@
+import { withDatabaseFixture } from "../native-contract.setup.ts";
+import {
+  afterDatabaseCheck,
+  createZentaoReadClient,
+} from "../../src/api/client.ts";
 import { getTaskDetail } from "../../src/api/task.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -704,4 +709,516 @@ it("C 阶段仅开启每日汇总、关闭全部单条关键事件与超期持�
     pending: 0,
     cancelled: 0,
   });
+});
+
+it("CR-025 数据库扫描同轮复用分组并在派发前独立复核", async () => {
+  const fake = fakeDeadlineApi();
+  const rows = [...fake.tasks.values()];
+  const parts: string[] = [];
+  const queryPayload = (part: string) => {
+    switch (part) {
+      case "catalog":
+        return {
+          incomplete: [],
+          productScopes: [{ id: 29 }],
+          taskScopes: [{ id: 7 }, { id: 8 }],
+          products: [
+            { id: 29, name: "离线产品", status: "normal", deleted: false },
+          ],
+          projects: [{ id: 108, name: "项目", status: "doing" }],
+          executions: [
+            {
+              id: 7,
+              project: 108,
+              name: "执行 7",
+              type: "sprint",
+              status: "doing",
+              begin: null,
+              end: null,
+            },
+            {
+              id: 8,
+              project: 108,
+              name: "执行 8",
+              type: "sprint",
+              status: "doing",
+              begin: null,
+              end: null,
+            },
+          ],
+          modules: [],
+          teams: [],
+        };
+      case "tasks":
+        return {
+          tasks: rows.map((row) => ({
+            ...row,
+            story: 0,
+            parent: 0,
+          })),
+          incomplete: [],
+        };
+      case "taskDetails":
+        return {
+          details: rows.map((row) => ({
+            id: row.id,
+            execution: row.execution,
+            story: 0,
+            actions: [],
+            team: [],
+          })),
+        };
+      default:
+        return {};
+    }
+  };
+  const checkRevision = "a".repeat(64);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      parts.push(part);
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision: checkRevision,
+        complete: true,
+        payload: queryPayload(part),
+      });
+    }),
+  );
+  const client = withDatabaseFixture(() =>
+    createZentaoReadClient({
+      baseUrl: "https://zentao.invalid",
+      account: "alice",
+      token: "offline-token",
+      clock: () => taskNow,
+      logSink: () => {},
+    }),
+  );
+  const setting = activeNotification.taskDeadlineNotify;
+  if (!setting || setting.mode === "off") throw new Error("invalid fixture");
+  const scope = {
+    instanceId: "instanceA",
+    account: "alice",
+    client,
+    team: fake.team,
+    clock: () => taskNow,
+    isAuthorized: () => true,
+    timezone: "Asia/Shanghai",
+    settings: setting,
+  };
+  try {
+    const scan = await scanResponsibleTasks(scope);
+    expect(scan.tasks.map(({ id }) => id).sort()).toEqual([31, 32]);
+    expect(parts.filter((part) => part !== "check").sort()).toEqual([
+      "catalog",
+      "taskDetails",
+      "tasks",
+    ]);
+    expect(parts.filter((part) => part === "check")).toHaveLength(1);
+  } finally {
+  }
+});
+
+it("CR-025 数据库扫描复核失败不保存基线或发送", async () => {
+  const fake = fakeDeadlineApi();
+  const rows = [...fake.tasks.values()];
+  let failCheck = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      if (part === "check" && failCheck) {
+        return Response.json({
+          version: 1,
+          part,
+          account: "alice",
+          viewer: 1,
+          revision: "b".repeat(64),
+          complete: true,
+          payload: {},
+        });
+      }
+      const payload =
+        part === "catalog"
+          ? {
+              incomplete: [],
+              productScopes: [{ id: 29 }],
+              taskScopes: [{ id: 7 }, { id: 8 }],
+              products: [
+                { id: 29, name: "离线产品", status: "normal", deleted: false },
+              ],
+              projects: [{ id: 108, name: "项目", status: "doing" }],
+              executions: [
+                {
+                  id: 7,
+                  project: 108,
+                  name: "执行 7",
+                  type: "sprint",
+                  status: "doing",
+                  begin: null,
+                  end: null,
+                },
+                {
+                  id: 8,
+                  project: 108,
+                  name: "执行 8",
+                  type: "sprint",
+                  status: "doing",
+                  begin: null,
+                  end: null,
+                },
+              ],
+              modules: [],
+              teams: [],
+            }
+          : part === "tasks"
+            ? {
+                tasks: rows.map((row) => ({ ...row, story: 0, parent: 0 })),
+                incomplete: [],
+              }
+            : part === "taskDetails"
+              ? {
+                  details: rows.map((row) => ({
+                    id: row.id,
+                    execution: row.execution,
+                    story: 0,
+                    actions: [],
+                    team: [],
+                  })),
+                }
+              : {};
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision: "a".repeat(64),
+        complete: true,
+        payload,
+      });
+    }),
+  );
+  const client = withDatabaseFixture(() =>
+    createZentaoReadClient({
+      baseUrl: "https://zentao.invalid",
+      account: "alice",
+      token: "offline-token",
+      clock: () => taskNow,
+      logSink: () => {},
+    }),
+  );
+  const dataDir = mkdtempSync(join(tmpdir(), "bzt-risk-db-"));
+  const hub = createNotificationHub({
+    dataDir,
+    clock: () => taskNow,
+    identityResolver: createWecomIdentityResolver(
+      activeNotification.identities ?? [],
+    ),
+    logSink: () => {},
+  });
+  try {
+    const baseline = vi.spyOn(hub, "saveBaseline");
+    const setting = activeNotification.taskDeadlineNotify;
+    if (!setting || setting.mode === "off") throw new Error("invalid fixture");
+    const scope: TaskDeadlineScope = {
+      client,
+      account: "alice",
+      instanceId: "instanceA",
+      team: fake.team,
+      clock: () => taskNow,
+      timezone: "Asia/Shanghai",
+      settings: setting,
+      isAuthorized: () => true,
+    };
+    failCheck = true;
+    await expect(
+      runTaskDeadlineNotifications(scope, hub),
+    ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(baseline).not.toHaveBeenCalled();
+    expect(hub.summary().simulated).toBe(0);
+  } finally {
+    hub.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+function databaseDeadlineApi() {
+  const fake = fakeDeadlineApi();
+  const rows = [...fake.tasks.values()];
+  const parts: string[] = [];
+  let failCheck = false;
+  let authorized = true;
+  let abortOnPart: string | undefined;
+  let abortController: AbortController | undefined;
+  let unauthorizedOnPart: string | undefined;
+  let trackPending = false;
+  let pendingSaves = 0;
+  const queryPayload = (part: string) => {
+    switch (part) {
+      case "catalog":
+        return {
+          incomplete: [],
+          productScopes: [{ id: 29 }],
+          taskScopes: [{ id: 7 }, { id: 8 }],
+          products: [
+            { id: 29, name: "离线产品", status: "normal", deleted: false },
+          ],
+          projects: [{ id: 108, name: "项目", status: "doing" }],
+          executions: [
+            {
+              id: 7,
+              project: 108,
+              name: "执行 7",
+              type: "sprint",
+              status: "doing",
+              begin: null,
+              end: null,
+            },
+            {
+              id: 8,
+              project: 108,
+              name: "执行 8",
+              type: "sprint",
+              status: "doing",
+              begin: null,
+              end: null,
+            },
+          ],
+          modules: [],
+          teams: [],
+        };
+      case "tasks":
+        return {
+          tasks: rows.map((row) => ({ ...row, story: 0, parent: 0 })),
+          incomplete: [],
+        };
+      case "taskDetails":
+        return {
+          details: rows.map((row) => ({
+            id: row.id,
+            execution: row.execution,
+            story: 0,
+            actions: [],
+            team: [],
+          })),
+        };
+      default:
+        return {};
+    }
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      parts.push(part);
+      if (trackPending)
+        afterDatabaseCheck(() => {
+          pendingSaves += 1;
+        });
+      if (part === unauthorizedOnPart) authorized = false;
+      if (part === abortOnPart) abortController?.abort();
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision:
+          part === "check" && failCheck ? "b".repeat(64) : "a".repeat(64),
+        complete: true,
+        payload: queryPayload(part),
+      });
+    }),
+  );
+  const client = withDatabaseFixture(() =>
+    createZentaoReadClient({
+      baseUrl: "https://zentao.invalid",
+      account: "alice",
+      token: "offline-token",
+      clock: () => taskNow,
+      logSink: () => {},
+    }),
+  );
+  return {
+    client,
+    team: fake.team,
+    parts,
+    authorized: () => authorized,
+    setFailCheck: (value: boolean) => {
+      failCheck = value;
+    },
+    setAbortOnPart: (part: string, controller: AbortController) => {
+      abortOnPart = part;
+      abortController = controller;
+    },
+    setUnauthorizedOnPart: (part: string) => {
+      unauthorizedOnPart = part;
+    },
+    trackPending: () => {
+      trackPending = true;
+    },
+    pendingSaves: () => pendingSaves,
+  };
+}
+
+function databaseDeadlineResources(
+  fx: ReturnType<typeof databaseDeadlineApi>,
+  overrides: Partial<TaskDeadlineScope> = {},
+) {
+  const dataDir = mkdtempSync(join(tmpdir(), "bzt-risk-db-"));
+  const hub = createNotificationHub({
+    dataDir,
+    clock: () => taskNow,
+    identityResolver: createWecomIdentityResolver(
+      activeNotification.identities ?? [],
+    ),
+    logSink: () => {},
+  });
+  resources.defer(() => {
+    hub.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const setting = activeNotification.taskDeadlineNotify;
+  if (!setting || setting.mode === "off") throw new Error("invalid fixture");
+  const scope: TaskDeadlineScope = {
+    client: fx.client,
+    account: "alice",
+    instanceId: "instanceA",
+    team: fx.team,
+    clock: () => taskNow,
+    timezone: "Asia/Shanghai",
+    settings: setting,
+    isAuthorized: fx.authorized,
+    ...overrides,
+  };
+  return { hub, scope };
+}
+
+it.each(["abort", "revoke"] as const)(
+  "CR-025 数据库任务扫描在%s时保持 partial 与 round_ended 并丢弃 pending 索引",
+  async (mode) => {
+    const fx = databaseDeadlineApi();
+    const controller = new AbortController();
+    fx.trackPending();
+    if (mode === "abort") fx.setAbortOnPart("check", controller);
+    else fx.setUnauthorizedOnPart("check");
+    const { hub, scope } = databaseDeadlineResources(
+      fx,
+      mode === "abort" ? { signal: controller.signal } : {},
+    );
+    const baseline = vi.spyOn(hub, "saveBaseline");
+    const result = await runTaskDeadlineNotifications(scope, hub);
+    expect(result.completeness).toBe("partial");
+    expect(result.results).toEqual([]);
+    expect(result.gaps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: "轮次", reasonCode: "round_ended" }),
+      ]),
+    );
+    expect(fx.parts).toContain("check");
+    expect(fx.pendingSaves()).toBe(0);
+    expect(baseline).not.toHaveBeenCalled();
+    expect(hub.summary().simulated).toBe(0);
+  },
+);
+
+it("CR-025 数据库任务扫描中止后不再执行复核", async () => {
+  const fx = databaseDeadlineApi();
+  const controller = new AbortController();
+  fx.trackPending();
+  fx.setAbortOnPart("tasks", controller);
+  const { hub, scope } = databaseDeadlineResources(fx, {
+    signal: controller.signal,
+  });
+  const baseline = vi.spyOn(hub, "saveBaseline");
+  const result = await runTaskDeadlineNotifications(scope, hub);
+  expect(result).toMatchObject({
+    completeness: "partial",
+    results: [],
+  });
+  expect(result.gaps).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source: "轮次", reasonCode: "round_ended" }),
+    ]),
+  );
+  expect(fx.parts).not.toContain("check");
+  expect(fx.pendingSaves()).toBe(0);
+  expect(baseline).not.toHaveBeenCalled();
+  expect(hub.summary().simulated).toBe(0);
+});
+
+it.each(["abort", "revoke"] as const)(
+  "CR-025 数据库汇总轮次在%s时保持 partial 与 round_ended 且不建基线或发送",
+  async (mode) => {
+    const fx = databaseDeadlineApi();
+    const controller = new AbortController();
+    fx.trackPending();
+    if (mode === "abort") fx.setAbortOnPart("check", controller);
+    else fx.setUnauthorizedOnPart("check");
+    const { hub, scope } = databaseDeadlineResources(fx, {
+      ...(mode === "abort" ? { signal: controller.signal } : {}),
+      notificationPolicy: taskNotifyPolicySchema.parse({ enabled: true }),
+    });
+    const baseline = vi.spyOn(hub, "saveBaseline");
+    const result = await runTaskDeadlineNotifications(scope, hub);
+    expect(result).toMatchObject({
+      completeness: "partial",
+      gaps: [{ source: "轮次", reasonCode: "round_ended" }],
+      results: [],
+    });
+    expect(fx.parts).toContain("check");
+    expect(fx.pendingSaves()).toBe(0);
+    expect(baseline).not.toHaveBeenCalled();
+    expect(hub.summary().simulated).toBe(0);
+  },
+);
+
+it("CR-025 数据库汇总轮次扫描中止后不再执行复核", async () => {
+  const fx = databaseDeadlineApi();
+  const controller = new AbortController();
+  fx.trackPending();
+  fx.setAbortOnPart("tasks", controller);
+  const { hub, scope } = databaseDeadlineResources(fx, {
+    signal: controller.signal,
+    notificationPolicy: taskNotifyPolicySchema.parse({ enabled: true }),
+  });
+  const baseline = vi.spyOn(hub, "saveBaseline");
+  const result = await runTaskDeadlineNotifications(scope, hub);
+  expect(result.completeness).toBe("partial");
+  expect(result.results).toEqual([]);
+  expect(result.gaps).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source: "轮次", reasonCode: "round_ended" }),
+    ]),
+  );
+  expect(fx.parts).not.toContain("check");
+  expect(fx.pendingSaves()).toBe(0);
+  expect(baseline).not.toHaveBeenCalled();
+  expect(hub.summary().simulated).toBe(0);
+});
+
+it("CR-025 数据库汇总轮次复核失败不吞并非中止错误", async () => {
+  const fx = databaseDeadlineApi();
+  fx.setFailCheck(true);
+  const { hub, scope } = databaseDeadlineResources(fx, {
+    notificationPolicy: taskNotifyPolicySchema.parse({ enabled: true }),
+  });
+  const baseline = vi.spyOn(hub, "saveBaseline");
+  await expect(runTaskDeadlineNotifications(scope, hub)).rejects.toMatchObject({
+    code: "PERMISSION_DENIED",
+  });
+  expect(baseline).not.toHaveBeenCalled();
+  expect(hub.summary().simulated).toBe(0);
 });

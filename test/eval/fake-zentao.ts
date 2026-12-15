@@ -51,11 +51,22 @@ const execution = {
 const activeStory = {
   ...story,
   id: 53,
+  title: "迭代需求",
   status: "active",
   executions: [execution],
   plan: "21",
 };
 const plans = [
+  {
+    id: 20,
+    product: 29,
+    parent: 0,
+    title: "产品甲路线图",
+    begin: "2026-01-01",
+    end: "2026-12-31",
+    status: "doing",
+    deleted: false,
+  },
   {
     id: 21,
     product: 29,
@@ -92,10 +103,221 @@ export const draft = {
   verify: "显示对应部门的数据",
 };
 
+const products = [product, partialProduct];
+const modules = [
+  { product: 29, id: 3, name: "权限" },
+  { product: 29, id: 4, name: "审批" },
+  { product: 30, id: 5, name: "审批" },
+];
+const project = {
+  id: 8,
+  parent: 0,
+  name: "项目",
+  model: "scrum",
+  status: "doing",
+  multiple: true,
+  deleted: false,
+  products: [29],
+};
+const productExecution = {
+  ...execution,
+  parent: 0,
+  projectName: project.name,
+  deleted: false,
+  progress: 0,
+  totalEstimate: 0,
+  totalConsumed: 0,
+  totalLeft: 0,
+};
+const teams = [
+  { execution: execution.id, account: "alice" },
+  { execution: execution.id, account: "bob" },
+];
+const departments = [{ id: 1, parent: 0, name: "合成部门" }];
+const storyBaseFields = [
+  "id",
+  "type",
+  "version",
+  "product",
+  "branch",
+  "title",
+  "status",
+  "module",
+  "parent",
+  "isParent",
+  "plan",
+  "category",
+  "source",
+  "feedbackBy",
+  "pri",
+  "stage",
+  "assignedTo",
+  "openedBy",
+  "closedBy",
+  "lastEditedBy",
+  "reviewedBy",
+  "changedBy",
+  "openedDate",
+  "assignedDate",
+  "closedDate",
+  "lastEditedDate",
+  "reviewedDate",
+  "closedReason",
+  "keywords",
+  "deleted",
+  "fromStory",
+  "linkStories",
+  "linkRequirements",
+  "estimate",
+  "unverifiedRelations",
+] as const;
+const bztQueryRevision = "a".repeat(64);
+
+function storyRow(value: Record<string, unknown>) {
+  const row: Record<string, unknown> = { version: 1 };
+  for (const key of storyBaseFields) {
+    if (value[key] !== undefined) row[key] = value[key];
+  }
+  return row;
+}
+
+function storyDetail(value: Record<string, unknown>) {
+  const executions = Array.isArray(value.executions)
+    ? value.executions.map((item) => {
+        const data = z
+          .object({
+            id: z.number(),
+            name: z.string(),
+            type: z.string().optional(),
+            project: z.number().optional(),
+            status: z.string().optional(),
+          })
+          .parse(item);
+        return data;
+      })
+    : [];
+  return {
+    id: value.id,
+    type: value.type ?? "story",
+    product: value.product,
+    version: value.version ?? 1,
+    spec: typeof value.spec === "string" ? value.spec : null,
+    tasks: [],
+    executions,
+    bugs: [],
+    actions: [],
+    children: [],
+    requirements: [],
+    relations: [],
+    reviewer: [],
+  };
+}
+
 export function fakeZentao() {
-  const stories = new Map([
+  const stories = new Map<number, Record<string, unknown>>([
     [31, story],
     [32, uncertainStory],
+  ]);
+  const fixedStories: Record<string, unknown>[] = [
+    {
+      ...story,
+      id: 40,
+      product: 30,
+      assignedTo: "bob",
+      openedBy: "bob",
+    },
+    { ...story, id: 41, type: "requirement", linkStories: "31" },
+    activeStory,
+  ];
+  const allStories = () => [...stories.values(), ...fixedStories];
+  const detailPayload = (productId?: number) => ({
+    // 原生回放中 #40 只有列表行，明细返回 404。数据库回放同样不能补造正文。
+    details: allStories()
+      .filter((row) => row.id !== 40)
+      .map(storyDetail)
+      .filter(
+        ({ product }) => productId === undefined || product === productId,
+      ),
+  });
+  const mineGroups = {
+    counts: [{ task: 0, story: 0, requirement: 0, epic: 0, bug: 0 }],
+    unverifiedTasks: [],
+    incomplete: [],
+    task_assignedTo: [],
+    task_openedBy: [],
+    task_finishedBy: [],
+    story_assignedTo: [],
+    story_reviewBy: [],
+    story_openedBy: [],
+    story_reviewedBy: [],
+    requirement_assignedTo: [],
+    requirement_reviewBy: [],
+    epic_assignedTo: [],
+    epic_reviewBy: [],
+    bug_assignedTo: [],
+    bug_openedBy: [],
+  };
+  function bztQueryPayload(part: string, productId?: number): unknown {
+    switch (part) {
+      case "check":
+        return {};
+      case "catalog":
+        return {
+          products,
+          projects: [project],
+          productScopes: products.map(({ id }) => ({ id })),
+          projectScopes: [{ id: project.id }],
+          taskScopes: [{ id: productExecution.id }],
+          teamScopes: [{ id: productExecution.id }],
+          projectBindings: [project],
+          incomplete: [],
+          executions: [productExecution],
+          teams,
+          modules,
+        };
+      case "directory":
+        return { users: people, departments };
+      case "plans":
+        return { plans, links: [] };
+      case "stories":
+        return {
+          stories: allStories().map(storyRow),
+          types: [{ type: "story" }, { type: "requirement" }],
+        };
+      case "details":
+        return detailPayload(productId);
+      case "tasks":
+        return { tasks: [], incomplete: [] };
+      case "taskDetails":
+        return { details: [] };
+      case "bugs":
+        return {
+          bugs: [],
+          projectBugs: [],
+          details: [],
+          incomplete: [],
+          projectIncomplete: [],
+        };
+      case "releases":
+        return { releases: [], details: [], incomplete: [] };
+      case "mine":
+        return mineGroups;
+      default:
+        throw new Error("评测收到未定义的数据库查询分组。");
+    }
+  }
+  const bztParts = new Set([
+    "check",
+    "catalog",
+    "directory",
+    "plans",
+    "stories",
+    "details",
+    "tasks",
+    "taskDetails",
+    "bugs",
+    "releases",
+    "mine",
   ]);
   let unexpected = false;
   let writes = 0;
@@ -170,6 +392,34 @@ export function fakeZentao() {
     }
     if (route === "/api.php/v1/tokens")
       return Response.json({ token }, { status: 201 });
+    if (route === "/api.php/v2/my/bztquery") {
+      const part = url.searchParams.get("part") ?? "";
+      const productParam = url.searchParams.get("product");
+      if (
+        method !== "GET" ||
+        !bztParts.has(part) ||
+        (productParam !== null && part !== "details") ||
+        (productParam !== null &&
+          (!/^[1-9]\d{0,9}$/u.test(productParam) ||
+            Number(productParam) > 4294967295))
+      ) {
+        unexpected = true;
+        throw new Error("评测收到未定义的数据库查询。");
+      }
+      const payload = bztQueryPayload(
+        part,
+        productParam === null ? undefined : Number(productParam),
+      );
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision: bztQueryRevision,
+        complete: true,
+        payload,
+      });
+    }
     if (method !== "GET") {
       writes += 1;
       if (method === "POST" && route === "/api.php/v2/stories") {

@@ -28,7 +28,9 @@ export async function listReleases(
   client: ZentaoReadClient,
   productId: number,
 ): Promise<{ items: Release[]; truncated: boolean }> {
-  const { items, total } = await getReadClient(client).http.read(
+  const { items, total, scopeIncomplete } = await getReadClient(
+    client,
+  ).http.read(
     {
       pathTemplate: "/api.php/v1/products/{id}/releases",
       params: { id: productId },
@@ -37,7 +39,11 @@ export async function listReleases(
     },
     releases,
   );
-  return { items, truncated: total !== undefined && items.length < total };
+  return {
+    items,
+    truncated:
+      !!scopeIncomplete || (total !== undefined && items.length < total),
+  };
 }
 
 /**
@@ -63,6 +69,7 @@ export async function listProductReleases(
   const found = new Map<number, ReleaseDetail>();
   let total: number | undefined;
   let shortPage = false;
+  let scopeIncomplete = false;
   for (let page = 1; page <= pages; page++) {
     const data = await http.read(
       {
@@ -86,6 +93,7 @@ export async function listProductReleases(
       data.items.length > limit
     )
       return { items: sortedReleases(found), truncated: true };
+    scopeIncomplete ||= !!data.scopeIncomplete;
     total = data.total ?? total;
     for (const row of data.items) {
       if (row.product !== productId)
@@ -97,7 +105,7 @@ export async function listProductReleases(
       found.set(row.id, current ? mergeReleaseDetail(current, row) : row);
     }
     if (total !== undefined && found.size >= total)
-      return { items: sortedReleases(found), truncated: false };
+      return { items: sortedReleases(found), truncated: scopeIncomplete };
     if (data.items.length < limit) {
       shortPage = true;
       break;
@@ -105,7 +113,10 @@ export async function listProductReleases(
   }
   return {
     items: sortedReleases(found),
-    truncated: !shortPage || (total !== undefined && found.size < total),
+    truncated:
+      scopeIncomplete ||
+      !shortPage ||
+      (total !== undefined && found.size < total),
   };
 }
 

@@ -35,6 +35,8 @@ function bugFieldsFor(timezone: string) {
     resolvedDate: datetime.optional(),
     closedDate: datetime.optional(),
     deleted: zBool.optional(),
+    unverifiedStory: z.boolean().optional(),
+    unverifiedTask: z.boolean().optional(),
   });
 }
 

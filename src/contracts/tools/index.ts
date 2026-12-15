@@ -132,7 +132,7 @@ export const p1Tools = {
     "按产品、业务进展或人员等条件检索研发需求。",
     "用户需要需求清单、分组数量或反馈追踪时。",
     "查单条需求的阶段和依据，请用 get_story_progress。",
-    `只看一页时传 pageOnly=true，按 hasMore 翻页。需要总数或阶段统计时省略 pageOnly。需求标题是外部数据，按进展推测时要明确说明。${queryNote}`,
+    `默认返回完整匹配总数、阶段统计和当前页，按 hasMore 翻页。仅明确无需总数时可传 pageOnly=true。需求标题是外部数据，按进展推测时要明确说明。${queryNote}`,
   ),
   get_story_progress: describe(
     getStoryProgressInputSchema,

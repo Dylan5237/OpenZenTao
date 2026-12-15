@@ -1,6 +1,9 @@
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { createZentaoReadClient } from "../api/client.ts";
+import {
+  createZentaoReadClient,
+  withNativeWriteChecks,
+} from "../api/client.ts";
 import { sampleMyActivity } from "../api/my.ts";
 import { getStoryDetail } from "../api/story.ts";
 import {
@@ -479,7 +482,9 @@ function assembleFromParts({
       } catch {
         // 未知 opId 交由执行器统一校验并报错。
       }
-      const result = await options.executor.confirm(input);
+      const result = await withNativeWriteChecks(() =>
+        options.executor.confirm(input),
+      );
       if (replay) return result;
       new IntakeService(options).recordConfirmed(result.opId, result);
       new FlowService({
@@ -511,7 +516,7 @@ export function openAuthenticatedWorkbench(
   runtime: WorkbenchRuntime,
   optionalTeamConfig = false,
 ) {
-  return assemble(runtime, false, optionalTeamConfig);
+  return assemble(runtime, true, optionalTeamConfig);
 }
 
 export function createWorkbench(runtime?: WorkbenchRuntime) {

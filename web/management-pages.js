@@ -234,6 +234,78 @@ function table(
   return body;
 }
 
+const localPageSize = 20;
+
+function localSlice(rows, page, pageSize = localPageSize) {
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const current = Math.max(1, Math.min(page, pages));
+  const start = (current - 1) * pageSize;
+  return { page: current, pages, rows: rows.slice(start, start + pageSize) };
+}
+
+function localPager(
+  nav,
+  { page, pages, total, go, incomplete = false, unit = "条" },
+) {
+  nav.replaceChildren();
+  nav.hidden = pages <= 1;
+  if (pages <= 1) return;
+  const prev = button(
+    nav,
+    "上一页",
+    () => {
+      if (page > 1) go(page - 1);
+    },
+    "btn-sm",
+  );
+  prev.disabled = page <= 1;
+  add(
+    nav,
+    "span",
+    incomplete
+      ? `第 ${page} / ${pages} 页（已读取 ${total} ${unit}，数据不完整）`
+      : `第 ${page} / ${pages} 页（共 ${total} ${unit}）`,
+    "ds-pager-info",
+  );
+  const next = button(
+    nav,
+    "下一页",
+    () => {
+      if (page < pages) go(page + 1);
+    },
+    "btn-sm",
+  );
+  next.disabled = page >= pages;
+}
+
+function pagedRows(parent, rows, draw, options = {}) {
+  const {
+    pageSize = localPageSize,
+    incomplete = false,
+    unit = "条",
+    listClass = "item-list vp-scroll",
+  } = options;
+  const list = add(parent, "div", undefined, listClass);
+  const nav = add(parent, "div", undefined, "ds-pager");
+  nav.hidden = true;
+  let page = 1;
+  const paint = (target = page) => {
+    const slice = localSlice(rows, target, pageSize);
+    page = slice.page;
+    list.replaceChildren();
+    for (const row of slice.rows) draw(list, row);
+    localPager(nav, {
+      page,
+      pages: slice.pages,
+      total: rows.length,
+      go: paint,
+      incomplete,
+      unit,
+    });
+  };
+  paint(1);
+}
+
 function item(list, title, description) {
   const row = add(list, "div", undefined, "item-row");
   const main = add(row, "div", undefined, "item-row-main");
@@ -527,57 +599,69 @@ function showDecompose(parent, ctx, selection, close) {
   };
 }
 
-function storyTable(parent, rows, ctx, selected, changed, chooseOne) {
-  table(
-    parent,
-    queueColumns,
-    rows,
-    (tr, story) => {
-      const name = add(add(tr, "td"), "div", undefined, "ledger-title-row");
-      if (selected) {
-        const checkbox = add(name, "input", undefined, "bzt-checkbox");
-        checkbox.type = "checkbox";
-        checkbox.checked = selected.has(story.id);
-        checkbox.setAttribute("aria-label", `选择需求 #${story.id}`);
-        checkbox.addEventListener("change", () => {
-          if (checkbox.checked) selected.add(story.id);
-          else selected.delete(story.id);
-          changed();
-        });
-      }
-      add(name, "span", `#${story.id}`, "mono req-id");
-      if (allowed(ctx, "get_story_progress"))
-        button(
-          name,
-          story.title,
-          () => ctx.openStory(story.id),
-          "title-link-btn",
-        );
-      else add(name, "span", story.title, "ledger-title");
-      if (story.carriedOver) badge(name, "上月遗留", "purple");
-      add(tr, "td", person(story.receiver));
-      badge(
-        add(tr, "td"),
-        `${story.progress.value}${story.progress.level === "inferred" ? " · 推测" : ""}`,
-        "primary",
+function storyTable(
+  parent,
+  rows,
+  ctx,
+  selected,
+  changed,
+  chooseOne,
+  incomplete = false,
+) {
+  const body = table(parent, queueColumns, [], undefined, {
+    wrapClass: "vp-table-scroll",
+  });
+  const nav = add(parent, "div", undefined, "ds-pager");
+  nav.hidden = true;
+  let page = 1;
+  const drawRow = (tr, story) => {
+    const name = add(add(tr, "td"), "div", undefined, "ledger-title-row");
+    if (selected) {
+      const checkbox = add(name, "input", undefined, "bzt-checkbox");
+      checkbox.type = "checkbox";
+      checkbox.checked = selected.has(story.id);
+      checkbox.setAttribute("aria-label", `选择需求 #${story.id}`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(story.id);
+        else selected.delete(story.id);
+        changed();
+      });
+    }
+    add(name, "span", `#${story.id}`, "mono req-id");
+    if (allowed(ctx, "get_story_progress"))
+      button(
+        name,
+        story.title,
+        () => ctx.openStory(story.id),
+        "title-link-btn",
       );
-      const actions = add(
-        add(tr, "td"),
-        "div",
-        undefined,
-        "row-actions is-end",
-      );
-      storyButton(actions, ctx, story.id, "详情");
-      if (chooseOne)
-        button(
-          actions,
-          "拆解",
-          () => chooseOne(story.id),
-          "btn-primary btn-xs",
-        );
-    },
-    { wrapClass: "vp-table-scroll" },
-  );
+    else add(name, "span", story.title, "ledger-title");
+    if (story.carriedOver) badge(name, "上月遗留", "purple");
+    add(tr, "td", person(story.receiver));
+    badge(
+      add(tr, "td"),
+      `${story.progress.value}${story.progress.level === "inferred" ? " · 推测" : ""}`,
+      "primary",
+    );
+    const actions = add(add(tr, "td"), "div", undefined, "row-actions is-end");
+    storyButton(actions, ctx, story.id, "详情");
+    if (chooseOne)
+      button(actions, "拆解", () => chooseOne(story.id), "btn-primary btn-xs");
+  };
+  const paint = (target = page) => {
+    const slice = localSlice(rows, target);
+    page = slice.page;
+    body.replaceChildren();
+    for (const story of slice.rows) drawRow(add(body, "tr"), story);
+    localPager(nav, {
+      page,
+      pages: slice.pages,
+      total: rows.length,
+      go: paint,
+      incomplete,
+    });
+  };
+  paint(1);
 }
 
 function drawQueue(toolbar, output, ctx, report, query, mount) {
@@ -720,6 +804,7 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
         selectable ? selection : undefined,
         changed,
         selectable ? chooseOne : undefined,
+        partial(report),
       );
     else
       add(
@@ -740,7 +825,15 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
       `未就绪需求（${notReady.length} 条）`,
       "panel-title",
     );
-    storyTable(extra, notReady, ctx);
+    storyTable(
+      extra,
+      notReady,
+      ctx,
+      undefined,
+      undefined,
+      undefined,
+      partial(report),
+    );
     const pill = add(toolbar, "div", undefined, "isolated-pill");
     const toggle = button(
       pill,
@@ -774,7 +867,15 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
   }
   if (monthEndWarnings.length) {
     const { body } = card(output, "月底提醒 · 阶段任务未开始");
-    storyTable(body, monthEndWarnings, ctx);
+    storyTable(
+      body,
+      monthEndWarnings,
+      ctx,
+      undefined,
+      undefined,
+      undefined,
+      partial(report),
+    );
   }
   if (report.data.unbucketed?.length) {
     const extra = add(output, "details", undefined, "management-section");
@@ -783,21 +884,26 @@ function drawQueue(toolbar, output, ctx, report, query, mount) {
       "summary",
       "其他进展 · " + report.data.unbucketed.length + " 条未归类需求",
     );
-    for (const row of report.data.unbucketed) {
-      const line = add(extra, "div", undefined, "row-actions");
-      add(
-        line,
-        "span",
-        "#" +
-          row.id +
-          " " +
-          row.title +
-          " · " +
-          row.progress.value +
-          (row.progress.level === "inferred" ? "（推测）" : ""),
-      );
-      storyButton(line, ctx, row.id, "详情");
-    }
+    pagedRows(
+      extra,
+      report.data.unbucketed,
+      (host, row) => {
+        const line = add(host, "div", undefined, "row-actions");
+        add(
+          line,
+          "span",
+          "#" +
+            row.id +
+            " " +
+            row.title +
+            " · " +
+            row.progress.value +
+            (row.progress.level === "inferred" ? "（推测）" : ""),
+        );
+        storyButton(line, ctx, row.id, "详情");
+      },
+      { listClass: "", incomplete: partial(report) },
+    );
   }
   const source = {
     snapshot: "承诺快照",
@@ -927,7 +1033,10 @@ function drawMatrix(output, report, self) {
     wrapClass: "vp-table-scroll",
     tableClass: "heatmap-table",
   });
-  for (const member of members) {
+  const nav = add(output, "div", undefined, "ds-pager");
+  nav.hidden = true;
+  let page = 1;
+  const drawMember = (member) => {
     const row = add(grid, "tr", undefined, "is-clickable");
     const memberHeader = add(row, "th");
     memberHeader.setAttribute("scope", "row");
@@ -1013,24 +1122,54 @@ function drawMatrix(output, report, self) {
       ["overdue", "逾期任务"],
       ["unscheduled", "未排期任务"],
     ]) {
-      add(tasks, "strong", `${label}（${member[key].length} 项）`);
-      for (const task of member[key]) {
-        const taskRow = add(tasks, "div", undefined, "member-task-item");
-        link(taskRow, `#${task.id} ${task.name}`, task.url);
-        add(
-          taskRow,
-          "span",
-          [
-            task.deadline,
-            task.left === undefined ? "缺工时" : `${hoursText(task.left)}h`,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          "member-task-meta",
-        );
-      }
+      const items = member[key] ?? [];
+      add(tasks, "strong", `${label}（${items.length} 项）`);
+      const taskList = add(tasks, "div", undefined, "member-tasks-box");
+      const taskNav = add(tasks, "div", undefined, "ds-pager");
+      taskNav.hidden = true;
+      let taskPage = 1;
+      const paintTasks = (target = taskPage) => {
+        const slice = localSlice(items, target);
+        taskPage = slice.page;
+        taskList.replaceChildren();
+        for (const task of slice.rows) {
+          const taskRow = add(taskList, "div", undefined, "member-task-item");
+          link(taskRow, `#${task.id} ${task.name}`, task.url);
+          add(
+            taskRow,
+            "span",
+            [
+              task.deadline,
+              task.left === undefined ? "缺工时" : `${hoursText(task.left)}h`,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "member-task-meta",
+          );
+        }
+        localPager(taskNav, {
+          page: taskPage,
+          pages: slice.pages,
+          total: items.length,
+          go: paintTasks,
+        });
+      };
+      paintTasks(1);
     }
-  }
+  };
+  const paint = (target = page) => {
+    const slice = localSlice(members, target);
+    page = slice.page;
+    grid.replaceChildren();
+    for (const member of slice.rows) drawMember(member);
+    localPager(nav, {
+      page,
+      pages: slice.pages,
+      total: members.length,
+      go: paint,
+    });
+  };
+  paint(1);
 }
 
 function locked(parent, title, body) {
@@ -1327,27 +1466,31 @@ function rateText(metric) {
   return `${hoursText(metric.rate * 100)}%（${metric.numerator} / ${metric.denominator}）`;
 }
 
-function bugRows(parent, bugs, ctx) {
-  const rows = add(parent, "div", undefined, "item-list vp-scroll");
-  for (const bug of bugs) {
-    const { row, heading } = item(rows);
-    badge(heading, `${bug.severity} 级`, "danger");
-    link(heading, `#${bug.id} ${bug.title}`, bug.url);
-    add(
-      heading,
-      "span",
-      [
-        { active: "待处理", resolved: "已解决", closed: "已关闭" }[
-          bug.status
-        ] || "状态待核对",
-        bug.assignedTo
-          ? "处理人 " + person(bug.assignedTo)
-          : "请在禅道核对处理人",
-      ].join(" · "),
-      "page-sub",
-    );
-    if (bug.story) storyButton(row, ctx, bug.story, `关联需求 #${bug.story}`);
-  }
+function bugRows(parent, bugs, ctx, incomplete = false) {
+  pagedRows(
+    parent,
+    bugs,
+    (rows, bug) => {
+      const { row, heading } = item(rows);
+      badge(heading, `${bug.severity} 级`, "danger");
+      link(heading, `#${bug.id} ${bug.title}`, bug.url);
+      add(
+        heading,
+        "span",
+        [
+          { active: "待处理", resolved: "已解决", closed: "已关闭" }[
+            bug.status
+          ] || "状态待核对",
+          bug.assignedTo
+            ? "处理人 " + person(bug.assignedTo)
+            : "请在禅道核对处理人",
+        ].join(" · "),
+        "page-sub",
+      );
+      if (bug.story) storyButton(row, ctx, bug.story, `关联需求 #${bug.story}`);
+    },
+    { incomplete },
+  );
 }
 
 function reviewReleaseException(parent, ctx, ids, close) {
@@ -1436,12 +1579,18 @@ function showGate(output, ctx, report, mount) {
       "gate-sub",
     );
     for (const flag of data.flags ?? []) badge(heading, flag, "danger");
-    for (const entry of data.waivers)
-      add(
+    if (data.waivers?.length)
+      pagedRows(
         intro,
-        "p",
-        `#${entry.storyId} 例外原因 ${entry.reason} · 登记人 ${entry.approvedBy}`,
-        "gate-waiver-note",
+        data.waivers,
+        (host, entry) =>
+          add(
+            host,
+            "p",
+            `#${entry.storyId} 例外原因 ${entry.reason} · 登记人 ${entry.approvedBy}`,
+            "gate-waiver-note",
+          ),
+        { listClass: "", incomplete: partial(report) },
       );
   } else if (mount) {
     mount(intro, gateCopy);
@@ -1516,16 +1665,20 @@ function showGate(output, ctx, report, mount) {
         storyIds.map((id) => [id, progress]),
       ),
     );
-    const list = add(tests.body, "div", undefined, "item-list vp-scroll");
-    for (const id of incomplete) {
-      const { row, heading } = item(
-        list,
-        `需求 #${id}`,
-        `当前进展 ${progressById.get(id) ?? "暂无记录"}`,
-      );
-      if (missing.has(id)) badge(heading, "测试证据缺失", "warn");
-      storyButton(row, ctx, id, "查看进展");
-    }
+    pagedRows(
+      tests.body,
+      incomplete,
+      (list, id) => {
+        const { row, heading } = item(
+          list,
+          `需求 #${id}`,
+          `当前进展 ${progressById.get(id) ?? "暂无记录"}`,
+        );
+        if (missing.has(id)) badge(heading, "测试证据缺失", "warn");
+        storyButton(row, ctx, id, "查看进展");
+      },
+      { incomplete: partial(report) },
+    );
   } else {
     add(
       tests.body,
@@ -1536,7 +1689,7 @@ function showGate(output, ctx, report, mount) {
       "page-sub",
     );
   }
-  if (bugs.length) bugRows(defects.body, bugs, ctx);
+  if (bugs.length) bugRows(defects.body, bugs, ctx, partial(report));
   else
     add(
       defects.body,
@@ -1553,21 +1706,25 @@ function showGate(output, ctx, report, mount) {
   if (lateTasks.length) {
     const { body, head } = card(grid, "任务截止晚于计划发布日", "vp-card");
     badge(head, `${lateTasks.length} 条`, "warn");
-    const list = add(body, "div", undefined, "item-list vp-scroll");
-    for (const task of lateTasks) {
-      const { row } = item(
-        list,
-        `任务 #${task.taskId}`,
-        `计划截止 ${task.deadline}`,
-      );
-      storyButton(row, ctx, task.storyId, `关联需求 #${task.storyId}`);
-    }
+    pagedRows(
+      body,
+      lateTasks,
+      (list, task) => {
+        const { row } = item(
+          list,
+          `任务 #${task.taskId}`,
+          `计划截止 ${task.deadline}`,
+        );
+        storyButton(row, ctx, task.storyId, `关联需求 #${task.storyId}`);
+      },
+      { incomplete: partial(report) },
+    );
   }
   if (unlinked.length) {
     const { body, head } = card(grid, "产品内未关联需求的活跃 Bug", "vp-card");
     badge(head, `${unlinked.length} 条`, "warn");
     add(body, "p", "这些 1–2 级 Bug 需要人工核对版本归属。", "panel-sub");
-    bugRows(body, unlinked, ctx);
+    bugRows(body, unlinked, ctx, partial(report));
   }
   if (warnings.length)
     add(output, "p", `R13 发布前门禁预警 ${reference(warnings)}`, "page-sub");
@@ -1840,30 +1997,108 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
       : `${label} (${active.length})`,
   );
   const names = new Map(summary.map(({ rule, name }) => [rule, name]));
-  const list = add(
-    add(place, "section", undefined, "panel-card vp-card"),
-    "div",
-    undefined,
-    "item-list vp-scroll",
-  );
+  const section = add(place, "section", undefined, "panel-card vp-card");
+  const list = add(section, "div", undefined, "item-list vp-scroll");
+  const nav = add(section, "div", undefined, "ds-pager");
+  nav.hidden = true;
+  let currentFilter = "all";
+  let currentPage = 1;
   const buttons = riskFilters(
     filters,
     active.length,
-    paint,
+    (filter) => paint(filter, 1),
     mineRisks(ctx),
     partial(report),
   );
-  function paint(filter) {
+  const drawHit = (hit) => {
+    const { object, rule, severity, level, owner } = hit;
+    const description = [
+      hit.reason,
+      !owner && rule === "R01" && object.type === "task"
+        ? "未见处理人，请联系主管核实并指派"
+        : `${hit.receiver ? "当前处理人" : "对接人"} ${person(owner)}`,
+      hit.receiver && `接收研发主管 ${person(hit.receiver)}`,
+      hit.since ? `自 ${hit.since}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const { row, main, heading } = item(list, undefined, description);
+    badge(heading, rule);
+    badge(
+      heading,
+      severityNames[severity],
+      severity === "high"
+        ? "danger"
+        : severity === "medium"
+          ? "warn"
+          : undefined,
+    );
+    add(
+      heading,
+      "span",
+      [
+        names.get(rule),
+        `${objectNames[object.type]} #${object.id} ${object.title}`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    if (level === "inferred") badge(heading, "推测", "warn");
+    if (hit.suggestion) add(main, "div", hit.suggestion, "item-row-sub");
+    const actions = add(row, "div", undefined, "row-actions");
+    if (
+      object.type === "task" &&
+      ctx.openDeadlineAdjust &&
+      hit.owner?.account === ctx.account
+    )
+      button(
+        actions,
+        "查看任务",
+        () => ctx.openDeadlineAdjust(object.id),
+        "btn-secondary btn-xs",
+      );
+    else if (object.type === "story" && allowed(ctx, "get_story_progress"))
+      storyButton(actions, ctx, object.id, "查看需求");
+    else link(actions, `查看${objectNames[object.type]}`, object.url);
+    if (
+      object.type === "story" &&
+      canDecompose(ctx) &&
+      ["R02", "R11"].includes(rule)
+    )
+      button(
+        actions,
+        "补齐阶段任务",
+        () =>
+          ctx.openTool("decompose_stories", {
+            storyIds: [object.id],
+            template: "next_stage",
+          }),
+        "btn-primary btn-xs",
+      );
+    if (
+      object.type === "story" &&
+      rule === "R13" &&
+      ctx.role.id === "PM" &&
+      allowed(ctx, "set_story_meta") &&
+      allowed(ctx, "get_plan_progress")
+    )
+      button(actions, "核对发布例外", () => tabs.activate("release"));
+  };
+  function paint(filter = currentFilter, target) {
+    const reset = filter !== currentFilter;
+    currentFilter = filter;
     for (const [key, node] of buttons) {
       node.className = `seg-tab${key === filter ? " is-active" : ""}`;
       node.setAttribute("aria-pressed", String(key === filter));
     }
-    list.replaceChildren();
     const visible = active.filter(
       ({ severity }) =>
         filter === "all" ||
         (filter === "high" ? severity === "high" : severity !== "high"),
     );
+    const slice = localSlice(visible, target ?? (reset ? 1 : currentPage));
+    currentPage = slice.page;
+    list.replaceChildren();
     if (!visible.length)
       add(
         list,
@@ -1875,82 +2110,16 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
             : "当前筛选范围暂未发现卡点。",
         "empty-inline",
       );
-    for (const hit of visible) {
-      const { object, rule, severity, level, owner } = hit;
-      const description = [
-        hit.reason,
-        !owner && rule === "R01" && object.type === "task"
-          ? "未见处理人，请联系主管核实并指派"
-          : `${hit.receiver ? "当前处理人" : "对接人"} ${person(owner)}`,
-        hit.receiver && `接收研发主管 ${person(hit.receiver)}`,
-        hit.since ? `自 ${hit.since}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const { row, main, heading } = item(list, undefined, description);
-      badge(heading, rule);
-      badge(
-        heading,
-        severityNames[severity],
-        severity === "high"
-          ? "danger"
-          : severity === "medium"
-            ? "warn"
-            : undefined,
-      );
-      add(
-        heading,
-        "span",
-        [
-          names.get(rule),
-          `${objectNames[object.type]} #${object.id} ${object.title}`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      );
-      if (level === "inferred") badge(heading, "推测", "warn");
-      if (hit.suggestion) add(main, "div", hit.suggestion, "item-row-sub");
-      const actions = add(row, "div", undefined, "row-actions");
-      if (
-        object.type === "task" &&
-        ctx.openDeadlineAdjust &&
-        hit.owner?.account === ctx.account
-      )
-        button(
-          actions,
-          "查看任务",
-          () => ctx.openDeadlineAdjust(object.id),
-          "btn-secondary btn-xs",
-        );
-      else if (object.type === "story" && allowed(ctx, "get_story_progress"))
-        storyButton(actions, ctx, object.id, "查看需求");
-      else link(actions, `查看${objectNames[object.type]}`, object.url);
-      if (
-        object.type === "story" &&
-        canDecompose(ctx) &&
-        ["R02", "R11"].includes(rule)
-      )
-        button(
-          actions,
-          "补齐阶段任务",
-          () =>
-            ctx.openTool("decompose_stories", {
-              storyIds: [object.id],
-              template: "next_stage",
-            }),
-          "btn-primary btn-xs",
-        );
-      if (
-        object.type === "story" &&
-        rule === "R13" &&
-        ctx.role.id === "PM" &&
-        allowed(ctx, "set_story_meta") &&
-        allowed(ctx, "get_plan_progress")
-      )
-        button(actions, "核对发布例外", () => tabs.activate("release"));
-    }
+    for (const hit of slice.rows) drawHit(hit);
+    localPager(nav, {
+      page: currentPage,
+      pages: slice.pages,
+      total: visible.length,
+      go: (next) => paint(currentFilter, next),
+      incomplete: partial(report),
+    });
   }
-  paint("all");
+  paint("all", 1);
   const waived = hits.filter((entry) => entry.waived);
   if (waived.length) {
     const { body, head } = card(
@@ -1959,13 +2128,17 @@ function drawRiskRows(place, filters, ctx, report, tabs) {
       "risks-waivers-card",
     );
     badge(head, `${waived.length} 条`);
-    const list = add(body, "div", undefined, "item-list vp-scroll");
-    for (const { object, rule, waived: entry } of waived)
-      item(
-        list,
-        `${rule} · ${objectNames[object.type]} #${object.id} ${object.title}`,
-        `${entry.by} · ${entry.reason}`,
-      );
+    pagedRows(
+      body,
+      waived,
+      (rows, { object, rule, waived: entry }) =>
+        item(
+          rows,
+          `${rule} · ${objectNames[object.type]} #${object.id} ${object.title}`,
+          `${entry.by} · ${entry.reason}`,
+        ),
+      { incomplete: partial(report) },
+    );
   }
   showEvidence(place, report);
 }
@@ -2085,16 +2258,30 @@ function commitmentCard(parent, ctx, data, mount) {
         );
         return;
       }
-      for (const { id, reason } of shifted) {
-        const { row } = item(
-          content,
-          `需求 #${id}`,
-          reason ? `原因 ${reason}` : "未查到顺延原因",
-        );
-        const actions = add(row, "div", undefined, "row-actions");
-        if (reason) badge(actions, "已留痕", "purple");
-        storyButton(actions, ctx, id, "详情");
-      }
+      let page = 1;
+      const paint = (target = page) => {
+        content.replaceChildren();
+        const slice = localSlice(shifted, target);
+        page = slice.page;
+        for (const { id, reason } of slice.rows) {
+          const { row } = item(
+            content,
+            `需求 #${id}`,
+            reason ? `原因 ${reason}` : "未查到顺延原因",
+          );
+          const actions = add(row, "div", undefined, "row-actions");
+          if (reason) badge(actions, "已留痕", "purple");
+          storyButton(actions, ctx, id, "详情");
+        }
+        const nav = add(content, "div", undefined, "ds-pager");
+        localPager(nav, {
+          page,
+          pages: slice.pages,
+          total: shifted.length,
+          go: paint,
+        });
+      };
+      paint(1);
       return;
     }
     if (baseline === null) {
@@ -2109,10 +2296,25 @@ function commitmentCard(parent, ctx, data, mount) {
       return;
     }
     for (const [name, ids] of comparison) {
-      const { row } = item(content, `${name} ${ids.length} 条`);
+      const { row, main } = item(content, `${name} ${ids.length} 条`);
       if (!ids.length) continue;
       const actions = add(row, "div", undefined, "row-actions");
-      for (const id of ids) storyButton(actions, ctx, id);
+      const pagerHost = add(main, "div", undefined, "ds-pager");
+      pagerHost.hidden = true;
+      let page = 1;
+      const paint = (target = page) => {
+        const slice = localSlice(ids, target);
+        page = slice.page;
+        actions.replaceChildren();
+        for (const id of slice.rows) storyButton(actions, ctx, id);
+        localPager(pagerHost, {
+          page,
+          pages: slice.pages,
+          total: ids.length,
+          go: paint,
+        });
+      };
+      paint(1);
     }
     const sources = add(content, "details", undefined, "management-evidence");
     add(sources, "summary", "月初快照来源");
@@ -2219,54 +2421,74 @@ function l3Panel(parent, plan, month, mount) {
     return;
   }
   if (plan) badge(head, `${plan.planIds.length} 个计划`);
-  const entries = plan?.groups?.length
+  const groups = plan?.groups ?? [];
+  const entries = groups.length
     ? add(body, "div", undefined, "l3-bars is-two-col vp-scroll")
     : undefined;
-  for (const group of plan?.groups ?? []) {
-    const tile = add(entries, "div", undefined, "l3-tile");
-    const top = add(tile, "div", undefined, "l3-tile-head");
-    const names = [
-      ...new Set(
-        (plan.members ?? [])
-          .filter(
-            (row) =>
-              row.module != null && String(row.module) === String(group.key),
-          )
-          .map((row) => row.moduleName)
-          .filter(Boolean),
-      ),
-    ];
-    add(
-      top,
-      "strong",
-      names.length
-        ? names.join(" / ") + "（#" + group.key + "）"
-        : group.key == null
-          ? "未归类模块"
-          : "模块 #" + group.key,
-      "l3-tile-title",
-    );
-    add(top, "span", rateText(group.storyDeliveryRate), "l3-tile-ratio");
-    if (group.total && group.counts) {
-      const status = [
-        ["completed", "done", "已完成"],
-        ["inProgress", "doing", "进行中"],
-        ["toReceive", "toReceive", "待接收"],
-        ["notReady", "notReady", "未就绪"],
-        ["cancelled", "cancelled", "已取消"],
-        ["unknown", "unknown", "未知"],
-      ];
-      const track = add(tile, "div", undefined, "viz-stacked-bar");
-      track.setAttribute("aria-hidden", "true");
-      const meta = add(tile, "div", undefined, "l3-tile-meta");
-      for (const [key, tone, name] of status) {
-        const count = group.counts[key];
-        if (!count) continue;
-        const fill = add(track, "div", undefined, "viz-seg is-" + tone);
-        fill.style.width = `${(count / group.total) * 100}%`;
-        add(meta, "span", `${name} ${count}`);
+  if (groups.length) {
+    const nav = add(body, "div", undefined, "ds-pager");
+    nav.hidden = true;
+    let page = 1;
+    const paint = (target = page) => {
+      const slice = localSlice(groups, target);
+      page = slice.page;
+      entries.replaceChildren();
+      for (const group of slice.rows) {
+        const tile = add(entries, "div", undefined, "l3-tile");
+        const top = add(tile, "div", undefined, "l3-tile-head");
+        const names = [
+          ...new Set(
+            (plan.members ?? [])
+              .filter(
+                (row) =>
+                  row.module != null &&
+                  String(row.module) === String(group.key),
+              )
+              .map((row) => row.moduleName)
+              .filter(Boolean),
+          ),
+        ];
+        add(
+          top,
+          "strong",
+          names.length
+            ? names.join(" / ") + "（#" + group.key + "）"
+            : group.key == null
+              ? "未归类模块"
+              : "模块 #" + group.key,
+          "l3-tile-title",
+        );
+        add(top, "span", rateText(group.storyDeliveryRate), "l3-tile-ratio");
+        if (group.total && group.counts) {
+          const status = [
+            ["completed", "done", "已完成"],
+            ["inProgress", "doing", "进行中"],
+            ["toReceive", "toReceive", "待接收"],
+            ["notReady", "notReady", "未就绪"],
+            ["cancelled", "cancelled", "已取消"],
+            ["unknown", "unknown", "未知"],
+          ];
+          const track = add(tile, "div", undefined, "viz-stacked-bar");
+          track.setAttribute("aria-hidden", "true");
+          const meta = add(tile, "div", undefined, "l3-tile-meta");
+          for (const [key, tone, name] of status) {
+            const count = group.counts[key];
+            if (!count) continue;
+            const fill = add(track, "div", undefined, "viz-seg is-" + tone);
+            fill.style.width = `${(count / group.total) * 100}%`;
+            add(meta, "span", `${name} ${count}`);
+          }
+        }
       }
-    }
+      localPager(nav, {
+        page,
+        pages: slice.pages,
+        total: groups.length,
+        go: paint,
+        unit: "组",
+      });
+    };
+    paint(1);
   }
   if (!plan?.groups?.length)
     add(
@@ -2297,16 +2519,32 @@ function iterationPanels(left, right, ctx, iteration, mount) {
   } else {
     badge(pairs.head, `${groups.length} 组`);
     const list = add(pairs.body, "div", undefined, "item-list vp-scroll");
-    for (const { stories } of groups) {
-      const row = add(list, "div", undefined, "pair-compare-row");
-      for (const story of stories) {
-        const side = add(row, "div", undefined, "pair-side");
-        add(side, "div", story.product.name, "pair-side-label");
-        const title = add(side, "div", undefined, "pair-side-title");
-        storyButton(title, ctx, story.id, `#${story.id} ${story.title}`);
-        add(side, "div", story.progress.value, "pair-side-prog");
+    const nav = add(pairs.body, "div", undefined, "ds-pager");
+    nav.hidden = true;
+    let page = 1;
+    const paint = (target = page) => {
+      const slice = localSlice(groups, target);
+      page = slice.page;
+      list.replaceChildren();
+      for (const { stories } of slice.rows) {
+        const row = add(list, "div", undefined, "pair-compare-row");
+        for (const story of stories) {
+          const side = add(row, "div", undefined, "pair-side");
+          add(side, "div", story.product.name, "pair-side-label");
+          const title = add(side, "div", undefined, "pair-side-title");
+          storyButton(title, ctx, story.id, `#${story.id} ${story.title}`);
+          add(side, "div", story.progress.value, "pair-side-prog");
+        }
       }
-    }
+      localPager(nav, {
+        page,
+        pages: slice.pages,
+        total: groups.length,
+        go: paint,
+        unit: "组",
+      });
+    };
+    paint(1);
   }
   const { body, head } = card(right, "迭代过程指标", "plans-col-fixed");
   badge(head, "叶子任务口径");

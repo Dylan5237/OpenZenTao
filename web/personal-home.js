@@ -14,8 +14,7 @@ import {
 import { pendingItems } from "./workbench-skeleton.js";
 import { createToday, taskRow } from "./neon-today.js";
 
-// 首屏只取任务相关分组（服务端读“指派给我”的清单，不扫描全部执行与需求）；
-// 需求与测试等区块随后独立补齐。
+// 本机兼容模式仍按两组加载；集中模式直接一次完整核对，不再按首屏分批。
 const firstGroups = ["action", "new"];
 const restGroups = [
   "maintained",
@@ -698,12 +697,6 @@ export async function renderPersonalHome(container, ctx) {
         );
 
   const statusHost = add(root, "div", undefined, "ph-status-host");
-  const recentHost = add(root, "div", undefined, "page-sub");
-  function clearRecent() {
-    recentHost.replaceChildren();
-    recentHost.hidden = true;
-  }
-  clearRecent();
   const dashboard = staged
     ? add(root, "div", undefined, "neon-dashboard")
     : undefined;
@@ -879,10 +872,7 @@ export async function renderPersonalHome(container, ctx) {
   const isCurrent = () => (ctx.current ? ctx.current() : true);
   const read = (groups, mode) => {
     const input = staged
-      ? {
-          homeView: groups === firstGroups ? "priorities" : "full",
-          markSeen: false,
-        }
+      ? { homeView: "full", markSeen: false }
       : { groups: feedbackOnly ? ["raised"] : groups, markSeen: false };
     return mode
       ? ctx.call("get_my_work", input, mode)
@@ -921,8 +911,8 @@ export async function renderPersonalHome(container, ctx) {
         "strong",
         feedbackOnly
           ? "正在读取我提出的需求…"
-          : staged && stage2.status === "loading"
-            ? "正在核对交接、评审、测试和需求进展…"
+          : staged
+            ? "正在完整读取本人任务、交接、评审与需求进展…"
             : stage1.status === "loading"
               ? "正在读取个人任务与待处理事项…"
               : "任务与风险已就绪，正在补充需求与测试区块…",
@@ -933,11 +923,7 @@ export async function renderPersonalHome(container, ctx) {
         feedbackOnly
           ? "只显示本人提出且当前可见的需求。"
           : staged
-            ? stage1.status === "loading"
-              ? "先核对本人任务与父任务风险。"
-              : inbox().length
-                ? "可先打开已核实的评审或接收事项，其他需求仍在核对。"
-                : "可先查看已核实的任务，其他事项仍在核对。"
+            ? "完整读取完成后再展示任务、交接、评审和需求进展。"
             : stage1.status === "loading"
               ? "首屏优先拉取本人任务、待接收/评审与父任务风险。"
               : "您可以直接处理上方任务，需求与测试稍后自动补齐。",
@@ -1193,12 +1179,10 @@ export async function renderPersonalHome(container, ctx) {
       add(
         box,
         "p",
-        staged && stage2.status === "loading"
-          ? "正在核对完整任务与阶段信息…"
-          : emptyLabel(
-              s1Source,
-              activeFilter === "all" ? "待处理任务" : "匹配任务",
-            ),
+        emptyLabel(
+          s1Source,
+          activeFilter === "all" ? "待处理任务" : "匹配任务",
+        ),
         "empty-inline",
       );
       if (activeFilter !== "all") {
@@ -1382,11 +1366,6 @@ export async function renderPersonalHome(container, ctx) {
     }
     if (stage1.status === "error") {
       add(toHandleCard, "p", "待接收与评审暂未能读取。", "empty-inline");
-      return;
-    }
-    if (staged && stage2.status === "loading" && !inbox().length) {
-      add(toHandleCard, "p", "正在核对交接与评审…", "panel-sub");
-      pendingItems(toHandleCard, { tag: true, actions: 0 });
       return;
     }
 
@@ -1911,29 +1890,9 @@ export async function renderPersonalHome(container, ctx) {
     try {
       const rest = await read(restGroups, mode);
       if (!isCurrent() || currentRun !== runId) return;
-      clearRecent();
-      const gaps = Array.isArray(rest?.gaps) ? [...rest.gaps] : [];
-      // 两次查询间可能发生改派或撤权，第二次只交付当前能证明的集合。
-      if (staged) {
-        const previous = collectTasks(data);
-        const previousInbox = inbox();
-        data = merge(emptyData(), rest?.data ?? {});
-        followUps.clear();
-        const current = new Set(collectTasks(data).map(({ id }) => id));
-        const currentInbox = new Set(inbox().map(({ id }) => id));
-        if (
-          previous.some(({ id }) => !current.has(id)) ||
-          previousInbox.some(({ id }) => !currentInbox.has(id))
-        ) {
-          gaps.push({
-            reason:
-              "两次核对的待办范围有变化，已移除未能再次核实的记录。请重新读取。",
-          });
-        }
-      } else {
-        merge(data, rest?.data ?? {});
-      }
+      merge(data, rest?.data ?? {});
       rememberEvidence(rest);
+      const gaps = Array.isArray(rest?.gaps) ? [...rest.gaps] : [];
       stage2 = {
         status:
           rest?.completeness === "partial" || gaps.length > 0
@@ -1942,28 +1901,10 @@ export async function renderPersonalHome(container, ctx) {
         gaps,
         errorMessage: "",
       };
-      if (staged) {
-        stage1 = { ...stage2, gaps: [] };
-        root.setAttribute("data-home-ready", "true");
-      }
       if (!noticePending) root.setAttribute("data-home-complete", "true");
       redrawAll();
     } catch (error) {
       if (!isCurrent() || currentRun !== runId) return;
-      clearRecent();
-      if (staged) {
-        data = emptyData();
-        followUps.clear();
-        root.removeAttribute("data-home-ready");
-        stage1 = {
-          status: "error",
-          gaps: [],
-          errorMessage: "无法重新核实本人待办，已清除先前的事项。请重新读取。",
-        };
-        stage2 = { status: "idle", gaps: [], errorMessage: "" };
-        redrawAll();
-        return;
-      }
       stage2 = {
         status: "error",
         gaps: [],
@@ -1975,7 +1916,6 @@ export async function renderPersonalHome(container, ctx) {
 
   async function loadAll(mode) {
     const currentRun = ++runId;
-    clearRecent();
     root.removeAttribute?.("data-home-ready");
     root.removeAttribute?.("data-home-complete");
     maintenanceHint = undefined;
@@ -1991,6 +1931,22 @@ export async function renderPersonalHome(container, ctx) {
       first = await read(firstGroups, mode);
     } catch (error) {
       if (!isCurrent() || currentRun !== runId) return;
+      if (ctx.serverMode) {
+        data = emptyData();
+        followUps.clear();
+        root.removeAttribute?.("data-home-ready");
+        root.removeAttribute?.("data-home-complete");
+        stage1 = {
+          status: "error",
+          gaps: [],
+          errorMessage:
+            (error?.message ? error.message + "；" : "") +
+            "无法重新核实本人待办，已清除先前的事项。请重新读取。",
+        };
+        stage2 = { status: "idle", gaps: [], errorMessage: "" };
+        redrawAll();
+        return;
+      }
       stage1 = {
         status: "error",
         gaps: [],
@@ -2015,40 +1971,21 @@ export async function renderPersonalHome(container, ctx) {
     if (feedbackOnly) {
       stage2 = { ...stage1, gaps: [] };
       root.setAttribute("data-home-ready", "true");
-      root.setAttribute("data-home-complete", "true");
+      if (!noticePending) root.setAttribute("data-home-complete", "true");
       redrawAll();
+      await noticeRead;
       return;
     }
-    // 空的首批结果不足以判断本人今天是否有事需要处理。
-    if (
-      !staged ||
-      collectTasks(data).length ||
-      data.parentRisks.length ||
-      inbox().length
-    )
+    if (staged) {
+      stage2 = { ...stage1 };
+      stage1 = { ...stage1, gaps: [] };
       root.setAttribute("data-home-ready", "true");
-    else if (ctx.readRecent && !mode && ctx.openStory) {
-      const firstRows = await ctx.readRecent().catch(() => null);
-      if (!isCurrent() || currentRun !== runId) return;
-      if (firstRows?.ok && firstRows.data?.raised?.length) {
-        recentHost.hidden = false;
-        add(
-          recentHost,
-          "p",
-          firstRows.gaps?.length
-            ? "近期提出的需求 · 部分未读取，正在核对完整工作清单。"
-            : "近期提出的需求 · 正在核对完整工作清单。",
-        );
-        for (const story of firstRows.data.raised)
-          button(
-            recentHost,
-            "#" + story.id + " " + story.title,
-            () => ctx.openStory(story.id),
-            "btn-secondary btn-sm",
-          );
-        root.setAttribute("data-home-ready", "true");
-      }
+      if (!noticePending) root.setAttribute("data-home-complete", "true");
+      redrawAll();
+      await noticeRead;
+      return;
     }
+    root.setAttribute("data-home-ready", "true");
     await Promise.all([loadStage2(currentRun, mode), noticeRead]);
   }
 

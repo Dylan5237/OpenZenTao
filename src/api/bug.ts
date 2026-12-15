@@ -45,9 +45,15 @@ export async function listProductBugs(
     },
   );
   // 先按服务端的总数判断分页完成，再剔除服务端可能混返的关闭项。
+  const items = result.items.filter(({ status }) => status !== "closed");
   return {
     ...result,
-    items: result.items.filter(({ status }) => status !== "closed"),
+    items,
+    truncated:
+      result.truncated ||
+      items.some(({ unverifiedStory, unverifiedTask }) =>
+        Boolean(unverifiedStory || unverifiedTask),
+      ),
   };
 }
 
@@ -148,7 +154,7 @@ export async function listProjectBugs(
   projectId: number,
 ): Promise<{ items: Bug[]; truncated: boolean }> {
   const { http, timezone } = getReadClient(client);
-  return paginate(
+  const result = await paginate(
     http,
     {
       pathTemplate: "/api.php/v1/projects/{id}/bugs",
@@ -162,4 +168,12 @@ export async function listProjectBugs(
       schema: pageSchema("bugs", bugDtoFor(timezone)),
     },
   );
+  return {
+    ...result,
+    truncated:
+      result.truncated ||
+      result.items.some(({ unverifiedStory, unverifiedTask }) =>
+        Boolean(unverifiedStory || unverifiedTask),
+      ),
+  };
 }

@@ -1,3 +1,4 @@
+export { withDatabaseQuery, verifyDatabaseQuery } from "../api/client.ts";
 export { currentReadSignal, withReadSignal } from "../core/read-cache.ts";
 import { currentReadSignal } from "../core/read-cache.ts";
 

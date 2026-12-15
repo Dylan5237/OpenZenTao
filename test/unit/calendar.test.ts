@@ -220,3 +220,27 @@ describe("WP-01 禅道本地时间（06 §2.2）", () => {
     }
   });
 });
+
+it("CR-025 同个本地时间复用换算，时区和夏令时回拨的先后选择彼此隔离", () => {
+  const spy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+  try {
+    const local = "2026-12-15 12:34:56";
+    const stamp = parseZentaoDateTime(local, "Asia/Shanghai");
+    expect(stamp).toBe(Date.UTC(2026, 11, 15, 4, 34, 56));
+    const cost = spy.mock.calls.length;
+    for (let i = 0; i < 100; i++)
+      expect(parseZentaoDateTime(local, "Asia/Shanghai")).toBe(stamp);
+    expect(spy.mock.calls.length).toBe(cost);
+    expect(parseZentaoDateTime(local, "UTC")).toBe(
+      Date.UTC(2026, 11, 15, 12, 34, 56),
+    );
+    expect(parseZentaoDateTime("2026-11-01 01:30:00", "America/New_York")).toBe(
+      Date.UTC(2026, 10, 1, 5, 30),
+    );
+    expect(() =>
+      parseZentaoDateTime("2026-03-08 02:30:00", "America/New_York"),
+    ).toThrow();
+  } finally {
+    spy.mockRestore();
+  }
+});

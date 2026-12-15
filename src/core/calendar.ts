@@ -8,6 +8,8 @@ const dateTimePattern =
   /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?$/u;
 const maxCachedTimeZones = 32;
 const formatters = new Map<string, Intl.DateTimeFormat>();
+// CR-025 日期与历法换算是纯函数。仅保留有界的数字映射，随时区格式化器一起淘汰。
+const interpreted = new WeakMap<Intl.DateTimeFormat, Map<number, number>>();
 
 function daysInMonth(year: number, month: number): number {
   if (month === 2) {
@@ -287,6 +289,15 @@ function interpretLocalTime(
 ): number {
   const localMs = (index - epochDay) * msPerDay + seconds * 1000;
   const formatter = localFormatter(timezone);
+  if (timezone === "UTC") return localMs;
+  const key = localMs + (disambiguation === "later" ? 1 : 0);
+  let memo = interpreted.get(formatter);
+  if (!memo) {
+    memo = new Map();
+    interpreted.set(formatter, memo);
+  }
+  const cached = memo.get(key);
+  if (cached !== undefined) return cached;
   const wallTime = (timestamp: number) => {
     const parts = localParts(formatter, timestamp);
     return (
@@ -298,13 +309,18 @@ function interpretLocalTime(
   // 用相邻日期的时区偏移寻找候选时刻，再按本地时间回验。
   const choose = disambiguation === "earlier" ? Math.min : Math.max;
   let timestamp: number | undefined;
+  let previousCandidate: number | undefined;
   for (const probe of [localMs - msPerDay, localMs, localMs + msPerDay]) {
     const candidate = localMs - (wallTime(probe) - probe);
+    if (candidate === previousCandidate) continue;
+    previousCandidate = candidate;
     if (wallTime(candidate) === localMs)
       timestamp = choose(timestamp ?? candidate, candidate);
   }
   if (timestamp === undefined)
     throw new BztError("INVALID_INPUT", "本地时间在该时区不存在。");
+  if (memo.size >= 8192) memo.clear();
+  memo.set(key, timestamp);
   return timestamp;
 }
 

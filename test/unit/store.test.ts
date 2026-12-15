@@ -1310,3 +1310,46 @@ describe("P2 本地存储（05 §6）", () => {
     }
   });
 });
+
+it("CR-025 本人本轮需求索引按对象与类别分组，改动只在下一次读取可见", () => {
+  const { store } = open({ dbPath: ":memory:" });
+  store.storyRoles.upsert(storyRole());
+  store.sourceLinks.upsert(sourceLink());
+  store.sourceLinks.upsert(sourceLink({ toType: "task" }));
+  store.stageRequirements.upsert({
+    storyId: 42,
+    stage: "review",
+    required: true,
+    waiverReason: null,
+    decidedBy: "alice",
+    decidedAt: START,
+  });
+  store.waivers.upsert({
+    ruleId: "R13",
+    objectType: "story",
+    objectId: "42",
+    reason: "合成",
+    approvedBy: "alice",
+    at: START,
+  });
+  store.waivers.upsert({
+    ruleId: "R05",
+    objectType: "task",
+    objectId: "42",
+    reason: "合成",
+    approvedBy: "alice",
+    at: START,
+  });
+  const initial = store.storyEvidence();
+  expect(initial.roles.get(42)).toEqual(storyRole());
+  expect(initial.links.get("42")).toEqual([sourceLink()]);
+  expect(initial.stages.get(42)).toEqual(
+    store.stageRequirements.listByStory(42),
+  );
+  expect(initial.waivers.get("42")).toEqual(
+    store.waivers.listByObject("story", "42"),
+  );
+  store.storyRoles.delete(42);
+  expect(initial.roles.get(42)).toEqual(storyRole());
+  expect(store.storyEvidence().roles.has(42)).toBe(false);
+});

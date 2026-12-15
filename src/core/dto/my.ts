@@ -70,6 +70,7 @@ export function myPageDtoFor(
   const rows = zCollection(item);
   return z
     .looseObject({
+      scopeIncomplete: z.boolean().optional(),
       pager: z.object({ recTotal: zCount }),
       todoCount: todoCountDto,
     })
@@ -85,6 +86,7 @@ export function myPageDtoFor(
       }
       return {
         items: parsed.data,
+        ...(page.scopeIncomplete && { scopeIncomplete: true }),
         total: page.pager.recTotal,
         todoCount: page.todoCount,
       };

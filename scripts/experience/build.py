@@ -115,7 +115,7 @@ def assemble(out, version, side_by_side=False, neon=False):
                         "--instance-url", f"http://127.0.0.1:{upstream}/"], cwd=src, check=True)
         experience = kit / "experience"
         experience.mkdir()
-        for file in ["start", "demo", "data", "mock", "writes", "isolate"]:
+        for file in ["start", "demo", "data", "mock", "database", "writes", "isolate"]:
             shutil.copyfile(src / f"scripts/experience/{file}.mjs", experience / f"{file}.mjs")
         guide = (src / "docs/tiangong-quickstart.md").read_text(encoding="utf-8")
         guide = guide.replace("127.0.0.1:18485/", f"127.0.0.1:{web}/")

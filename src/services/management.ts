@@ -502,6 +502,12 @@ class ManagementRead {
           "ZENTAO_SCHEMA_MISMATCH",
           "需求详情与查询对象不一致。",
         );
+      if (
+        row.unverifiedExecutions ||
+        row.unverifiedSpec ||
+        row.unverifiedRelations
+      )
+        this.gap(`story:${id}`, "部分需求或关联迭代无法核实。");
       return row;
     });
     this.details.set(id, next);
@@ -1537,7 +1543,7 @@ export class ManagementService {
       .filter(({ id }) => openIds.has(id))
       .sort((a, b) => a.severity - b.severity || a.id - b.id);
     const unlinkedSerious = productBugs.filter(
-      (bug) => bug.story == null && isSerious(bug),
+      (bug) => bug.story == null && !bug.unverifiedStory && isSerious(bug),
     );
     if (
       open.some((bug) => bug.assignedTo) ||
@@ -1555,7 +1561,9 @@ export class ManagementService {
       openSeriousBugs: open.filter(isSerious).map((bug) => state.bugItem(bug)),
       unlinkedSeriousBugs: unlinkedSerious.map((bug) => state.bugItem(bug)),
       unlinkedBugIds: productBugs
-        .filter(({ story }) => story == null)
+        .filter(
+          ({ story, unverifiedStory }) => story == null && !unverifiedStory,
+        )
         .map(({ id }) => id),
       waivers: summary.waivers.map((entry) => ({ ...entry, untrusted: true })),
       releaseWarningStoryIds: warnings,

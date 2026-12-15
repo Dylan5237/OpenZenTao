@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { applyFixtureWrite } from "./writes.mjs";
+import { respondDatabase } from "./database.mjs";
 
 export function mock(data, port, latency, run) {
   const sessions = new Map(),
@@ -93,6 +94,25 @@ export function mock(data, port, latency, run) {
       if (!account) {
         key = "unauthorized";
         return reject(401);
+      }
+      if (
+        path === "/api.php/v2/my/bztquery" ||
+        path === "/api.php/v2/my/bztcollect"
+      ) {
+        key = "database";
+        const rawQuery = req.url.includes("?")
+          ? req.url.slice(req.url.indexOf("?") + 1)
+          : "";
+        respondDatabase({
+          data,
+          account,
+          method: req.method,
+          path,
+          rawQuery,
+          send,
+          reject,
+        });
+        return;
       }
       const ids = data.visibleProducts(account);
       const products = data.products.filter((x) => ids.includes(x.id));

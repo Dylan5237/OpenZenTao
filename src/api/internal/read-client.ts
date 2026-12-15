@@ -1,3 +1,5 @@
+import { databaseReader } from "./database-query.ts";
+import { needsNativeWriteChecks } from "./write-authorization.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -20,6 +22,9 @@ interface ReadClientState {
   readonly account: string;
   readonly timezone: string;
   readonly collector?: true;
+  readonly collection: (
+    scope: CollectorReadScope,
+  ) => ReturnType<typeof databaseReader>;
   readonly collectorProjectAllowed?: (project: number) => boolean;
   readonly collectorProductAllowed?: (product: number) => boolean;
   readonly http: Pick<ReturnType<typeof createZentaoHttp>, "read">;
@@ -76,6 +81,13 @@ export function registerReadClient(
     primary,
     ...extra.map((token) => createZentaoHttp({ ...shared, token })),
   ];
+  // CR-025 正式业务没有可选择的旧读取通道。登录校验、一次操作的原生校验和
+  // 脱敏探针仍由原生 HTTP 执行，数据库批次和最终复核固定到本人同一个 Token。
+  const database = databaseReader(
+    (request, schema) => nativeRead(request, schema),
+    config.account,
+    config.clock,
+  );
   function read<T>(request: ReadRequest, schema: z.ZodType<T>): Promise<T>;
   function read<T>(
     request: ReadRequest,
@@ -87,7 +99,28 @@ export function registerReadClient(
     schema: z.ZodType<T>,
     capture?: ReadCapture,
   ): Promise<T | ReadResponse<T>> {
-    if (members.length === 1)
+    if (capture) return nativeRead(request, schema, capture);
+    if (needsNativeWriteChecks()) return nativeRead(request, schema);
+    return database(request, schema);
+  }
+  function nativeRead<T>(
+    request: ReadRequest,
+    schema: z.ZodType<T>,
+  ): Promise<T>;
+  function nativeRead<T>(
+    request: ReadRequest,
+    schema: z.ZodType<T>,
+    capture: ReadCapture,
+  ): Promise<ReadResponse<T>>;
+  function nativeRead<T>(
+    request: ReadRequest,
+    schema: z.ZodType<T>,
+    capture?: ReadCapture,
+  ): Promise<T | ReadResponse<T>> {
+    if (
+      members.length === 1 ||
+      request.pathTemplate === "/api.php/v2/my/bztquery"
+    )
       return capture === undefined
         ? primary.read(request, schema)
         : primary.read(request, schema, capture);
@@ -111,7 +144,30 @@ export function registerReadClient(
       baseUrl: baseUrl.href,
       account: config.account,
       timezone,
-      http: { read: members.length === 1 ? primary.read : read },
+      http: { read },
+      collection: ({ products, projects }) => {
+        const restrict = {
+          products: products.join(".") || "0",
+          projects: projects.join(".") || "0",
+        };
+        // 采集账号只拥有原生执行、任务、目录和 Bug 读取权，不借用 my.work。
+        // 额外的范围只能缩小原生授权。独立 transport 也隔离同一轮不同采集配置。
+        return databaseReader(
+          (request, schema) =>
+            request.pathTemplate === "/api.php/v2/my/bztquery"
+              ? primary.read(
+                  {
+                    ...request,
+                    pathTemplate: "/api.php/v2/my/bztcollect",
+                    query: { ...request.query, ...restrict },
+                  },
+                  schema,
+                )
+              : nativeRead(request, schema),
+          config.account,
+          config.clock,
+        );
+      },
       getProbeSender: primary.getProbeSender,
     },
     write: { http: { write: primary.write } },
@@ -160,6 +216,12 @@ export function registerScopedCollectorReadClient(
     throw new BztError("INVALID_INPUT", "采集范围的产品或项目编号不合法。");
   const products = new Set(checked.data.products);
   const projects = new Set(checked.data.projects);
+  if (source.collector)
+    throw new BztError("PERMISSION_DENIED", "不能嵌套采集授权。");
+  const readScope = source.collection({
+    products: [...products],
+    projects: [...projects],
+  });
   const allowDirectory = scope.allowDirectory === true;
   const bugOwners = new Map<
     number,
@@ -362,7 +424,7 @@ export function registerScopedCollectorReadClient(
       default:
         denied();
     }
-    const value = await source.http.read(
+    const value = await readScope(
       {
         ...request,
         isAuthorized: () => !revoked && (request.isAuthorized?.() ?? true),

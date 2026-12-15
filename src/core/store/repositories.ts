@@ -457,6 +457,16 @@ export class SourceLinkRepository {
     ).map(toSourceLink);
   }
 
+  public listToType(toType: string): SourceLinkRecord[] {
+    return queryAll(
+      this.database,
+      "SELECT * FROM source_links WHERE to_type=? ORDER BY to_id,relation,from_type,from_id",
+      [toType],
+      sourceLinkRow,
+      "批量读取来源关系",
+    ).map(toSourceLink);
+  }
+
   public listTo(toType: string, toId: string): SourceLinkRecord[] {
     return queryAll(
       this.database,
@@ -497,6 +507,16 @@ export class StoryRoleRepository {
       [role.storyId, role.maintainer, role.receiver, role.updatedAt],
       "写入角色缓存",
     );
+  }
+
+  public listAll(): StoryRoleRecord[] {
+    return queryAll(
+      this.database,
+      "SELECT * FROM story_roles ORDER BY story_id",
+      [],
+      storyRoleRow,
+      "批量读取角色缓存",
+    ).map(toStoryRole);
   }
 
   public get(storyId: number): StoryRoleRecord {

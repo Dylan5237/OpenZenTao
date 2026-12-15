@@ -1,10 +1,15 @@
+import { withDatabaseFixture } from "../native-contract.setup.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WecomApplicationChannel } from "../../src/api/wecom-application.ts";
-import { createScopedCollectorClient } from "../../src/api/client.ts";
+import {
+  afterDatabaseCheck,
+  createScopedCollectorClient,
+  createZentaoReadClient,
+} from "../../src/api/client.ts";
 import { createWecomIdentityResolver } from "../../src/core/wecom-identity.ts";
 import { openRecipientGrantStore } from "../../src/core/store/recipient-grant-store.ts";
 import { openNotificationStore } from "../../src/core/store/notification-store.ts";
@@ -1616,5 +1621,370 @@ describe("隐私与模式边界", () => {
       acceptedNotified: 0,
     });
     expect(fx.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("CR-025 Bug 通知扫描数据库批次", () => {
+  const taskClock = Date.parse("2026-12-03T02:00:00Z");
+  function databaseBugFixture() {
+    const listRows: Record<string, unknown>[] = [];
+    const detailRows: Record<string, unknown>[] = [];
+    const parts: string[] = [];
+    let failCheck = false;
+    let authorized = true;
+    let abortOnPart: string | undefined;
+    let abortController: AbortController | undefined;
+    let unauthorizedOnPart: string | undefined;
+    let trackPending = false;
+    let pendingSaves = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api.php/v2/my/bztquery")
+        throw new Error("unexpected endpoint " + url.pathname);
+      const part = url.searchParams.get("part") ?? "";
+      parts.push(part);
+      if (trackPending)
+        afterDatabaseCheck(() => {
+          pendingSaves += 1;
+        });
+      if (part === unauthorizedOnPart) authorized = false;
+      if (part === abortOnPart) abortController?.abort();
+      if (part === "check" && failCheck) {
+        return Response.json({
+          version: 1,
+          part,
+          account: "alice",
+          viewer: 1,
+          revision: "b".repeat(64),
+          complete: true,
+          payload: {},
+        });
+      }
+      const payload: Record<string, unknown> =
+        part === "catalog"
+          ? {
+              incomplete: [],
+              productScopes: [{ id: 42 }],
+              products: [
+                { id: 42, name: "离线产品", status: "normal", deleted: false },
+              ],
+              projects: [],
+              executions: [],
+              modules: [],
+              teams: [],
+            }
+          : part === "bugs"
+            ? {
+                bugs: listRows,
+                details: detailRows,
+                projectBugs: [],
+                incomplete: [],
+                projectIncomplete: [],
+              }
+            : part === "directory"
+              ? {
+                  users: [
+                    {
+                      id: 1,
+                      account: "alice",
+                      realname: "爱丽丝",
+                      dept: 0,
+                      role: "",
+                      pinyin: "",
+                      deleted: false,
+                    },
+                  ],
+                  departments: [],
+                }
+              : {};
+      return Response.json({
+        version: 1,
+        part,
+        account: "alice",
+        viewer: 1,
+        revision: "a".repeat(64),
+        complete: true,
+        payload,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = withDatabaseFixture(() =>
+      createZentaoReadClient({
+        baseUrl: "https://zentao.invalid",
+        account: "alice",
+        token: "offline-token",
+        clock: () => taskClock,
+        logSink: () => {},
+      }),
+    );
+    return {
+      listRows,
+      detailRows,
+      parts,
+      client,
+      fetch: fetchMock,
+      setFailCheck: (v: boolean) => {
+        failCheck = v;
+      },
+      authorized: () => authorized,
+      setAbortOnPart: (part: string, controller: AbortController) => {
+        abortOnPart = part;
+        abortController = controller;
+      },
+      setUnauthorizedOnPart: (part: string) => {
+        unauthorizedOnPart = part;
+      },
+      trackPending: () => {
+        trackPending = true;
+      },
+      pendingSaves: () => pendingSaves,
+    };
+  }
+  function openDatabaseNotifier(fx: ReturnType<typeof databaseBugFixture>): {
+    dataDir: string;
+    notifier: BugLifecycleNotifier;
+    close: () => void;
+  } {
+    const dataDir = mkdtempSync(join(tmpdir(), "bzt-bug-db-"));
+    const hub = createNotificationHub({
+      dataDir,
+      clock: () => taskClock,
+      identityResolver: createWecomIdentityResolver([]),
+      logSink: () => {},
+    });
+    const notifier = createBugLifecycleNotifier({
+      instanceId: "primary",
+      client: fx.client,
+      hub,
+      dataDir,
+      config: { mode: "dry-run", products: [42] },
+      clock: () => taskClock,
+      timezone: "Asia/Shanghai",
+    });
+    return {
+      dataDir,
+      notifier,
+      close: () => {
+        notifier.close();
+        hub.close();
+        rmSync(dataDir, { recursive: true, force: true });
+        vi.unstubAllGlobals();
+      },
+    };
+  }
+  it("同一轮扫描复用 Bug 批次并在复核失败时不建基线", async () => {
+    const fx = databaseBugFixture();
+    const dataDir = mkdtempSync(join(tmpdir(), "bzt-bug-db-"));
+    const hub = createNotificationHub({
+      dataDir,
+      clock: () => taskClock,
+      identityResolver: createWecomIdentityResolver([]),
+      logSink: () => {},
+    });
+    const notifier = createBugLifecycleNotifier({
+      instanceId: "primary",
+      client: fx.client,
+      hub,
+      dataDir,
+      config: { mode: "dry-run", products: [42] },
+      clock: () => taskClock,
+      timezone: "Asia/Shanghai",
+    });
+    try {
+      fx.listRows.push({
+        id: 9,
+        product: 42,
+        status: "active",
+        deleted: false,
+        openedDate: "2026-12-03 09:00:00",
+        title: "历史",
+      });
+      const first = await notifier.scan();
+      expect(first).toMatchObject({
+        completeness: "complete",
+        baselineEstablished: true,
+      });
+      fx.listRows.push(
+        {
+          id: 11,
+          product: 42,
+          status: "active",
+          deleted: false,
+          openedDate: "2026-12-03 10:00:01",
+          title: "新增 A",
+        },
+        {
+          id: 12,
+          product: 42,
+          status: "active",
+          deleted: false,
+          openedDate: "2026-12-03 10:00:01",
+          title: "新增 B",
+        },
+      );
+      fx.detailRows.push(
+        {
+          id: 11,
+          product: 42,
+          status: "active",
+          resolution: "",
+          feedbackBy: null,
+          openedDate: "2026-12-03 10:00:01",
+          deleted: false,
+          title: "新增 A",
+        },
+        {
+          id: 12,
+          product: 42,
+          status: "active",
+          resolution: "",
+          feedbackBy: null,
+          openedDate: "2026-12-03 10:00:01",
+          deleted: false,
+          title: "新增 B",
+        },
+      );
+      fx.parts.length = 0;
+      const second = await notifier.scan();
+      expect(second).toMatchObject({ completeness: "complete" });
+      expect(fx.parts.filter((part) => part === "bugs")).toHaveLength(1);
+      expect(fx.parts.filter((part) => part === "check")).toHaveLength(1);
+    } finally {
+      notifier.close();
+      hub.close();
+      rmSync(dataDir, { recursive: true, force: true });
+      vi.unstubAllGlobals();
+    }
+  });
+  it("复核失败时不建立 Bug 基线", async () => {
+    const fx = databaseBugFixture();
+    const dataDir = mkdtempSync(join(tmpdir(), "bzt-bug-db-"));
+    const hub = createNotificationHub({
+      dataDir,
+      clock: () => taskClock,
+      identityResolver: createWecomIdentityResolver([]),
+      logSink: () => {},
+    });
+    const notifier = createBugLifecycleNotifier({
+      instanceId: "primary",
+      client: fx.client,
+      hub,
+      dataDir,
+      config: { mode: "dry-run", products: [42] },
+      clock: () => taskClock,
+      timezone: "Asia/Shanghai",
+    });
+    try {
+      fx.listRows.push({
+        id: 9,
+        product: 42,
+        status: "active",
+        deleted: false,
+        openedDate: "2026-12-03 09:00:00",
+        title: "历史",
+      });
+      fx.setFailCheck(true);
+      await expect(notifier.scan()).rejects.toMatchObject({
+        code: "PERMISSION_DENIED",
+      });
+      expect(trackRows(dataDir)).toEqual([]);
+    } finally {
+      notifier.close();
+      hub.close();
+      rmSync(dataDir, { recursive: true, force: true });
+      vi.unstubAllGlobals();
+    }
+  });
+  it("扫描读取中止时返回 round_aborted 并丢弃 pending 索引", async () => {
+    const fx = databaseBugFixture();
+    const { dataDir, notifier, close } = openDatabaseNotifier(fx);
+    try {
+      fx.listRows.push({
+        id: 9,
+        product: 42,
+        status: "active",
+        deleted: false,
+        openedDate: "2026-12-03 09:00:00",
+        title: "历史",
+      });
+      const controller = new AbortController();
+      fx.trackPending();
+      fx.setAbortOnPart("bugs", controller);
+      const result = await notifier.scan({
+        signal: controller.signal,
+        isAuthorized: fx.authorized,
+      });
+      expect(result).toMatchObject({
+        completeness: "partial",
+        baselineEstablished: false,
+        acceptedNotified: 0,
+        gaps: [{ source: "bugs", reasonCode: "round_aborted" }],
+      });
+      expect(fx.parts).not.toContain("check");
+      expect(fx.pendingSaves()).toBe(0);
+      expect(trackRows(dataDir)).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+  it("复核中止时返回 round_aborted 并丢弃 pending 索引", async () => {
+    const fx = databaseBugFixture();
+    const { dataDir, notifier, close } = openDatabaseNotifier(fx);
+    try {
+      fx.listRows.push({
+        id: 9,
+        product: 42,
+        status: "active",
+        deleted: false,
+        openedDate: "2026-12-03 09:00:00",
+        title: "历史",
+      });
+      const controller = new AbortController();
+      fx.trackPending();
+      fx.setAbortOnPart("check", controller);
+      const result = await notifier.scan({
+        signal: controller.signal,
+        isAuthorized: fx.authorized,
+      });
+      expect(result).toMatchObject({
+        completeness: "partial",
+        baselineEstablished: false,
+        gaps: [{ source: "bugs", reasonCode: "round_aborted" }],
+      });
+      expect(fx.parts).toContain("check");
+      expect(fx.pendingSaves()).toBe(0);
+      expect(trackRows(dataDir)).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+  it("复核撤权时保持 partial 权限缺口并丢弃 pending 索引", async () => {
+    const fx = databaseBugFixture();
+    const { dataDir, notifier, close } = openDatabaseNotifier(fx);
+    try {
+      fx.listRows.push({
+        id: 9,
+        product: 42,
+        status: "active",
+        deleted: false,
+        openedDate: "2026-12-03 09:00:00",
+        title: "历史",
+      });
+      fx.trackPending();
+      fx.setUnauthorizedOnPart("check");
+      const result = await notifier.scan({
+        isAuthorized: fx.authorized,
+      });
+      expect(result).toMatchObject({
+        completeness: "partial",
+        baselineEstablished: false,
+        gaps: [{ source: "bugs", reasonCode: "permission_denied" }],
+      });
+      expect(fx.parts).toContain("check");
+      expect(fx.pendingSaves()).toBe(0);
+      expect(trackRows(dataDir)).toEqual([]);
+    } finally {
+      close();
+    }
   });
 });

@@ -991,7 +991,7 @@ it("B2 需求进展的规则命中遵守风险扫描的完整契约", async () =
   ]);
 });
 
-it("B3 只读取未关闭的候选详情，命中统一缓存键，缓存失效后重新取数", async () => {
+it("B3 CR-025 核实所有未关闭需求的正文标签，兼容模式缓存失效后重新取数", async () => {
   const unrelated = Array.from({ length: 20 }, (_, index) => ({
     ...story,
     id: index + 100,
@@ -1012,7 +1012,11 @@ it("B3 只读取未关闭的候选详情，命中统一缓存键，缓存失效�
     await service.getMyWork({});
     expect(
       paths(fetch).filter((path) => path.startsWith("/api.php/v1/stories/")),
-    ).toEqual(["/api.php/v1/stories/31", "/api.php/v1/stories/32"]);
+    ).toEqual([
+      "/api.php/v1/stories/31",
+      "/api.php/v1/stories/32",
+      ...unrelated.map(({ id }) => `/api.php/v1/stories/${id}`),
+    ]);
     expect(store.cache.get("stories:29")).toBeDefined();
     expect(store.cache.get("story:31")).toBeDefined();
     fetch.mockClear();
@@ -1029,7 +1033,12 @@ it("B3 只读取未关闭的候选详情，命中统一缓存键，缓存失效�
     expect(paths(fetch)).toContain("/api.php/v1/stories/31");
     expect(paths(fetch)).toContain("/api.php/v1/products/29/stories");
   } finally {
-    for (const key of ["stories:29", "story:31", "story:32"])
+    for (const key of [
+      "stories:29",
+      "story:31",
+      "story:32",
+      ...unrelated.map(({ id }) => `story:${id}`),
+    ])
       store.cache.delete(key);
   }
 });
@@ -1799,6 +1808,189 @@ it("query_stories 支持 page 与 limit 分页，并返回 total 和 hasMore", a
   expect(byId.data).toMatchObject({ page: 1, total: 1, hasMore: false });
 });
 
+it("CR-025 query_stories maintainerTeam=design 按服务端配置与真实维护人筛选后再分页统计", async () => {
+  const extraUsers = [
+    "supervisor",
+    "design_lead",
+    "design_member",
+    "outsider",
+  ].map((account, index) => ({
+    id: 60 + index,
+    account,
+    realname: `设计成员${index}`,
+    role: "dev",
+    dept: 0,
+    deleted: false,
+  }));
+  const teamConfig = teamConfigSchema.parse({
+    ...config,
+    teams: {
+      ...config.teams,
+      design: {
+        name: "设计",
+        lead: "design_lead",
+        members: ["design_member"],
+      },
+    },
+  });
+  const tagged = (
+    id: number,
+    maintainer: string,
+    extra: { openedBy?: string; status?: string } = {},
+  ) => ({
+    ...story,
+    id,
+    title: `设计需求${id}`,
+    executions: [],
+    status: extra.status ?? "active",
+    openedBy: extra.openedBy ?? "outsider",
+    spec: `<p>需求说明</p><p>[bzt:v1 maintainer=${maintainer};receiver=dev]</p>`,
+  });
+  const stories = [
+    tagged(601, "design_lead"),
+    tagged(602, "design_member", { openedBy: "design_lead" }),
+    tagged(603, "supervisor", { openedBy: "design_member" }),
+    tagged(604, "outsider", { openedBy: "design_lead" }),
+    tagged(605, "design_lead", { status: "closed" }),
+    tagged(606, "outsider", { openedBy: "supervisor" }),
+  ];
+  const { service } = setup({
+    account: "supervisor",
+    teamConfig,
+    extraUsers,
+    stories,
+    assignedStories: stories,
+  });
+  const resolve = (input: Record<string, unknown>) =>
+    service.queryStories({
+      type: "story",
+      status: ["all"],
+      maintainerTeam: "design",
+      ...input,
+    });
+  const page1 = queryStoriesOutputSchema.parse(
+    await resolve({ page: 1, limit: 2 }),
+  );
+  expect(page1.data.designTotals).toMatchObject({
+    open: 3,
+    delivery: 0,
+    acceptance: 0,
+    handoff: 0,
+  });
+  await expect(resolve({ who: "outsider" })).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+  expect(page1.data.items.map(({ id }) => id)).toEqual([601, 602]);
+  expect(page1.data.items.map(({ maintainer }) => maintainer?.account)).toEqual(
+    ["design_lead", "design_member"],
+  );
+  expect(page1.data).toMatchObject({
+    page: 1,
+    pageSize: 2,
+    total: 4,
+    hasMore: true,
+  });
+  expect(
+    Object.values(page1.data.countsByProgress).reduce((a, b) => a + b, 0),
+  ).toBe(4);
+  const page2 = queryStoriesOutputSchema.parse(
+    await resolve({ page: 2, limit: 2 }),
+  );
+  expect(page2.data.items.map(({ id }) => id)).toEqual([603, 605]);
+  expect(page2.data).toMatchObject({
+    page: 2,
+    pageSize: 2,
+    total: 4,
+    hasMore: false,
+  });
+  const allIds = [...page1.data.items, ...page2.data.items].map(({ id }) => id);
+  expect(new Set(allIds).size).toBe(allIds.length);
+  expect(allIds).not.toContain(604);
+  expect(allIds).not.toContain(606);
+  expect(JSON.stringify([page1, page2])).not.toMatch(
+    /outsider|设计需求60[46]/u,
+  );
+});
+
+it("CR-025 query_stories maintainerTeam 无设计团队配置时只按本人维护人筛选", async () => {
+  const extraUsers = [
+    {
+      id: 70,
+      account: "supervisor",
+      realname: "主管",
+      role: "dev",
+      dept: 0,
+      deleted: false,
+    },
+    {
+      id: 71,
+      account: "other_design",
+      realname: "其他设计",
+      role: "dev",
+      dept: 0,
+      deleted: false,
+    },
+  ];
+  const stories = [
+    {
+      ...story,
+      id: 611,
+      title: "本人维护",
+      openedBy: "supervisor",
+      spec: "[bzt:v1 maintainer=supervisor]",
+    },
+    {
+      ...story,
+      id: 612,
+      title: "他人维护",
+      openedBy: "other_design",
+      spec: "[bzt:v1 maintainer=other_design]",
+    },
+  ];
+  const { service } = setup({
+    account: "supervisor",
+    teamConfig: config,
+    extraUsers,
+    stories,
+    assignedStories: stories,
+  });
+  const result = queryStoriesOutputSchema.parse(
+    await service.queryStories({
+      type: "story",
+      status: ["all"],
+      maintainerTeam: "design",
+    }),
+  );
+  expect(result.data.items.map(({ id }) => id)).toEqual([611]);
+  expect(result.data.total).toBe(1);
+});
+
+it("CR-025 query_stories 用户需求返回 unlinked 标记并与筛选结果一致", async () => {
+  const unlinkedReq = { ...req, id: 41, title: "未关联诉求", linkStories: "" };
+  const linkedReq = { ...req, id: 42, title: "已关联诉求", linkStories: "31" };
+  const { service } = setup({
+    stories: [story],
+    requirements: [unlinkedReq, linkedReq],
+  });
+  const all = queryStoriesOutputSchema.parse(
+    await service.queryStories({ type: "requirement", status: ["all"] }),
+  );
+  expect(all.data.items).toMatchObject([
+    { id: 41, unlinked: true },
+    { id: 42, unlinked: false },
+  ]);
+  expect(all.data.total).toBe(2);
+  const onlyUnlinked = queryStoriesOutputSchema.parse(
+    await service.queryStories({
+      type: "requirement",
+      unlinked: true,
+      status: ["all"],
+    }),
+  );
+  expect(onlyUnlinked.data.items).toMatchObject([{ id: 41, unlinked: true }]);
+  expect(onlyUnlinked.data.total).toBe(1);
+});
+
 it("DS 用户需求权限边界：query_stories 与 get_story_progress(requirementId) 仅限指派给本人，不误伤 storyId", async () => {
   const mineReq = {
     ...story,
@@ -2057,7 +2249,20 @@ it("N11 按编号读取需求保留错误码和重试语义", async () => {
   ).rejects.toMatchObject({ code: "ZENTAO_UNAVAILABLE", retryable: true });
 });
 
-it("B-1 仅正文标签指定维护人且已移交研发时明示未读提示，刷新角色缓存后纳入我维护的", async () => {
+it("CR-025 当前版本正文不可读时，我维护的必须标出范围缺口和补查方式", async () => {
+  const report = await setup({
+    stories: [
+      { ...story, status: "active", openedBy: "other", assignedTo: "dev" },
+    ],
+    detailStatus: { 31: 404 },
+  }).service.getMyWork({ groups: ["maintained"] });
+  expect(report.completeness).toBe("partial");
+  expect(report.inferences).toContainEqual(
+    expect.objectContaining({ field: "maintained" }),
+  );
+  expect(report.hints?.join(" ")).toContain('query_stories(role="maintainer")');
+});
+it("B-1 CR-025 仅正文标签指定维护人且已移交研发，首次读取就纳入我维护的", async () => {
   const localStore = openLocalStore({
     dbPath: ":memory:",
     baseUrl,
@@ -2091,13 +2296,11 @@ it("B-1 仅正文标签指定维护人且已移交研发时明示未读提示，
       localStore,
     });
     const first = await service.getMyWork({ groups: ["maintained"] });
-    expect(first.data.maintained).toEqual([]);
-    expect(first.inferences).toContainEqual(
-      expect.objectContaining({ field: "maintained", level: "inferred" }),
+    expect(first.data.maintained.map(({ id }) => id)).toEqual([31]);
+    expect(first.inferences.some(({ field }) => field === "maintained")).toBe(
+      false,
     );
-    expect(first.hints?.join(" ")).toContain(
-      'query_stories(role="maintainer")',
-    );
+    expect(first.hints).toBeUndefined();
 
     const queried = await service.queryStories({ role: "maintainer" });
     expect(queried.data.items.map(({ id }) => id)).toEqual([31]);

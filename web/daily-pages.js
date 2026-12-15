@@ -744,10 +744,10 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
   feedback.setAttribute("role", "status");
   let request = 0;
   let currentPage = 1;
+  const fbPages = [1, 1];
   const pageSize = 20;
   const isDs = ctx.role.id === "DS";
   const pendingInput = {
-    ...(ctx.serverMode && { pageOnly: true }),
     type: "requirement",
     unlinked: true,
     ...(isDs ? { role: "assigned" } : {}),
@@ -777,7 +777,6 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
       const raised = {
         role: "raised",
         who: ctx.account,
-        ...(ctx.serverMode && { pageOnly: true }),
       };
       const queries = fb
         ? [
@@ -786,18 +785,21 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
               unlinked: true,
               ...raised,
               limit: 100,
+              page: fbPages[0] ?? 1,
             },
             {
               ...raised,
               type: "story",
               status: ["all"],
               limit: 100,
+              page: fbPages[1] ?? 1,
             },
           ]
         : [{ ...pendingInput, page: currentPage }];
+      // 每次翻页或重试都独立取证：两个清单同批重读，不复用上批结果。
       const results = await Promise.allSettled(
-        queries.map(async (input) =>
-          accepted(await ctx.call("query_stories", input)),
+        queries.map(async (query) =>
+          accepted(await ctx.call("query_stories", query)),
         ),
       );
       if (!current()) return;
@@ -830,16 +832,30 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
           outcome(
             list,
             fb ? `部分数据未读取 · ${topic}：${message}` : message,
-            load,
+            () => void load(),
           );
           continue;
         }
         const result = answer.value;
-        statusOf(list, result, !fb);
+        statusOf(list, result, true);
         partial ||= result.completeness === "partial";
         const unknown = result.data.total == null && result.data.hasMore;
         partial ||= unknown;
-        resultCount += total(result);
+        const listPage = fb ? (fbPages[index] ?? 1) : currentPage;
+        const listLimit = fb ? 100 : pageSize;
+        const totalItems = result.data.total ?? total(result);
+        const totalPages = unknown
+          ? listPage + 1
+          : Math.max(1, Math.ceil(totalItems / listLimit));
+        if (!unknown && listPage > totalPages && !result.data.items.length) {
+          if (fb) {
+            fbPages[index] = totalPages;
+            return load();
+          }
+          currentPage = totalPages;
+          return load();
+        }
+        resultCount += totalItems;
         for (const item of result.data.items) {
           shown++;
           intakeCard(list, ctx, item, {
@@ -849,38 +865,42 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
             prefill,
           });
         }
-        if (!fb) {
-          const totalItems = result.data.total ?? total(result);
-          const totalPages = unknown
-            ? currentPage + 1
-            : Math.max(1, Math.ceil(totalItems / pageSize));
-          if (totalPages > 1 || currentPage > 1) {
-            const pager = put(list, "div", undefined, "daily-pager");
-            const prev = button(pager, "上一页", () => {
-              if (currentPage <= 1) return;
-              currentPage -= 1;
+        if (totalPages > 1 || listPage > 1) {
+          const pager = put(list, "div", undefined, "daily-pager");
+          const prev = button(pager, "上一页", () => {
+            if (listPage <= 1) return;
+            if (fb) {
+              fbPages[index] = listPage - 1;
               void load();
-            });
-            prev.disabled = currentPage <= 1;
-            put(
-              pager,
-              "span",
-              unknown
-                ? `第 ${currentPage} 页`
-                : result.completeness === "partial"
-                  ? `第 ${currentPage} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
-                  : `第 ${currentPage} / ${totalPages} 页（共 ${totalItems} 条）`,
-              "daily-pager-info",
-            );
-            const next = button(pager, "下一页", () => {
-              if (currentPage >= totalPages) return;
-              currentPage += 1;
+            } else {
+              currentPage = listPage - 1;
               void load();
-            });
-            next.disabled = currentPage >= totalPages;
-          }
-          evidence(list, result);
+            }
+          });
+          prev.disabled = listPage <= 1;
+          put(
+            pager,
+            "span",
+            unknown
+              ? `第 ${listPage} 页`
+              : result.completeness === "partial"
+                ? `第 ${listPage} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
+                : `第 ${listPage} / ${totalPages} 页（共 ${totalItems} 条）`,
+            "daily-pager-info",
+          );
+          const next = button(pager, "下一页", () => {
+            if (!unknown && listPage >= totalPages) return;
+            if (fb) {
+              fbPages[index] = listPage + 1;
+              void load();
+            } else {
+              currentPage = listPage + 1;
+              void load();
+            }
+          });
+          next.disabled = !unknown && listPage >= totalPages;
         }
+        if (!fb) evidence(list, result);
       }
       if (!partial) {
         count.replaceChildren();
@@ -917,7 +937,11 @@ function intakeList(side, sideHeading, ctx, { fb, design, writer, showList }) {
     } catch (error) {
       if (current()) {
         list.replaceChildren();
-        outcome(list, error.message || "无法读取待关联的用户需求。", load);
+        outcome(
+          list,
+          error.message || "无法读取待关联的用户需求。",
+          () => void load(),
+        );
       }
     } finally {
       finishCount();
@@ -1406,10 +1430,12 @@ export function renderCoordination(container, ctx) {
   const controls = put(head, "div", undefined, "neon-quick-filters");
   const tally = put(head, "span", undefined, "neon-pill");
   const body = put(panel, "div");
-  const limit = ctx.serverMode ? 6 : 20;
+  const limit = 20;
   let selected = "全部",
     pageNo = 1,
+    reviewPage = 1,
     seq = 0;
+  const reviewPageSize = 20;
   const filters = new Map();
   for (const name of ["全部", ...groups.map(([name]) => name)]) {
     filters.set(
@@ -1420,6 +1446,7 @@ export function renderCoordination(container, ctx) {
         () => {
           selected = name;
           pageNo = 1;
+          reviewPage = 1;
           return load();
         },
         "neon-filter",
@@ -1447,25 +1474,9 @@ export function renderCoordination(container, ctx) {
         type: "story",
         status: ["unclosed"],
         progress,
-        ...(ctx.serverMode && { pageOnly: true }),
         page: pageNo,
         limit,
       };
-      if (pageNo === 1 && ctx.readFirstBatch && !ctx.isSyncing?.()) {
-        const first = await ctx
-          .readFirstBatch(input)
-          .then(accepted)
-          .catch(() => null);
-        if (!current()) return;
-        if (first?.data.items.length) {
-          tally.textContent =
-            "已核实 " +
-            first.data.items.length +
-            " 条 · 正在核对本页和本人待审核";
-          statusOf(body, first, true);
-          for (const story of first.data.items) storyRow(body, ctx, { story });
-        }
-      }
       const [stages, inbox] = await Promise.all([
         ctx.call("query_stories", input),
         checkReviews
@@ -1485,7 +1496,7 @@ export function renderCoordination(container, ctx) {
         pageNo = pages;
         return load();
       }
-      const partial = result.completeness === "partial" || cutOff(result);
+      const partial = result.completeness === "partial" || cutOff(result, true);
       const listed = new Set(items.map(({ id }) => id));
       const reviews = (
         inbox?.ok ? (inbox.data?.action?.toReview ?? []) : []
@@ -1509,12 +1520,52 @@ export function renderCoordination(container, ctx) {
       statusOf(body, result, true);
       if (missingReviews)
         notice(body, "本人待审核需求未完整读取，请同步后再核对。", "warn");
-      for (const story of reviews)
-        storyRow(body, ctx, {
-          story,
-          label: "待审核",
-          hint: "核对范围与验收条件后，在禅道审核。",
-        });
+      if (reviews.length) {
+        const reviewTotalPages = Math.max(
+          1,
+          Math.ceil(reviews.length / reviewPageSize),
+        );
+        if (reviewPage > reviewTotalPages) reviewPage = reviewTotalPages;
+        if (reviewPage < 1) reviewPage = 1;
+        const reviewHost = put(body, "div", undefined, "daily-review-list");
+        const renderReviews = () => {
+          reviewHost.replaceChildren();
+          const start = (reviewPage - 1) * reviewPageSize;
+          for (const story of reviews.slice(start, start + reviewPageSize))
+            storyRow(reviewHost, ctx, {
+              story,
+              label: "待审核",
+              hint: "核对范围与验收条件后，在禅道审核。",
+            });
+          if (reviewTotalPages > 1) {
+            const pager = put(
+              reviewHost,
+              "div",
+              undefined,
+              "daily-pager review-pager",
+            );
+            const prev = button(pager, "上一页", () => {
+              if (reviewPage <= 1) return;
+              reviewPage--;
+              renderReviews();
+            });
+            prev.disabled = reviewPage <= 1;
+            put(
+              pager,
+              "span",
+              `待我审核 第 ${reviewPage} / ${reviewTotalPages} 页（共 ${reviews.length} 条）`,
+              "daily-pager-info",
+            );
+            const next = button(pager, "下一页", () => {
+              if (reviewPage >= reviewTotalPages) return;
+              reviewPage++;
+              renderReviews();
+            });
+            next.disabled = reviewPage >= reviewTotalPages;
+          }
+        };
+        renderReviews();
+      }
       if (result.snapshot?.retained)
         notice(body, "本次同步未完成，当前仅显示上次读取的进展。", "warn");
       if (!items.length && !reviews.length && !missingReviews)
@@ -1685,6 +1736,8 @@ export async function renderStories(container, ctx, initial = {}) {
   );
   const columns = designBoardColumns(boardGrid);
   const boardOther = put(boardBody, "div", undefined, "daily-board-other");
+  const boardPager = put(boardBody, "div", undefined, "daily-pager");
+  boardPager.hidden = true;
   const ledgerPanel = put(
     body,
     "section",
@@ -1791,7 +1844,9 @@ export async function renderStories(container, ctx, initial = {}) {
   }
   statusSelect.value = statusFilter;
   let ledgerPage = 1;
+  let boardPage = 1;
   const ledgerPageSize = 20;
+  const boardPageSize = 100;
   select.addEventListener("change", () => {
     filter = select.value;
     ledgerPage = 1;
@@ -1884,13 +1939,12 @@ export async function renderStories(container, ctx, initial = {}) {
     );
   }
 
-  async function load(full = false) {
+  async function load() {
     finishPending?.();
     const pending = ++request;
     const current = () =>
       ctx.current() && body.isConnected && request === pending;
     const board = active === "design-board";
-    const pageOnly = !board && ctx.serverMode && full !== true;
     if (summary) {
       const criteria = [
         filter,
@@ -1921,6 +1975,8 @@ export async function renderStories(container, ctx, initial = {}) {
     status.replaceChildren();
     if (board) {
       boardOther.replaceChildren();
+      boardPager.replaceChildren();
+      boardPager.hidden = true;
       boardGrid.hidden = !can(ctx, "query_stories");
       for (const { count, stack } of columns) {
         count.replaceChildren();
@@ -1971,8 +2027,8 @@ export async function renderStories(container, ctx, initial = {}) {
         ...(board
           ? {
               category: "design",
-              limit: 100,
-              ...(ctx.serverMode && full !== true && { pageOnly: true }),
+              page: boardPage,
+              limit: boardPageSize,
             }
           : {
               ...(filter && { progress: [filter] }),
@@ -1980,50 +2036,21 @@ export async function renderStories(container, ctx, initial = {}) {
               ...(keyword && { keyword }),
               page: ledgerPage,
               limit: ledgerPageSize,
-              ...(pageOnly && { pageOnly: true }),
             }),
       };
-      let result;
-      if (board && input.pageOnly) {
-        const preview = ctx.readFirstBatch && !ctx.isSyncing?.();
-        const first = preview
-          ? await ctx
-              .readFirstBatch(input)
-              .then(accepted)
-              .catch(() => null)
-          : accepted(await ctx.call("query_stories", { ...input, limit: 6 }));
-        if (!current()) return;
-        if (preview ? first?.data.items.length : first.data.hasMore) {
-          finish();
-          designBoard(boardOther, ctx, columns, first.data.items, false);
-          statusOf(status, first, true);
-          put(status, "span", "正在核对其余设计需求…", "daily-evidence");
-        } else if (!preview) result = first;
-      }
-      if (
-        pageOnly &&
-        ledgerPage === 1 &&
-        !keyword &&
-        !filter &&
-        !roleFilter &&
-        statusFilter === "all"
-      ) {
-        const first = accepted(
-          await ctx.call("query_stories", { ...input, limit: 6 }),
-        );
-        if (!current()) return;
-        if (first.data.hasMore) {
-          finish();
-          ledgerResult = first;
-          showLedger();
-          statusOf(status, first, true);
-          put(status, "span", "正在核对本页其余需求…", "daily-evidence");
-        } else result = first;
-      }
-      result ??= accepted(await ctx.call("query_stories", input));
+      const result = accepted(await ctx.call("query_stories", input));
       if (!current()) return;
-      if (!board) {
-        const totalItems = result.data.total ?? total(result);
+      const totalItems = result.data.total ?? total(result);
+      const unknownTotal = result.data.total == null && result.data.hasMore;
+      if (board) {
+        const totalPages = unknownTotal
+          ? boardPage + 1
+          : Math.max(1, Math.ceil(totalItems / boardPageSize));
+        if (boardPage > totalPages && !result.data.items.length) {
+          boardPage = totalPages;
+          return load();
+        }
+      } else {
         const totalPages = Math.max(1, Math.ceil(totalItems / ledgerPageSize));
         if (ledgerPage > totalPages && !result.data.items.length) {
           ledgerPage = totalPages;
@@ -2031,10 +2058,12 @@ export async function renderStories(container, ctx, initial = {}) {
         }
       }
       status.replaceChildren();
-      statusOf(status, result, !board);
+      statusOf(status, result, true);
       const { items, countsByProgress } = result.data;
       if (board) {
         boardOther.replaceChildren();
+        boardPager.replaceChildren();
+        boardPager.hidden = true;
         if (result.completeness !== "partial" && result.data.total != null)
           ctx.setBadge?.("stories", countsByProgress.待移交 ?? 0);
         evidence(status, result);
@@ -2043,15 +2072,43 @@ export async function renderStories(container, ctx, initial = {}) {
           ctx,
           columns,
           items,
-          result.completeness !== "partial" && !result.truncated,
+          result.completeness !== "partial" && !cutOff(result),
         );
+        const totalPages = unknownTotal
+          ? boardPage + 1
+          : Math.max(1, Math.ceil(totalItems / boardPageSize));
+        const hasNext = unknownTotal || boardPage < totalPages;
+        if (hasNext || boardPage > 1) {
+          boardPager.hidden = false;
+          const prev = button(boardPager, "上一页", () => {
+            if (boardPage <= 1) return;
+            boardPage -= 1;
+            void load();
+          });
+          prev.disabled = boardPage <= 1;
+          put(
+            boardPager,
+            "span",
+            unknownTotal
+              ? `第 ${boardPage} 页 · 本页 ${items.length} 条`
+              : result.completeness === "partial"
+                ? `第 ${boardPage} / ${totalPages} 页（已读取 ${totalItems} 条，数据不完整）`
+                : `第 ${boardPage} / ${totalPages} 页（共 ${totalItems} 条）`,
+            "daily-pager-info",
+          );
+          const next = button(boardPager, "下一页", () => {
+            if (!hasNext) return;
+            boardPage += 1;
+            void load();
+          });
+          next.disabled = !hasNext;
+        }
       } else {
         if (!filter && !keyword && !roleFilter && statusFilter === "all") {
           const allCount =
-            result.completeness === "partial" ||
-            (result.data.total == null && result.data.hasMore)
+            result.completeness === "partial" || unknownTotal
               ? undefined
-              : total(result);
+              : (result.data.total ?? total(result));
           choose.controls.get("all-stories").textContent =
             allCount === undefined
               ? "全部需求台账"
@@ -2067,9 +2124,7 @@ export async function renderStories(container, ctx, initial = {}) {
         ledgerResult = result;
         showLedger();
         ledgerPager.replaceChildren();
-        const totalItems = result.data.total ?? total(result);
         const totalPages = Math.max(1, Math.ceil(totalItems / ledgerPageSize));
-        const unknownTotal = result.data.total == null && result.data.hasMore;
         const hasNext = unknownTotal || ledgerPage < totalPages;
         if (hasNext || ledgerPage > 1) {
           ledgerPager.hidden = false;
@@ -2095,13 +2150,6 @@ export async function renderStories(container, ctx, initial = {}) {
             void load();
           });
           next.disabled = !hasNext;
-          if (unknownTotal)
-            button(
-              ledgerPager,
-              "核对全部",
-              () => load(true),
-              "btn-secondary btn-xs",
-            );
         } else {
           ledgerPager.hidden = true;
         }
@@ -2112,6 +2160,8 @@ export async function renderStories(container, ctx, initial = {}) {
         if (board) {
           boardGrid.hidden = true;
           boardOther.replaceChildren();
+          boardPager.replaceChildren();
+          boardPager.hidden = true;
         } else {
           tableWrap.replaceChildren();
           ledgerResult = undefined;

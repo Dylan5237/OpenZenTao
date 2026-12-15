@@ -3,6 +3,9 @@ import { getBugDetail, listProductBugsForLifecycle } from "../api/bug.ts";
 import type { BugReadBoundary } from "../api/bug.ts";
 import {
   isScopedCollectorClient,
+  verifyDatabaseQuery,
+  withDatabaseQuery,
+  withIsolatedDatabaseQuery,
   type ZentaoReadClient,
 } from "../api/client.ts";
 import { listUsers } from "../api/org.ts";
@@ -151,6 +154,13 @@ function missingOpenedDate(bugId: number): BugLifecycleGap {
     reasonCode: "schema_mismatch",
     reason: "Bug 缺少创建时间，暂不能确认属于上线后新增。",
   };
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "AbortError" || error.name === "TimeoutError")
+  );
 }
 
 function readGap(
@@ -349,145 +359,148 @@ export function createBugLifecycleNotifier(
     expectedProduct?: number,
     listed?: BugLifecycleRow,
   ): RevalidateDelivery {
-    return async (record, deliverySignal) => {
-      ensureReadable(context);
-      const productMismatch = () => {
-        const source = `bug:${record.objectId}` as const;
-        if (
-          !context.gaps.some(
-            (gap) =>
-              gap.source === source &&
-              gap.reasonCode === "bug_product_mismatch",
-          )
-        )
-          context.gaps.push({
-            source,
-            reasonCode: "bug_product_mismatch",
-            reason: "Bug 详情产品归属不一致。",
-          });
-        return { valid: false as const, reasonCode: "bug_product_mismatch" };
-      };
-      // D1 的发布事实仍未确认，旧版本排队的发布消息也不可继续投递。
-      if (record.scenario !== "bug_accepted")
-        return { valid: false, reasonCode: "bug_release_disabled" };
-      if (record.eventVersion !== eventVersion)
-        return { valid: false, reasonCode: "bug_delivery_policy_changed" };
-      if (
-        !managedAuthorization &&
-        isWecomOnlyPrincipalKey(record.recipientAccount)
-      )
-        return { valid: false, reasonCode: "recipient_scenario_denied" };
-      const recipient =
-        !managedAuthorization && options.recipientScope
-          ? options.recipientScope(record.recipientAccount)
-          : { client, isAuthorized: context.isAuthorized };
-      if (!recipient)
-        throw new BztError("AUTH_FAILED", "等待反馈人的有效会话复核。");
-      const signal = recipient.signal
-        ? AbortSignal.any([deliverySignal, recipient.signal])
-        : deliverySignal;
-      try {
-        const detail = await getBugDetail(recipient.client, record.objectId, {
-          signal,
-          isAuthorized: recipient.isAuthorized,
-          roundDeadline: context.roundDeadline,
-        });
-        if (
-          detail.id !== record.objectId ||
-          config.mode === "off" ||
-          !config.products.includes(detail.product) ||
-          (expectedProduct !== undefined && detail.product !== expectedProduct)
-        )
-          return productMismatch();
-        const scopeKey = scopeOf(detail.product);
-        const boundary = store.getLaunchBoundary(scopeKey);
-        const track = store.get(scopeKey, detail.id);
-        const effectiveOpenedDate =
-          detail.openedDate ?? listed?.openedDate ?? track?.openedAt;
-        if (
-          boundary?.baselineCompletedAt == null ||
-          boundary.maxHistoricalBugId == null ||
-          track?.preLaunchExcluded ||
-          isHistoricalBug(
-            { id: detail.id, openedDate: effectiveOpenedDate },
-            boundary.maxHistoricalBugId,
-            boundary.baselineCompletedAt,
-          )
-        )
-          return { valid: false, reasonCode: "bug_pre_launch" };
-        if (detail.deleted) return { valid: false, reasonCode: "bug_deleted" };
-        if (effectiveOpenedDate == null)
-          throw new ProductGap(missingOpenedDate(detail.id));
-        if (!track) return { valid: false, reasonCode: "bug_pre_launch" };
-        const entries = await (
-          managedAuthorization
-            ? directoryEntries(context, { loaded: false }, signal)
-            : directoryEntries(context)
-        ).catch((error: unknown) => {
-          const gap = readGap(
-            `bug:${record.objectId}`,
-            "复核反馈人目录",
-            error,
-          );
+    return async (record, deliverySignal) =>
+      withIsolatedDatabaseQuery(async () => {
+        ensureReadable(context);
+        const productMismatch = () => {
+          const source = `bug:${record.objectId}` as const;
           if (
             !context.gaps.some(
-              (existing) =>
-                existing.source === gap.source &&
-                existing.reasonCode === gap.reasonCode,
+              (gap) =>
+                gap.source === source &&
+                gap.reasonCode === "bug_product_mismatch",
             )
           )
-            context.gaps.push(gap);
-          throw new ProductGap(gap);
-        });
-        const external = externalPrincipals();
-        const { resolved } = resolveBugFeedbackReporters(
-          detail.feedbackBy,
-          entries,
-          false,
-          external,
-        );
-        signal.throwIfAborted();
-        ensureReadable(context);
-        if (
-          !resolved.some(({ account }) => account === record.recipientAccount)
-        )
-          return { valid: false, reasonCode: "bug_reporter_changed" };
-        if (detail.status === "closed" && detail.resolution !== "fixed")
-          return { valid: false, reasonCode: "bug_closed" };
-        const decision = checkRecipient(
-          record.recipientAccount,
-          detail.product,
-          entries.find(({ account }) => account === record.recipientAccount),
-        );
-        if (!decision.valid) return decision;
-        const moduleId = detail.module;
-        return {
-          valid: true,
-          message: buildBugAcceptedMessage(detail.id, {
-            productName: options.productNames?.[String(detail.product)],
-            moduleName:
-              moduleId == null
-                ? undefined
-                : options.moduleNames?.[`${detail.product}:${moduleId}`],
-            title: detail.title,
-            directory: entries,
-            externalPrincipals: external,
-            isUnsafe: (text) =>
-              sanitizeNotificationInlineText(text, 120, options.env) ===
-              undefined,
-          }),
+            context.gaps.push({
+              source,
+              reasonCode: "bug_product_mismatch",
+              reason: "Bug 详情产品归属不一致。",
+            });
+          return { valid: false as const, reasonCode: "bug_product_mismatch" };
         };
-      } catch (error) {
+        // D1 的发布事实仍未确认，旧版本排队的发布消息也不可继续投递。
+        if (record.scenario !== "bug_accepted")
+          return { valid: false, reasonCode: "bug_release_disabled" };
+        if (record.eventVersion !== eventVersion)
+          return { valid: false, reasonCode: "bug_delivery_policy_changed" };
         if (
-          error instanceof BztError &&
-          error.details?.reasonCode === "bug_product_mismatch"
+          !managedAuthorization &&
+          isWecomOnlyPrincipalKey(record.recipientAccount)
         )
-          return productMismatch();
-        if (error instanceof BztError && error.code === "NOT_FOUND")
-          return { valid: false, reasonCode: "bug_or_release_not_found" };
-        throw error;
-      }
-    };
+          return { valid: false, reasonCode: "recipient_scenario_denied" };
+        const recipient =
+          !managedAuthorization && options.recipientScope
+            ? options.recipientScope(record.recipientAccount)
+            : { client, isAuthorized: context.isAuthorized };
+        if (!recipient)
+          throw new BztError("AUTH_FAILED", "等待反馈人的有效会话复核。");
+        const signal = recipient.signal
+          ? AbortSignal.any([deliverySignal, recipient.signal])
+          : deliverySignal;
+        try {
+          const detail = await getBugDetail(recipient.client, record.objectId, {
+            signal,
+            isAuthorized: recipient.isAuthorized,
+            roundDeadline: context.roundDeadline,
+          });
+          if (
+            detail.id !== record.objectId ||
+            config.mode === "off" ||
+            !config.products.includes(detail.product) ||
+            (expectedProduct !== undefined &&
+              detail.product !== expectedProduct)
+          )
+            return productMismatch();
+          const scopeKey = scopeOf(detail.product);
+          const boundary = store.getLaunchBoundary(scopeKey);
+          const track = store.get(scopeKey, detail.id);
+          const effectiveOpenedDate =
+            detail.openedDate ?? listed?.openedDate ?? track?.openedAt;
+          if (
+            boundary?.baselineCompletedAt == null ||
+            boundary.maxHistoricalBugId == null ||
+            track?.preLaunchExcluded ||
+            isHistoricalBug(
+              { id: detail.id, openedDate: effectiveOpenedDate },
+              boundary.maxHistoricalBugId,
+              boundary.baselineCompletedAt,
+            )
+          )
+            return { valid: false, reasonCode: "bug_pre_launch" };
+          if (detail.deleted)
+            return { valid: false, reasonCode: "bug_deleted" };
+          if (effectiveOpenedDate == null)
+            throw new ProductGap(missingOpenedDate(detail.id));
+          if (!track) return { valid: false, reasonCode: "bug_pre_launch" };
+          const entries = await directoryEntries(
+            context,
+            { loaded: false },
+            signal,
+          ).catch((error: unknown) => {
+            const gap = readGap(
+              `bug:${record.objectId}`,
+              "复核反馈人目录",
+              error,
+            );
+            if (
+              !context.gaps.some(
+                (existing) =>
+                  existing.source === gap.source &&
+                  existing.reasonCode === gap.reasonCode,
+              )
+            )
+              context.gaps.push(gap);
+            throw new ProductGap(gap);
+          });
+          const external = externalPrincipals();
+          const { resolved } = resolveBugFeedbackReporters(
+            detail.feedbackBy,
+            entries,
+            false,
+            external,
+          );
+          signal.throwIfAborted();
+          ensureReadable(context);
+          if (
+            !resolved.some(({ account }) => account === record.recipientAccount)
+          )
+            return { valid: false, reasonCode: "bug_reporter_changed" };
+          if (detail.status === "closed" && detail.resolution !== "fixed")
+            return { valid: false, reasonCode: "bug_closed" };
+          const decision = checkRecipient(
+            record.recipientAccount,
+            detail.product,
+            entries.find(({ account }) => account === record.recipientAccount),
+          );
+          if (!decision.valid) return decision;
+          const moduleId = detail.module;
+          return {
+            valid: true,
+            message: buildBugAcceptedMessage(detail.id, {
+              productName: options.productNames?.[String(detail.product)],
+              moduleName:
+                moduleId == null
+                  ? undefined
+                  : options.moduleNames?.[`${detail.product}:${moduleId}`],
+              title: detail.title,
+              directory: entries,
+              externalPrincipals: external,
+              isUnsafe: (text) =>
+                sanitizeNotificationInlineText(text, 120, options.env) ===
+                undefined,
+            }),
+          };
+        } catch (error) {
+          if (
+            error instanceof BztError &&
+            error.details?.reasonCode === "bug_product_mismatch"
+          )
+            return productMismatch();
+          if (error instanceof BztError && error.code === "NOT_FOUND")
+            return { valid: false, reasonCode: "bug_or_release_not_found" };
+          throw error;
+        }
+      });
   }
 
   function seedBaseline(
@@ -520,6 +533,17 @@ export function createBugLifecycleNotifier(
     );
   }
 
+  interface EstablishedPlan {
+    readonly scopeKey: string;
+    readonly productId: number;
+    readonly listedById: ReadonlyMap<number, BugLifecycleRow>;
+    readonly updates: Map<number, BugLifecycleTrackUpdate>;
+    readonly pendingCancels: readonly TerminalCancel[];
+    readonly changed: readonly BugLifecycleTrackUpdate[];
+    readonly pending: readonly BugLifecycleTrackUpdate[];
+    readonly entries: readonly RecipientDirectoryEntry[];
+  }
+
   const retryableCancellations = new Set([
     "mapping_revoked",
     "mapping_missing",
@@ -531,14 +555,13 @@ export function createBugLifecycleNotifier(
     "bug_reporter_changed",
   ]);
 
-  async function scanEstablished(
+  async function prepareEstablished(
     context: ScanContext,
     scopeKey: string,
     productId: number,
     items: readonly BugLifecycleRow[],
-    mode: "dry-run" | "send",
     launch: BugLaunchBoundary,
-  ): Promise<ProductOutcome> {
+  ): Promise<EstablishedPlan> {
     const maximum = launch.maxHistoricalBugId;
     const completedAt = launch.baselineCompletedAt;
     if (completedAt === null || maximum === null)
@@ -739,6 +762,41 @@ export function createBugLifecycleNotifier(
           )
         );
       });
+    const pending = [...updates.values()].filter(
+      (row) =>
+        !row.preLaunchExcluded &&
+        !row.terminalClosed &&
+        row.openedAt != null &&
+        !awaitingDetail.has(row.bugId) &&
+        row.feedbackBy !== null,
+    );
+    const entries = pending.length > 0 ? await directoryEntries(context) : [];
+    return {
+      productId,
+      scopeKey,
+      listedById,
+      updates,
+      pendingCancels,
+      changed,
+      pending,
+      entries,
+    };
+  }
+
+  async function applyEstablished(
+    context: ScanContext,
+    plan: EstablishedPlan,
+    mode: "dry-run" | "send",
+  ): Promise<ProductOutcome> {
+    const {
+      scopeKey,
+      productId,
+      listedById,
+      pendingCancels,
+      changed,
+      pending,
+      entries,
+    } = plan;
     ensureReadable(context);
     // 上线分类先持久化，再派发。每次派发前重新读取分类。
     store.upsertTracks(changed);
@@ -749,16 +807,6 @@ export function createBugLifecycleNotifier(
         bugId,
       );
     }
-
-    const pending = [...updates.values()].filter(
-      (row) =>
-        !row.preLaunchExcluded &&
-        !row.terminalClosed &&
-        row.openedAt != null &&
-        !awaitingDetail.has(row.bugId) &&
-        row.feedbackBy !== null,
-    );
-    const entries = pending.length > 0 ? await directoryEntries(context) : [];
     const external = pending.length > 0 ? externalPrincipals() : [];
     const recipients = new Map(entries.map((entry) => [entry.account, entry]));
     for (const prior of store
@@ -938,42 +986,142 @@ export function createBugLifecycleNotifier(
       let baselineEstablished = false;
       let acceptedNotified = 0;
       let undeliverable = 0;
-      for (const productId of config.products) {
+      type ProductPlan =
+        | {
+            readonly kind: "seed";
+            readonly productId: number;
+            readonly scopeKey: string;
+            readonly items: readonly BugLifecycleRow[];
+          }
+        | {
+            readonly kind: "established";
+            readonly productId: number;
+            readonly scopeKey: string;
+            readonly plan: EstablishedPlan;
+          };
+      let plans: ProductPlan[] = [];
+      try {
+        plans = await withDatabaseQuery(async () => {
+          const collected: ProductPlan[] = [];
+          for (const productId of config.products) {
+            try {
+              ensureReadable(context);
+              const scopeKey = scopeOf(productId);
+              const launch = store.getLaunchBoundary(scopeKey);
+              const listed = await listProductBugsForLifecycle(
+                client,
+                productId,
+                {
+                  maxPages: context.maxPages,
+                  signal: context.signal,
+                  isAuthorized: context.isAuthorized,
+                  roundDeadline: context.roundDeadline,
+                },
+              );
+              ensureReadable(context);
+              if (listed.truncated)
+                throw new ProductGap({
+                  source: `bugs:${productId}`,
+                  reasonCode: "page_truncated",
+                  reason: "Bug 列表分页未读完整。",
+                });
+              if (listed.productMismatch)
+                throw new ProductGap({
+                  source: `bugs:${productId}`,
+                  reasonCode: "product_mismatch",
+                  reason: "Bug 列表包含其他产品的记录，按不完整处理。",
+                });
+              if (!launch || launch.baselineCompletedAt === null) {
+                collected.push({
+                  kind: "seed",
+                  productId,
+                  scopeKey,
+                  items: listed.items,
+                });
+              } else {
+                const plan = await prepareEstablished(
+                  context,
+                  scopeKey,
+                  productId,
+                  listed.items,
+                  launch,
+                );
+                collected.push({
+                  kind: "established",
+                  productId,
+                  scopeKey,
+                  plan,
+                });
+              }
+            } catch (error) {
+              if (context.signal?.aborted || closed) throw error;
+              if (error instanceof ProductGap) {
+                gaps.push(error.gap);
+                continue;
+              }
+              if (error instanceof BztError) {
+                gaps.push(
+                  readGap(
+                    `product:${productId}`,
+                    "读取产品 Bug 生命周期",
+                    error,
+                  ),
+                );
+                if (
+                  error.code === "AUTH_FAILED" ||
+                  context.isAuthorized?.() === false ||
+                  (error.code === "ZENTAO_TIMEOUT" &&
+                    context.roundDeadline !== undefined &&
+                    clock() >= context.roundDeadline)
+                )
+                  throw error;
+                continue;
+              }
+              throw error;
+            }
+          }
+          ensureReadable(context);
+          await verifyDatabaseQuery();
+          return collected;
+        });
+      } catch (error) {
+        const aborted =
+          context.signal?.aborted === true || closed || isAbortError(error);
+        const cancelled =
+          aborted ||
+          (error instanceof BztError &&
+            (error.code === "AUTH_FAILED" ||
+              (error.code === "ZENTAO_TIMEOUT" &&
+                context.roundDeadline !== undefined &&
+                clock() >= context.roundDeadline)));
+        if (!cancelled) throw error;
+        if (aborted) {
+          gaps.push({
+            source: "bugs",
+            reasonCode: "round_aborted",
+            reason: "本轮读取已中止。",
+          });
+        } else if (
+          !gaps.some((gap) =>
+            error instanceof BztError && error.code === "ZENTAO_TIMEOUT"
+              ? gap.reasonCode === "read_timeout"
+              : gap.reasonCode === "permission_denied",
+          )
+        ) {
+          gaps.push(readGap("bugs", "复核 Bug 生命周期读取", error));
+        }
+        plans = [];
+      }
+      for (const product of plans) {
+        const { productId, scopeKey } = product;
         try {
           ensureReadable(context);
-          const scopeKey = scopeOf(productId);
-          const launch = store.beginLaunch(scopeKey);
-          const listed = await listProductBugsForLifecycle(client, productId, {
-            maxPages: context.maxPages,
-            signal: context.signal,
-            isAuthorized: context.isAuthorized,
-            roundDeadline: context.roundDeadline,
-          });
-          ensureReadable(context);
-          if (listed.truncated)
-            throw new ProductGap({
-              source: `bugs:${productId}`,
-              reasonCode: "page_truncated",
-              reason: "Bug 列表分页未读完整。",
-            });
-          if (listed.productMismatch)
-            throw new ProductGap({
-              source: `bugs:${productId}`,
-              reasonCode: "product_mismatch",
-              reason: "Bug 列表包含其他产品的记录，按不完整处理。",
-            });
-          if (launch.baselineCompletedAt === null) {
-            seedBaseline(context, scopeKey, productId, listed.items);
+          if (product.kind === "seed") {
+            store.beginLaunch(scopeKey);
+            seedBaseline(context, scopeKey, productId, product.items);
             baselineEstablished = true;
           } else {
-            const outcome = await scanEstablished(
-              context,
-              scopeKey,
-              productId,
-              listed.items,
-              mode,
-              launch,
-            );
+            const outcome = await applyEstablished(context, product.plan, mode);
             acceptedNotified += outcome.accepted;
             undeliverable += outcome.undeliverable;
           }

@@ -1,3 +1,4 @@
+import { withIsolatedDatabaseQuery } from "../api/client.ts";
 import type { DeadlineReviewInput } from "../core/task-deadline.ts";
 import { z } from "zod";
 import type {
@@ -481,7 +482,9 @@ export function createNotificationHub(
       let initialChecked = false;
       for (let pass = 0; pass < 3; pass++) {
         const verdict = revalidationSchema.parse(
-          await untilAbort(revalidate(recordFields, signal), signal),
+          await withIsolatedDatabaseQuery(() =>
+            untilAbort(revalidate(recordFields, signal), signal),
+          ),
         );
         if (signal.aborted) return defer(clock(), "aborted");
         if (!verdict.valid)
@@ -547,7 +550,9 @@ export function createNotificationHub(
             const nextGrant = options.grantFingerprint?.(recordFields);
             try {
               const verdict = revalidationSchema.parse(
-                await untilAbort(revalidate(recordFields, signal), signal),
+                await withIsolatedDatabaseQuery(() =>
+                  untilAbort(revalidate(recordFields, signal), signal),
+                ),
               );
               if (signal.aborted) {
                 revalidationDeferred = true;

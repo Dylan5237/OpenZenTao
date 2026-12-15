@@ -1,7 +1,10 @@
 import type { Clock } from "../core/clock.ts";
 import type { PartitionedReadPool } from "../core/http-policy.ts";
 import { exchangeZentaoToken } from "./internal/http.ts";
-import { withZentaoWriteAuthorization as runWithWriteAuthorization } from "./internal/write-authorization.ts";
+import {
+  withNativeWriteChecks as runNativeWriteChecks,
+  withZentaoWriteAuthorization as runWithWriteAuthorization,
+} from "./internal/write-authorization.ts";
 import {
   getReadClient,
   registerReadClient,
@@ -9,9 +12,35 @@ import {
   revokeReadClient,
 } from "./internal/read-client.ts";
 
+import {
+  afterDatabaseCheck as afterCheck,
+  withDatabaseQuery as runQuery,
+  withIsolatedDatabaseQuery as runIsolatedQuery,
+  verifyDatabaseQuery as verifyQuery,
+} from "./internal/database-query.ts";
+
+export function afterDatabaseCheck(save: () => void) {
+  afterCheck(save);
+}
+export function withDatabaseQuery<T>(run: () => Promise<T>): Promise<T> {
+  return runQuery(run);
+}
+export function withIsolatedDatabaseQuery<T>(
+  run: () => Promise<T>,
+): Promise<T> {
+  return runIsolatedQuery(run);
+}
+export function verifyDatabaseQuery(): Promise<void> {
+  return verifyQuery();
+}
+
 const readClientBrand: unique symbol = Symbol("ZentaoReadClient");
 
 export type ZentaoReadClient = Readonly<{ [readClientBrand]: true }>;
+
+export function withNativeWriteChecks<T>(run: () => Promise<T>): Promise<T> {
+  return runNativeWriteChecks(run);
+}
 
 export function withZentaoWriteAuthorization<T>(
   assertCurrent: () => void,

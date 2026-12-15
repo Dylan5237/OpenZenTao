@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { createZentaoReadClient } from "../api/client.ts";
+import {
+  createZentaoReadClient,
+  withNativeWriteChecks,
+} from "../api/client.ts";
 import { getStoryDetail } from "../api/story.ts";
 import { deleteStory } from "../api/story-write.ts";
 import type { Clock } from "../core/clock.ts";
@@ -59,7 +62,11 @@ export async function runDeleteStory(options: DeleteOptions) {
       },
       logSink,
     });
-    const target = await getStoryDetail(client, storyId);
+    const readTarget = () => getStoryDetail(client, storyId);
+    const target =
+      confirm === true
+        ? await withNativeWriteChecks(readTarget)
+        : await readTarget();
     if (
       target.id !== storyId ||
       target.type !== "story" ||
@@ -74,7 +81,10 @@ export async function runDeleteStory(options: DeleteOptions) {
       } as const;
 
     deleting = true;
-    if ((await deleteStory(client, storyId)) === "confirmed")
+    if (
+      (await withNativeWriteChecks(() => deleteStory(client, storyId))) ===
+      "confirmed"
+    )
       return { status: "confirmed", storyId } as const;
     return {
       status: "unknown",

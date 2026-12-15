@@ -8,6 +8,7 @@ import {
   createZentaoReadClient,
   exchangeZentaoSessionToken,
   revokeZentaoReadClient,
+  withDatabaseQuery,
   withZentaoWriteAuthorization,
   type ZentaoReadClient,
 } from "../api/client.ts";
@@ -133,11 +134,10 @@ import {
 import {
   dispatchPortalTool,
   portalRoles,
-  portalWriteTools,
   runPortalAction,
   type PortalRole,
 } from "./portal.ts";
-import { withFreshReads, withReadCache } from "../core/read-cache.ts";
+import { withFreshReads } from "../core/read-cache.ts";
 import {
   configuredIntakeCatalog,
   createServerWorkbench,
@@ -248,6 +248,25 @@ interface ServerSession {
   linkProjector?: Promise<ReturnType<typeof portalLinkProjector>>;
 }
 
+export const portalBatchTools: ReadonlySet<string> = new Set([
+  "resolve_context",
+  "get_my_work",
+  "query_stories",
+  "get_story_progress",
+  "get_team_work",
+  "get_member_schedule",
+  "get_plan_progress",
+  "get_monthly_dev_queue",
+  "scan_workflow_risks",
+]);
+interface ReadItem {
+  readonly role: string;
+  readonly tool: string;
+  readonly input: unknown;
+  readonly readMode?: PortalReadMode;
+  readonly month?: string;
+}
+
 const writeTools = new Set<string>([
   "create_story",
   "import_stories",
@@ -314,8 +333,12 @@ function agentRole(
   const product = z
     .object({ product: z.string().regex(/^[1-9]\d*$/u) })
     .safeParse(input).data?.product;
+  const designTeam =
+    tool === "query_stories" &&
+    z.object({ maintainerTeam: z.literal("design") }).safeParse(input).success;
   const grants = effectiveRoleGrants(team, account).filter(
     (grant) =>
+      (!designTeam || grant.role === "DM") &&
       grant.actions.some((action) => action === tool) &&
       (tool !== "get_plan_progress" ||
         grant.role === "PM" ||
@@ -556,11 +579,6 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
     task_deadline: new Map<string, { source: string; reasonCode: string }[]>(),
     bug_lifecycle: new Map<string, { source: string; reasonCode: string }[]>(),
   };
-  const evidenceByInstance = new Map<string, NotificationEvidence>();
-  const previewScans = new Map<
-    string,
-    { at: number; version: string; inventory: TaskScan }
-  >();
   type DepartmentDirectory = Awaited<
     ReturnType<typeof loadNotificationDirectory>
   >;
@@ -1434,21 +1452,21 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
     for (const instanceId of collectors.keys()) {
       if (closed) return;
       departmentAttempts.add(instanceId);
-      evidenceByInstance.delete(instanceId);
       try {
         const reader = await collectorScope(instanceId);
         if (!reader) continue;
-        const inventoryRead = scanTaskInventory(reader);
-        const [inventory, evidenceResult] = await Promise.allSettled([
-          inventoryRead,
-          loadNotificationEvidence(reader, inventoryRead),
-        ]);
+        const [inventory, evidenceResult] = await withDatabaseQuery(() => {
+          const inventoryRead = scanTaskInventory(reader);
+          return Promise.allSettled([
+            inventoryRead,
+            loadNotificationEvidence(reader, inventoryRead),
+          ]);
+        });
         if (closed) return;
         if (inventory.status === "fulfilled")
           addNativeScan(reader, inventory.value);
         if (evidenceResult.status === "rejected") throw evidenceResult.reason;
         const evidence = evidenceResult.value;
-        evidenceByInstance.set(instanceId, evidence);
         rememberDepartmentDirectory(instanceId, evidence);
         recentGaps.task_deadline.set(instanceId, evidence.inventory.gaps);
         if (
@@ -1571,13 +1589,15 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
     }
     for (const [scopeKey, scope] of nativeOnlineScopes) {
       if (closed) return;
-      const directoryRead =
-        departmentRuleEnabled(scope.instanceId) &&
-        !departmentDirectoryAvailable(scope.instanceId)
-          ? loadNotificationDirectory(scope).catch(() => undefined)
-          : undefined;
-      const inventory = await scanTaskInventory(scope);
-      const directory = await directoryRead;
+      const [inventory, directory] = await withDatabaseQuery(() =>
+        Promise.all([
+          scanTaskInventory(scope),
+          departmentRuleEnabled(scope.instanceId) &&
+          !departmentDirectoryAvailable(scope.instanceId)
+            ? loadNotificationDirectory(scope).catch(() => undefined)
+            : undefined,
+        ]),
+      );
       if (directory?.departmentDirectoryComplete)
         rememberDepartmentDirectory(scope.instanceId, directory);
       addNativeScan(scope, inventory);
@@ -2041,7 +2061,9 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         },
         notificationPolicy: { ...policy, enabled: true },
       };
-      const evidence = await loadNotificationEvidence(dryScope);
+      const evidence = await withDatabaseQuery(() =>
+        loadNotificationEvidence(dryScope),
+      );
       const recipients = collectorRecipients(dryScope, evidence);
       const people = summarizeTaskPolicyForMembers(policy, evidence.members);
       const conflicts = people.flatMap(({ conflicts }) => conflicts);
@@ -2230,7 +2252,6 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             // 快照层在清理失败时停用缓存。团队版本仍然拒绝旧结果与预览。
           }
         }
-        previewScans.delete(instanceId + "\n" + target);
       },
     });
   }
@@ -2288,127 +2309,141 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
           : undefined;
       try {
         const launches = launchStore?.listLaunchBoundaries(instanceId) ?? [];
-        return await service(
-          {
-            scope,
-            collector: collectors.get(instanceId),
-            managedAuthorization: collectors.has(instanceId),
-            recentCollectorEvents: collectorEvents.get(instanceId) ?? [],
-            recentGaps: [
-              ...(recentGaps.task_deadline.get(instanceId) ?? []),
-              ...(recentGaps.bug_lifecycle.get(instanceId) ?? []),
-            ],
-            launches,
-            bug: bugSettings,
-            bugPreLaunchExcluded: (scopeKey, bugId) =>
-              launchStore?.get(scopeKey, bugId)?.preLaunchExcluded,
-            reportDelivery: (() => {
-              const cached = new Map<
-                number,
-                ReturnType<
-                  NonNullable<typeof launchStore>["listReporterNotifications"]
-                >
-              >();
-              return (productId, bugId) => {
-                const rows =
-                  cached.get(productId) ??
-                  launchStore?.listReporterNotifications(
-                    [
-                      instanceId,
-                      "product",
-                      productId,
-                      ...(bugSettings.mode === "dry-run" ? ["dry-run"] : []),
-                    ].join(":"),
-                  ) ??
-                  [];
-                cached.set(productId, rows);
-                return rows.filter((row) => row.bugId === bugId);
-              };
-            })(),
-            wecomChannelConfigured: channel.configured(),
-            readWecomDirectory: channel.configured()
-              ? () => channel.readVisibleDirectory(scope.signal)
-              : undefined,
-            workbenchUrl: notificationPreviewLink,
-            previewRecipients: (evidence) =>
-              requiresRecipientGrant(instanceId)
-                ? new Map(
-                    collectorRecipients(scope, evidence).map((recipient) => [
-                      recipient.account,
-                      recipient,
-                    ]),
-                  )
+        const runAdmin = () =>
+          service(
+            {
+              scope,
+              collector: collectors.get(instanceId),
+              managedAuthorization: collectors.has(instanceId),
+              recentCollectorEvents: collectorEvents.get(instanceId) ?? [],
+              recentGaps: [
+                ...(recentGaps.task_deadline.get(instanceId) ?? []),
+                ...(recentGaps.bug_lifecycle.get(instanceId) ?? []),
+              ],
+              launches,
+              bug: bugSettings,
+              bugPreLaunchExcluded: (scopeKey, bugId) =>
+                launchStore?.get(scopeKey, bugId)?.preLaunchExcluded,
+              reportDelivery: (() => {
+                const cached = new Map<
+                  number,
+                  ReturnType<
+                    NonNullable<typeof launchStore>["listReporterNotifications"]
+                  >
+                >();
+                return (productId, bugId) => {
+                  const rows =
+                    cached.get(productId) ??
+                    launchStore?.listReporterNotifications(
+                      [
+                        instanceId,
+                        "product",
+                        productId,
+                        ...(bugSettings.mode === "dry-run" ? ["dry-run"] : []),
+                      ].join(":"),
+                    ) ??
+                    [];
+                  cached.set(productId, rows);
+                  return rows.filter((row) => row.bugId === bugId);
+                };
+              })(),
+              wecomChannelConfigured: channel.configured(),
+              readWecomDirectory: channel.configured()
+                ? () => channel.readVisibleDirectory(scope.signal)
                 : undefined,
-            readDirectory: async () => {
-              const { directory, departments } =
-                await loadNotificationDirectory(adminScanScope(await reader()));
-              const names = new Map(
-                flattenDepartments(departments).map(({ id, name }) => [
-                  id,
-                  name,
-                ]),
-              );
-              return [...directory.values()].map(
-                ({ account, realname, dept, deleted, enabled }) => ({
-                  account,
-                  realname,
-                  deptId: dept,
-                  deptName: names.get(dept ?? 0) ?? null,
-                  deleted,
-                  enabled: !deleted && enabled !== false,
-                }),
-              );
-            },
-            evidence: async (fresh) => {
-              if (!fresh) return evidenceByInstance.get(instanceId);
-              const result = await loadNotificationEvidence(
-                adminScanScope(await reader()),
-              ).catch(() => undefined);
-              if (result && scope.isAuthorized())
-                evidenceByInstance.set(instanceId, result);
-              return result;
-            },
-            readTask: async (id) => {
-              const boundary = {
-                signal: scope.signal,
-                isAuthorized: scope.isAuthorized,
-              };
-              const task = await getTaskDetail(scope.client, id, boundary);
-              const detail = await resolveTaskDetailProduct(
-                scope.client,
-                task,
-                boundary,
-              );
-              if (detail.project != null) return detail;
-              const { items, truncated } = await listExecutions(
-                scope.client,
-                boundary,
-              );
-              const execution = items.find(
-                (row) => row.id === detail.execution,
-              );
-              if (truncated || !execution) {
-                throw new BztError(
-                  "ZENTAO_UNAVAILABLE",
-                  "无法核对任务所属项目。",
+              workbenchUrl: notificationPreviewLink,
+              previewRecipients: (evidence) =>
+                requiresRecipientGrant(instanceId)
+                  ? new Map(
+                      collectorRecipients(scope, evidence).map((recipient) => [
+                        recipient.account,
+                        recipient,
+                      ]),
+                    )
+                  : undefined,
+              readDirectory: async () => {
+                const { directory, departments } = await withDatabaseQuery(
+                  async () =>
+                    loadNotificationDirectory(adminScanScope(await reader())),
                 );
-              }
-              return { ...detail, project: execution.project };
+                const names = new Map(
+                  flattenDepartments(departments).map(({ id, name }) => [
+                    id,
+                    name,
+                  ]),
+                );
+                return [...directory.values()].map(
+                  ({ account, realname, dept, deleted, enabled }) => ({
+                    account,
+                    realname,
+                    deptId: dept,
+                    deptName: names.get(dept ?? 0) ?? null,
+                    deleted,
+                    enabled: !deleted && enabled !== false,
+                  }),
+                );
+              },
+              evidence: async (fresh) => {
+                // 状态页仅在启用采集身份时复核其成员证据。不能退到管理员本人范围。
+                const target = fresh
+                  ? await reader()
+                  : await collectorScope(instanceId);
+                if (!target) return undefined;
+                return withDatabaseQuery(() =>
+                  loadNotificationEvidence(adminScanScope(target)),
+                ).catch(() => undefined);
+              },
+              readTask: async (id) => {
+                const boundary = {
+                  signal: scope.signal,
+                  isAuthorized: scope.isAuthorized,
+                };
+                const task = await getTaskDetail(scope.client, id, boundary);
+                const detail = await resolveTaskDetailProduct(
+                  scope.client,
+                  task,
+                  boundary,
+                );
+                if (detail.project != null) return detail;
+                const { items, truncated } = await listExecutions(
+                  scope.client,
+                  boundary,
+                );
+                const execution = items.find(
+                  (row) => row.id === detail.execution,
+                );
+                if (truncated || !execution) {
+                  throw new BztError(
+                    "ZENTAO_UNAVAILABLE",
+                    "无法核对任务所属项目。",
+                  );
+                }
+                return { ...detail, project: execution.project };
+              },
+              remediate: (id, recipientKey) =>
+                notification.adjust.remediateDeadlineChangeNotifications(
+                  scope,
+                  id,
+                  recipientKey,
+                ),
+              resolveDeadlineReview: (input) =>
+                notification.adjust.resolveDeadlineReview(scope, input),
+              catalogReader: async () => adminScanScope(await reader()),
+              simulate: async () => simulateNotificationRound(await reader()),
             },
-            remediate: (id, recipientKey) =>
-              notification.adjust.remediateDeadlineChangeNotifications(
-                scope,
-                id,
-                recipientKey,
-              ),
-            resolveDeadlineReview: (input) =>
-              notification.adjust.resolveDeadlineReview(scope, input),
-            catalogReader: async () => adminScanScope(await reader()),
-            simulate: async () => simulateNotificationRound(await reader()),
-          },
-          action,
-          body,
-        );
+            action,
+            body,
+          );
+        return await ([
+          "state",
+          "catalog",
+          "catalog-basic",
+          "bugs",
+          "manager-scopes/preview",
+          "policy/preview",
+        ].includes(action)
+          ? withDatabaseQuery(runAdmin)
+          : runAdmin());
       } finally {
         launchStore?.close();
       }
@@ -2476,6 +2511,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       displayName: session.displayName,
       csrfToken: session.csrfToken,
       serverMode: true,
+      readBatch: true,
       ...(feedbackAllowed(session, teamConfig)
         ? { workbenchFeedback: true }
         : {}),
@@ -2832,7 +2868,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
           operation: "create_story",
           selection: { kind: "workspace" },
         });
-        return await withFreshReads(async () => {
+        return await withDatabaseQuery(async () => {
           assertSessionViewer(session, await getCurrentUser(session.client));
           const page = await listProducts(session.client);
           authorization.assertCurrent();
@@ -2859,7 +2895,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       { taskId, role }: { taskId: number; role: string },
     ) {
       return withDeadlineSession(sessionId, (scope, _service, session, team) =>
-        withFreshReads(async () => {
+        withDatabaseQuery(async () => {
           const authorization = authorizationFor(session, team, {
             role,
             operation: "get_story_progress",
@@ -2912,7 +2948,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
 
     getDeadlineCandidates(sessionId: string) {
       return withDeadlineSession(sessionId, (scope, service) =>
-        service.candidates(scope),
+        withDatabaseQuery(() => service.candidates(scope)),
       );
     },
 
@@ -2987,7 +3023,6 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       const session = getActiveSession(sessionId, false, "portal");
       if (!config.notify.enabled)
         throw new BztError("PERMISSION_DENIED", "管理员尚未启用通知预览。");
-      const cacheKey = session.instanceId + "\n" + session.account;
       session.busy += 1;
       try {
         const team = await loadInstanceTeamConfig(session.instanceId);
@@ -3007,25 +3042,10 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             requiresRecipientGrant(session.instanceId),
           ]);
         const grantVersion = previewAuthorization(initialGrant);
-        const version = `${team.version}\n${hashText(grantVersion ?? "")}`;
-        const now = clock();
-        for (const [key, entry] of previewScans)
-          if (now - entry.at > 30_000) previewScans.delete(key);
-        const cached = previewScans.get(cacheKey);
-        // 个人预览只关心本人任务：用“指派给我”的清单代替逐执行扫描；
-        // 复用 30 秒内的清单时逐条回读本人任务，转派或完成后不再保留。
-        const previewScope = cached
-          ? cached.version === version && now - cached.at <= 30_000
-            ? {
-                ...scope,
-                inventory: cached.inventory,
-                revalidateInventory: true,
-              }
-            : { ...scope, inventorySource: "assigned" as const }
-          : { ...scope, inventorySource: "assigned" as const };
-        const { personalPolicy, ...preview } = await buildNotificationPreview(
-          withTaskCardLinks(previewScope),
-          {
+        // 每次重新读取本人清单，避免错过刚指派的任务或沿用撤权前的范围。
+        const previewScope = { ...scope, inventorySource: "assigned" as const };
+        const { personalPolicy, ...preview } = await withDatabaseQuery(() =>
+          buildNotificationPreview(withTaskCardLinks(previewScope), {
             admin,
             tasksOnly: view === "home",
             pilotAccount: pilotAllowsAccount(
@@ -3046,13 +3066,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             canAdjust: (task) => canOpenDeadline(scope, task),
             workbenchUrl: notificationPreviewLink,
             managerScopes: managerRules(session.instanceId),
-            onScan: (scan) =>
-              previewScans.set(cacheKey, {
-                at: clock(),
-                version,
-                inventory: scan,
-              }),
-          },
+          }),
         );
         if (!scope.isAuthorized())
           throw new BztError("AUTH_FAILED", "本次会话已结束。");
@@ -3116,13 +3130,6 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
               }
             : {}),
         };
-      } catch (error) {
-        if (
-          error instanceof BztError &&
-          (error.code === "AUTH_FAILED" || error.code === "PERMISSION_DENIED")
-        )
-          previewScans.delete(cacheKey);
-        throw error;
       } finally {
         session.busy -= 1;
         if (session.busy === 0 && session.revoked)
@@ -3143,6 +3150,72 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         if (session.busy === 0 && session.revoked) {
           releaseUserContext(session.userContext);
         }
+      }
+    },
+
+    async invokeReads(
+      sessionId: string,
+      reads: ReadItem[],
+    ): Promise<{ results: Array<{ statusCode: number; body: unknown }> }> {
+      if (
+        reads.length < 2 ||
+        reads.length > 8 ||
+        reads.some(
+          (r) =>
+            !portalBatchTools.has(r.tool) ||
+            r.role !== reads[0]?.role ||
+            r.readMode === "cached",
+        )
+      )
+        throw new BztError(
+          "INVALID_INPUT",
+          "页面查询必须使用同一职责的实时只读工具。",
+        );
+      const session = getActiveSession(sessionId, true, "portal");
+      session.busy++;
+      try {
+        const team = await loadInstanceTeamConfig(session.instanceId);
+        const aclStamp = session.userContext.snapshots.aclVersion();
+        const validate = () => {
+          getActiveSession(sessionId, false, "portal");
+          team.assertUnchanged();
+          if (aclStamp !== session.userContext.snapshots.aclVersion())
+            throw new BztError(
+              "PERMISSION_DENIED",
+              "上游权限已变更，请重新读取。",
+            );
+        };
+        const results = await withDatabaseQuery(async () => {
+          // 一次 HTTP 请求只允许一个已登录会话。每项独立校验工具、产品和职责。
+          const items = await Promise.all(
+            reads.map(async (request) => {
+              try {
+                return {
+                  statusCode: 200,
+                  body: await this.invokeTool(sessionId, request, "portal"),
+                };
+              } catch (error) {
+                return projectServerError(error, baseEnv, true);
+              }
+            }),
+          );
+          validate();
+          const denial = items.find(
+            (row) => row.statusCode === 401 || row.statusCode === 403,
+          );
+          if (denial)
+            throw new BztError(
+              denial.statusCode === 401 ? "AUTH_FAILED" : "PERMISSION_DENIED",
+              "本次页面查询的授权无法核实。",
+            );
+          return items;
+        });
+        validate();
+        return { results };
+      } finally {
+        session.busy--;
+        if (session.busy === 0 && session.revoked)
+          releaseUserContext(session.userContext);
       }
     },
 
@@ -3451,7 +3524,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
           team.config.timezone,
         ).slice(0, 7);
         const aclStamp = session.userContext.snapshots.aclVersion();
-        // 写操作（含确认写入）不做请求级读取缓存：beforeSend 复核与写后回读必须实时。
+        // confirm_operation 已在上方独立执行。查询和预览只共享本次请求内的数据库投影。
         const runAction = () =>
           action(
             page.id,
@@ -3460,9 +3533,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             request.readMode ?? "default",
             agent ? undefined : (request.month ?? currentMonth),
           );
-        const value = portalWriteTools.has(request.tool)
-          ? await withFreshReads(runAction)
-          : await withReadCache(runAction);
+        const value = await withDatabaseQuery(runAction);
         if (session.revoked) {
           session.userContext.snapshots.invalidate();
           throw new BztError("AUTH_FAILED", "本次会话已结束。");

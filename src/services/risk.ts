@@ -317,6 +317,15 @@ export class RiskService {
               "ZENTAO_SCHEMA_MISMATCH",
               "需求详情与巡检对象不一致。",
             );
+          if (
+            detail.unverifiedExecutions ||
+            detail.unverifiedSpec ||
+            detail.unverifiedRelations
+          )
+            gaps.push({
+              source: `story:${story.id}`,
+              reason: "部分需求或关联迭代无法核实。",
+            });
           return detail;
         }),
     );
@@ -620,6 +629,7 @@ export class RiskService {
           reason: "执行任务列表缺少需求详情中引用的任务。",
         });
       const tasksComplete =
+        !story.unverifiedExecutions &&
         !missingTask &&
         story.executions.every(
           ({ id }) => taskPages.get(id)?.truncated === false,

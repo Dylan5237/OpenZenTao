@@ -60,12 +60,14 @@ function resolveFeedback(input: RoleInput) {
   if (account)
     return { original: account, matches: [{ text: account, account }] };
   const original = input.story.feedbackBy ?? null;
-  const directory = (input.directory ?? []).filter(({ deleted }) => !deleted);
   const tokens =
     original
       ?.split(/[、，,;]/u)
       .map((text) => text.trim())
       .filter(Boolean) ?? [];
+  const directory = tokens.length
+    ? (input.directory ?? []).filter(({ deleted }) => !deleted)
+    : [];
   return {
     original,
     matches: tokens.map((text) => matchFeedback(text, directory)),

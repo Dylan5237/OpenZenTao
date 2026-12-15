@@ -1,0 +1,27 @@
+{
+  "endpoint": "database-collector",
+  "status": 200,
+  "body": {
+    "tasks": [
+      {
+        "id": 70,
+        "project": 8,
+        "execution": 81,
+        "story": 15,
+        "parent": 0,
+        "isParent": 0,
+        "name": "示例文本",
+        "type": "devel",
+        "mode": "",
+        "status": "doing",
+        "estimate": 4,
+        "consumed": 2,
+        "left": 2,
+        "deadline": null,
+        "estStarted": null,
+        "deleted": false
+      }
+    ],
+    "incomplete": []
+  }
+}
