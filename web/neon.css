@@ -651,6 +651,16 @@
 .portal-dialog:has(.neon-write-body) {
   width: 800px;
 }
+/* 查询前预留列宽，返回结果后保持表单位置。分屏时在表格内部横向滚动。 */
+.portal-dialog:has(.filter-panel + .view-results) {
+  width: 1120px;
+}
+.portal-dialog .view-results .data-table:has(th:nth-child(7)) {
+  min-width: 960px;
+}
+.portal-dialog .view-results .data-table th {
+  white-space: nowrap;
+}
 .portal-dialog.story-modal .drawer-scroll {
   min-height: 0;
   overflow: auto;

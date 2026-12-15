@@ -604,4 +604,37 @@ it("研发队列把其他分类里同样需要补计划的条目与未归类记�
     ],
   });
   shows(root, "有迭代，缺计划 1 条", "已经交付的搜索", "已完成");
+  const overview = root.find("dl")[0]!;
+  expect(overview.textContent).toContain("未归类1");
+  expect(overview.textContent).not.toContain("仅排期缺口");
+});
+
+it("月度研发队列首屏区分独立分类、交叉标记和未能核对的需求", () => {
+  const root = render("get_monthly_dev_queue", {
+    counts: {
+      mainPool: 4,
+      inDev: 1,
+      planNoIteration: 1,
+      iterationNoPlan: 0,
+      notReady: 1,
+      unbucketed: 0,
+      missing: 1,
+    },
+    buckets: {
+      inDev: [{ ...story, planNoIteration: true }],
+      planNoIteration: [{ ...story, id: 73, planNoIteration: true }],
+    },
+    missingStoryIds: [74],
+  });
+  const overview = root.find("dl")[0]!;
+  shows(
+    overview,
+    "研发主池4",
+    "在研1",
+    "未就绪1",
+    "未归类0",
+    "仅排期缺口1",
+    "缺少记录1",
+  );
+  shows(root, "有计划，未排迭代 2 条", "#74");
 });

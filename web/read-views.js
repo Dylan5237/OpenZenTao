@@ -598,15 +598,24 @@ function showQueue(out, data) {
     ["有迭代，缺计划", "iterationNoPlan"],
   ];
   const gaps = scheduleGaps(buckets);
+  // 主分类互斥。已在研发的需求也可能缺计划，不能把所有排期标记加回主池。
+  const onlyGaps =
+    (buckets.planNoIteration?.length ?? 0) +
+    (buckets.iterationNoPlan?.length ?? 0);
   metrics(out, [
     ["研发主池", counts.mainPool],
     ...groups.slice(0, 3).map(([name, key]) => [name, counts[key]]),
     ["未就绪", counts.notReady],
+    ["未归类", counts.unbucketed ?? data.unbucketedStoryIds?.length],
+    ...(onlyGaps ? [["仅排期缺口", onlyGaps]] : []),
+    ...(counts.missing ? [["缺少记录", counts.missing]] : []),
   ]);
   add(
     out,
     "p",
-    "每条需求只归入一类。已归类需求的排期缺口可与主分类重复。" +
+    "每条需求只归入一类。" +
+      (counts.carriedOver ? "上月遗留可能包含本月主池外的需求。" : "") +
+      "排期缺口可与主分类重复。" +
       groups
         .slice(3)
         .map(
