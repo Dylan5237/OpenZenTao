@@ -71,6 +71,7 @@ const assets = new Map<string, readonly [string, string]>([
     "meridian-home-controls",
     "plan-members",
     "personal-home",
+    "workbench-feedback",
     "neon-today",
     "daily-pages",
     "management-pages",
@@ -101,6 +102,7 @@ const assets = new Map<string, readonly [string, string]>([
     "task-deadline",
     "notification-admin",
     "neon",
+    "workbench-feedback",
     "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
@@ -298,6 +300,7 @@ export async function startServer(options: StartServerOptions) {
         "/api/logout",
         "/api/session",
         "/api/call",
+        "/api/workbench-feedback",
         "/api/updates",
         "/api/roles",
         "/api/intake/catalog",
@@ -401,6 +404,21 @@ export async function startServer(options: StartServerOptions) {
       runtime.assertSessionChannel(sessionId, agent ? "agent" : "portal");
     } catch (error) {
       return businessError(res, runtime.projectError(error));
+    }
+    if (path === "/api/workbench-feedback") {
+      try {
+        runtime.verifyCsrf(sessionId, readHeader(req.headers["x-bzt-csrf"]));
+        return reply(
+          res,
+          200,
+          await runtime.submitWorkbenchFeedback(
+            sessionId,
+            await readJsonBody(req),
+          ),
+        );
+      } catch (error) {
+        return businessError(res, runtime.projectError(error));
+      }
     }
     if (adminAction) {
       try {

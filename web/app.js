@@ -9,6 +9,7 @@ import { beginSkeleton, skeletonBlock } from "./skeleton.js";
 import { querySkeleton, roleOptionsSkeleton } from "./portal-skeleton.js";
 import { renderPersonalHome, renderAgenda } from "./personal-home.js";
 import { sectionsFor as prototypeSections } from "./review-page.js";
+import { feedbackEnabled, mountFeedback } from "./workbench-feedback.js";
 
 // 入口来自会话中的一项完整授权。禁止将甲职责的功能与乙职责的产品范围拼接。
 const dashboardLabels = {
@@ -638,6 +639,8 @@ async function requestJson(
   const options = {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
+    // 仅保留同源校验所需的来源，避免发送业务路径和查询参数。
+    ...(url === "/api/workbench-feedback" && { referrerPolicy: "origin" }),
     cache: "no-store",
     headers,
     signal,
@@ -854,6 +857,7 @@ export function createPortalSession(send = fetch) {
               "notificationAdmin",
               "taskDeadlineAdjust",
               "notificationPreview",
+              "workbenchFeedback",
               "csrfToken",
             ].every((key) => next[key] === identity[key])));
       identity = next;
@@ -900,6 +904,14 @@ export function createPortalSession(send = fetch) {
         throw new StalePortalRequest();
       ++version;
       setIdentity(next, { account, instanceId, role: role?.id });
+    },
+    async submitFeedback(body, signal) {
+      if (!feedbackEnabled(identity)) throw new StalePortalRequest();
+      return requestJson(send, "/api/workbench-feedback", {
+        body,
+        csrfToken: identity.csrfToken,
+        signal,
+      });
     },
     async logout() {
       const account = identity?.account;
@@ -1314,6 +1326,21 @@ function mountPortal(
   let editingRoles = false;
   let pendingLaunch;
   let currentSection = "workbench";
+  let removeFeedback;
+  function clearFeedback() {
+    removeFeedback?.();
+    removeFeedback = undefined;
+  }
+
+  function feedbackPage() {
+    if (currentSection === "notifications-preview") return "我的企微提醒";
+    return (
+      [
+        ...accountSections(session.identity),
+        ...managementSectionsFor(session.identity),
+      ].find(({ id }) => id === currentSection)?.label ?? "工作台"
+    );
+  }
   let currentInitial = {};
   let activeStory;
   let pendingReturnStory;
@@ -1591,6 +1618,7 @@ function mountPortal(
   }
 
   function showSession(message = "", { signedIn = false } = {}) {
+    clearFeedback();
     const { identity, role } = session;
     if (identity) {
       launch = undefined;
@@ -1634,6 +1662,14 @@ function mountPortal(
       return;
     }
     accountDisplay.textContent = "当前账号 · " + identity.account;
+    if (feedbackEnabled(identity)) {
+      removeFeedback = mountFeedback({
+        toolbar: byId("theme-button"),
+        getPage: feedbackPage,
+        submit: session.submitFeedback,
+        expired: () => restore("反馈权限或会话已更新，请核对当前账号。"),
+      });
+    }
     if (aboutMode) {
       aboutMode.textContent = aboutModeText(identity);
     }
@@ -1962,6 +1998,7 @@ function mountPortal(
   }
 
   async function showLogin(message, settings) {
+    clearFeedback();
     discardPage();
     loginPage.hidden = true;
     portal.hidden = true;
@@ -2013,6 +2050,7 @@ function mountPortal(
   }
 
   async function restore(message, launched = false) {
+    clearFeedback();
     discardPage();
     loginPage.hidden = true;
     portal.hidden = true;
@@ -2898,6 +2936,7 @@ function mountPortal(
     }
   });
   byId("logout-button").addEventListener("click", async () => {
+    clearFeedback();
     closeAccountMenu();
     discardPage();
     portal.hidden = true;

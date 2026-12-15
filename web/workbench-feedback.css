@@ -1,0 +1,197 @@
+/* 反馈层可挂在工作台或原生 dialog 内，避免沿用业务表单的控件尺寸。 */
+.wb-feedback-layer,
+.wb-feedback-layer *,
+button.wb-feedback-launch {
+  box-sizing: border-box;
+  font:
+    14px/1.5 "Segoe UI",
+    "Microsoft YaHei UI",
+    sans-serif;
+  letter-spacing: normal;
+}
+.wb-feedback-layer [hidden],
+button.wb-feedback-launch[hidden] {
+  display: none !important;
+}
+.wb-feedback-layer {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+  z-index: 2147483646;
+  color: #1c304b;
+  color-scheme: light;
+}
+.wb-feedback-layer.active:not(.testing) {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.wb-feedback-layer button,
+button.wb-feedback-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  margin: 0;
+  width: auto;
+  height: auto;
+  border: 1px solid #c8d5e8;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  background: white;
+  color: #314667;
+  pointer-events: auto;
+}
+button.wb-feedback-launch {
+  color: #1951bc;
+  background: #edf4ff;
+  border-color: #c6dbff;
+  flex: none;
+}
+.wb-feedback-layer .wb-feedback-launch {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  box-shadow: 0 2px 12px #13265326;
+}
+.wb-feedback-layer button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.wb-feedback-layer button:hover:enabled,
+button.wb-feedback-launch:hover {
+  filter: brightness(0.94);
+}
+.wb-feedback-layer :focus-visible,
+button.wb-feedback-launch:focus-visible {
+  outline: 3px solid #82b2ff;
+  outline-offset: 2px;
+}
+.wb-feedback-frame {
+  pointer-events: none;
+  position: fixed;
+  border: 2px solid #2163ed;
+  border-radius: 5px;
+  background: #2163ed19;
+  outline: 1px solid #ffffffcc;
+}
+.wb-feedback-guide,
+.wb-feedback-panel {
+  position: fixed;
+  border-radius: 14px;
+  box-shadow: 0 6px 30px #0d244438;
+  cursor: default;
+}
+.wb-feedback-guide {
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 10px 12px 10px 18px;
+  white-space: nowrap;
+  color: white;
+  background: #172945;
+}
+.wb-feedback-guide.above {
+  top: 22px;
+  bottom: auto;
+}
+.wb-feedback-guide button {
+  color: white;
+  background: #2a436c;
+  border-color: #52688b;
+}
+.wb-feedback-guide .wb-feedback-tip {
+  margin-right: 8px;
+}
+.wb-feedback-panel {
+  top: 50%;
+  transform: translateY(-50%);
+  right: 16px;
+  width: min(370px, 46vw);
+  padding: 20px;
+  background: white;
+  border: 1px solid #d6deec;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+.wb-feedback-panel.left {
+  left: 16px;
+  right: auto;
+}
+.wb-feedback-panel .wb-feedback-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.wb-feedback-panel .wb-feedback-note {
+  color: #526682;
+  margin: 8px 0 12px;
+  font-size: 13px;
+}
+.wb-feedback-panel textarea.wb-feedback-message {
+  display: block;
+  padding: 10px;
+  width: 100%;
+  height: 122px;
+  resize: vertical;
+  border-radius: 8px;
+  border: 1px solid #bac8dc;
+  background: white;
+  color: #1c304b;
+}
+.wb-feedback-panel .wb-feedback-status:not(:empty) {
+  margin-top: 12px;
+  color: #194991;
+}
+.wb-feedback-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.wb-feedback-actions .wb-feedback-send {
+  background: #1959ce;
+  border-color: #1959ce;
+  color: white;
+}
+/* 分屏时让月份和同步工具独占下一行，保留搜索、提需求和账号菜单。 */
+@media (max-width: 1090px) {
+  #portal-shell .bzt-topbar.wb-feedback-enabled {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  #portal-shell .wb-feedback-enabled .bzt-topbar-actions {
+    display: contents;
+  }
+  #portal-shell .wb-feedback-enabled .quick-search-pill {
+    margin-left: auto;
+  }
+  #portal-shell
+    .wb-feedback-enabled
+    .bzt-topbar-actions
+    #toolbar-data-group:not([hidden]) {
+    position: static;
+    order: 1;
+    width: 100%;
+    max-width: none;
+    justify-content: flex-end;
+  }
+  button.wb-feedback-launch {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}

@@ -261,19 +261,22 @@ function fakeZentao() {
 
     switch (path) {
       case viewerPath:
-        return Response.json({
-          profile: {
-            ...instance.people.find((person) =>
-              wrongViewer === true ||
-              (typeof wrongViewer === "number" &&
-                token?.endsWith("-" + wrongViewer))
-                ? person.account !== account
-                : person.account === account,
-            ),
-            password: "synthetic-upstream-password-hash",
-            users: { privateAccount: "synthetic-upstream-directory-value" },
-          },
-        });
+        return pauseResponse(
+          path,
+          Response.json({
+            profile: {
+              ...instance.people.find((person) =>
+                wrongViewer === true ||
+                (typeof wrongViewer === "number" &&
+                  token?.endsWith("-" + wrongViewer))
+                  ? person.account !== account
+                  : person.account === account,
+              ),
+              password: "synthetic-upstream-password-hash",
+              users: { privateAccount: "synthetic-upstream-directory-value" },
+            },
+          }),
+        );
       case "/api.php/v2/users":
         return Response.json({ users: instance.people, total: 2 });
       case "/api.php/v1/products":

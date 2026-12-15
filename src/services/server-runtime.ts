@@ -34,6 +34,10 @@ import {
 import { instanceWebRouteDto } from "../core/dto/org.ts";
 import type { TaskDetail } from "../core/dto/task.ts";
 import { BztError, type ErrorCode } from "../core/errors.ts";
+import {
+  parseWorkbenchFeedback,
+  recordWorkbenchFeedback,
+} from "../core/store/workbench-feedback.ts";
 import { createPartitionedReadPool } from "../core/http-policy.ts";
 import { writeServerEvent, type ServerEvent } from "../core/logger.ts";
 import {
@@ -2406,6 +2410,15 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
     }
   }
 
+  function feedbackAllowed(session: ServerSession, team: TeamConfig) {
+    return (
+      session.channel === "portal" &&
+      effectiveRoleGrants(team, session.account).some(
+        ({ role }) => role === "DS" || role === "DM",
+      )
+    );
+  }
+
   function buildIdentity(session: ServerSession, teamConfig: TeamConfig) {
     const roles = effectiveRoleGrants(teamConfig, session.account).map(
       ({ role: id, label, actions, productIds }) => ({
@@ -2440,6 +2453,9 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       displayName: session.displayName,
       csrfToken: session.csrfToken,
       serverMode: true,
+      ...(feedbackAllowed(session, teamConfig)
+        ? { workbenchFeedback: true }
+        : {}),
       ...(peopleAdmins.includes(session.account) ? { peopleAdmin: true } : {}),
       readOnly: config.readOnly,
       // 原有写后企微群提醒和 CR-015 应用消息的授权、接收渠道各自独立。
@@ -2744,6 +2760,37 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       const session = getActiveSession(sessionId, false);
       if (!provided || !safeEqual(session.csrfToken, provided))
         throw new BztError("PERMISSION_DENIED", "CSRF 校验失败。");
+    },
+
+    async submitWorkbenchFeedback(sessionId: string, body: unknown) {
+      const session = getActiveSession(sessionId, true, "portal");
+      session.busy += 1;
+      try {
+        const team = await loadInstanceTeamConfig(session.instanceId);
+        if (!feedbackAllowed(session, team.config))
+          throw new BztError("PERMISSION_DENIED", "当前账号未开通使用反馈。");
+        const submission = parseWorkbenchFeedback(body);
+        assertSessionViewer(
+          session,
+          await withFreshReads(() => getCurrentUser(session.client)),
+        );
+        getActiveSession(sessionId, false, "portal");
+        team.assertUnchanged();
+        return recordWorkbenchFeedback(
+          config.dataDir,
+          {
+            instanceId: session.instanceId,
+            account: session.account,
+            userId: session.viewer.id,
+          },
+          clock(),
+          submission,
+        );
+      } finally {
+        session.busy -= 1;
+        if (session.busy === 0 && session.revoked)
+          releaseUserContext(session.userContext);
+      }
     },
 
     async getIntakeCatalog(sessionId: string) {

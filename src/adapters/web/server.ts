@@ -103,6 +103,7 @@ const assets = new Map<string, readonly [string, string]>([
     "meridian-home-controls",
     "plan-members",
     "personal-home",
+    "workbench-feedback",
     "neon-today",
     "daily-pages",
     "management-pages",
@@ -133,6 +134,7 @@ const assets = new Map<string, readonly [string, string]>([
     "task-deadline",
     "notification-admin",
     "neon",
+    "workbench-feedback",
     "neon-forms",
   ].map((name): [string, readonly [string, string]] => [
     "/" + name + ".css",
