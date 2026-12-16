@@ -13,10 +13,10 @@
 | I01 | 自定义工具 | 原生本人 ACL 与动作、职责、产品、执行按有效授权配对，禁止客户端自报 | #30、A2、A6 | HTTP、MCP、CLI | core/policy、services/application | domain/authority、service/round2、contract/parity | 三端同拒，跨执行不可拼授权 | 原生直达需另行治理 |
 | I02 | 授权变更 | 会话、授权和可见性复核，撤权不回填，不跨账号复用页 | #30、#40 首条 | 续页、确认、回读 | core/trust、services/operations | service/continuation、service/revocation-scope | 变更后拒绝旧结果，重新取首页 | 两系统无分布式事务 |
 | I03 | 信息缺失 | 隐藏关联只报缺口，不以不可见、截断或无权限代替空记录 | #30、#40 首条 | 批量读取 | domain/query、api/native | domain/query、native/read | 授权差分、503 与 409 分流通过 | 不复用旧检索提示 |
-| W01 | 正式提需 | 同产品可见标题含已关闭项查重，预览展示，连同内容一起签署 | 旧 central-agent 测试、#30 | story.create | domain/changes、core/signature | service/round2、contract/parity | 旧提醒漂移须重新确认 | 标题相同或互相包含，非全文语义查重 |
+| W01 | 正式提需 | 同产品可见标题含已关闭项查重，预览展示，连同内容一起签署 | 旧 central-agent 测试、#30 | story.create | domain/changes、core/signature | service/round2、contract/parity | 已关闭项、十项后的变化及来源缺口均绑定本人确认 | 标题相同或互相包含，非全文语义查重 |
 | W02 | 任务关联 | 激活的 story + feature，目标与执行同产品且双向关联，负责人为可见成员 | Core 范围、#30 | 单建、批量、子任务、模板、改关联 | domain/changes、api/write | domain/changes、native/write、contract/parity | 合法写入与不合法关联拒绝 | 设计和独立新建例外待定，历史仍可见 |
 | W03 | 安全写入 | 独立本人确认，执行前再核实，已派发不重发，部分成功逐项查 | #30、方案 B | 所有变更 | services/operations、core/store | service/late-receipt、service/critical、package/upgrade | 过期、在途撤权、并发和重启通过 | 无可信编号需人工核对 |
-| W04 | 设计移交 | 设计任务完成或改名不能证明通过。分离需求当前轮次与任务事实 | R4、旧 services/flow | 设计需求、功能需求、评审、接收 | domain/util、api/native、projection-detail.php | native/projection、service/round2、domain/changes | 退回、过期、重新评审、标题拒绝；合成正例 | 原生移交关闭，见下方决策 |
+| W04 | 设计移交 | 设计任务完成或改名不能证明通过。分离需求当前轮次与任务事实 | R4、旧 services/flow | 设计需求、功能需求、评审、接收 | domain/util、api/native、projection-detail.php | native/projection、service/round2、domain/changes | 退回、过期、同版本重审沿用旧任务和仅凭标题均拒绝。合成正例绑定同轮动作 | 原生移交关闭，见下方决策 |
 | P01 | 统计进度 | 叶子去重，取消及取消关闭不入分母。关闭原因不明报缺口 | R3、#40 第二、三条 | 计划、执行、成员、需求及详情 | domain/progress | domain/progress、adapters/developer-round2 | done + cancel 为 1/1/0，保留明细 | 无有效叶子不能声称未建过任务 |
 | P02 | 多人责任 | 并行取未结束成员，串行取当下执行人，默认只提醒责任叶子 | A3、补充 4 | 明细、统计、汇总与提醒 | domain/util、wecom/reminders | domain/progress、wecom/reminders | 多人和独立历史单列，部分可见有缺口 | 个人自助改期仍限本人单人研发叶子 |
 | B01 | 代录和多人 | 只认原生 feedbackBy，按已核验别名逐人匹配，冲突者停发 | Q2、Q14、Q17、Q19、A5、R1 | 新增 Bug | projection.php、wecom/facts、discovery | wecom/routing、lab-fixtures/round2-fixtures | 多人、空值、重名、变更、无录入人回退 | 22.6 varchar(100)，英文逗号为隔离样例，待现场核对填写约定 |
@@ -29,7 +29,7 @@
 | N01 | 个人汇总 | 工作日 09:00，跨产品三组，临期 3 个工作日，空汇总可配 | Q5、Q9–Q12、R5 | UTC+8 | wecom/schedule、reminders | wecom/schedule、wecom/reminders | 节假日、调休和冲突通过 | 缺省不发空汇总，冲突由管理员消解 |
 | N02 | 关键节点 | 今日、首次逾期、新指派单发；已实际覆盖的同一风险去重 | Q10、Q11、A3 | 个人事件 | wecom/discovery、index | wecom/routing | 首次基线和扩产品防历史补发；静默后复核 | 不把单发临期设为默认 |
 | N03 | 服务与接收 | 只读采集独立于工作台会话，管理员核对映射、产品和事件，接收独立授权 | Q4、Q13、Q14、Q16、A2 | 采集、出站、重启 | wecom/configuration、admin、services/runtime | wecom/protocol-queue、package/upgrade | 分离凭据、撤权与恢复通过 | 现有目录同步由管理员维护，Core 不连接真实目录 |
-| N04 | 渠道安全 | 20:00 至 08:30 静默，出站前再鉴权，限额持久，未知不重发 | Q11、R5 | 应用卡片与单人文本 | wecom/driver、index | wecom/driver、wecom/protocol-queue、wecom/final-review | 本地替身覆盖令牌刷新、限流、撤权、重启 | 真实受理和真人收到均未验证 |
+| N04 | 渠道安全 | 20:00 至 08:30 静默，出站前再鉴权，限额持久，未知不重发 | Q11、R5 | 应用卡片与单人文本 | wecom/driver、index | wecom/driver、wecom/protocol-queue、wecom/final-review | 替身覆盖刷新、限流、逐人撤权、扫描中停用、分渠道计额和恢复 | 真实受理和真人收到均未验证 |
 | N05 | 打开消息 | 可信 HTTPS 入口，当前打开人独立鉴权，旧消息不能扩大范围 | A1、A6 | 桌面深链 | wecom/event-view、index | wecom/repair、adapters/developer-round2 | 模拟开链、重放与拒绝通过 | 真实域名与证书需企业批准 |
 | E01 | 工程交付 | 独立锁文件、跨平台测试、双包复现、全新目录安装 | R6 | Ubuntu 和 Windows | 根目录 OpenZenTao Core CI、ops/package | package/ci-verify、package/upgrade | 自动校验并单列远程结果 | CI 不替代 22.6、生产性能和真人采用 |
 
@@ -50,6 +50,6 @@
 
 ## 需要产品确认的事实
 
-1. 22.6 原生 `zt_task.type` 有 design 和 devel，标准枚举无 review。`zt_storyreview` 按 story、version、reviewer 记录结果和日期，配合 action 轮次及版本历史可证明需求自身的结论。它不能单独证明设计成果被指定接收人验收。可选择以有明确关联的专门评审结论为移交依据，或确认当前版本需求评审本身是否足够。建议前者，保留设计与研发需求双向关联和明确接收人。还需定下移交是仅改变设计指派，还是同步建立或推进研发需求。在此之前只读原生证据。
+1. 22.6 原生 `zt_task.type` 有 design 和 devel，标准枚举无 review。`zt_storyreview` 按 story、version、reviewer 记录结果和日期，配合 action 轮次及版本历史可证明需求自身的结论。它不能单独证明设计成果被指定接收人验收。合成样本的评审任务额外绑定 `reviewActionId`，表示可核实的同轮关联。22.6 原生投影不会补造这个字段。可选择以有明确关联的专门评审结论为移交依据，或确认当前版本需求评审本身是否足够。建议前者，保留设计与研发需求双向关联和明确接收人。还需定下移交是仅改变设计指派，还是同步建立或推进研发需求。在此之前只读原生证据。
 2. 修复发布可按构建及正式发布对应关系、独立部署证据或人工登记定义。建议用经过批准的正式发布记录与修复构建精确对应，渠道反馈仅邀请验收。确认前模拟核验，不开真实发布提醒。
 3. 研发新任务约束仅允许激活的功能类研发需求。若需允许独立或设计任务例外，请明确对象类型、许可人和适用范围。建议维持现有拒绝并保留历史可见性。

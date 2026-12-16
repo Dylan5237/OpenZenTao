@@ -949,3 +949,72 @@ test("受理、发布核对和验收不能混用，临期与今日到期区分",
   assert.match(NOTIFICATION_EVENT_LABELS.task_due,/临期/);
   assert.match(NOTIFICATION_EVENT_LABELS.task_today,/今日/);
 });
+
+function revocationWorkbench() {
+  const ref = "project-test-notification-0001";
+  const routes = {
+    whoami: { account: "alice" },
+    query_products: { items: [{ id: 1, title: "Demo" }] },
+    query_stories: { items: [{ id: 3, title: "Demo" }], hasMore: true, pageStamp: "d".repeat(64) },
+    list_notifications: { items: [{ ref, kind: "task", event: "task_today", objectId: 4 }], hasMore: true },
+    open_link: { kind: "task", id: 4, title: "Demo" },
+  };
+  const controller = createWorkbenchController({
+    postWorkbench: async (_endpoint, { name }) => {
+      const r = routes[name];
+      return typeof r === "function" ? r() : { status: 200, json: { ok: true, data: r } };
+    },
+  });
+  async function start() {
+    await controller.saveToken("example");
+    await controller.loadProducts();
+    await controller.queryStoriesFirstPage({ productId: 1 });
+    await controller.loadNotificationsFirstPage();
+    await controller.openLinkByRef(ref);
+    const state = controller.getState();
+    assert.equal(state.openLink.detail.id, 4);
+    assert.equal(state.notifications.items.length, 1);
+    assert.equal(state.stories.items.length, 1);
+  }
+  return { controller, ref, routes, start };
+}
+
+test("接收用途撤销或停发时，分页丢弃旧通知和已打开详情，晚到详情不可回填，个人需求仍可见", async () => {
+  for (const gap of ["RECIPIENT_UNAVAILABLE", "CHANNEL_DISABLED"]) {
+    const { controller, ref, routes, start } = revocationWorkbench();
+    await start();
+    let unblock;
+    const detail = routes.open_link;
+    routes.open_link = () => new Promise(resolve => { unblock = resolve; });
+    const pending = controller.openLinkByRef(ref);
+    routes.list_notifications = () => ({ status: 200, json: { ok: true, gaps: [gap], data: { items: [] } } });
+    await controller.loadNextNotificationsBatch();
+    unblock({ status: 200, json: { ok: true, data: detail } });
+    assert.equal((await pending).stale, true);
+    const state = controller.getState();
+    assert.equal(state.openLink.detail, null);
+    assert.deepEqual(state.notifications.items, []);
+    assert.deepEqual(state.notifications.gaps, [gap]);
+    assert.equal(state.stories.items.length, 1);
+    assert.equal(state.auth.account, "alice");
+  }
+});
+
+test("接收用途拒绝时清空通知，任一请求发现本人会话变更时清空所有个人数据", async () => {
+  for (const code of ["RECIPIENT_UNAUTHORIZED", "AUTH_CHANGED", "UNAUTHORIZED"]) {
+    const { controller, ref, routes, start } = revocationWorkbench();
+    await start();
+    routes.open_link = () => ({ status: 403, json: { ok: false, error: { code } } });
+    await controller.openLinkByRef(ref);
+    const state = controller.getState();
+    assert.equal(state.openLink.detail, null);
+    assert.equal(state.openLink.error.code, code);
+    assert.deepEqual(state.notifications.items, []);
+    const personal = code === "RECIPIENT_UNAUTHORIZED";
+    assert.equal(state.stories.items.length, Number(personal));
+    assert.equal(state.products.items.length, Number(personal));
+    assert.equal(state.auth.account, personal ? "alice" : null);
+    assert.equal(state.stories.requeryRequired, !personal);
+    if (!personal) assert.equal(state.stories.pageStamp, null);
+  }
+});

@@ -585,6 +585,10 @@ export function createWorkbenchController({
       error: null,
       notice: "等待查询。",
     };
+    resetNotifications();
+  }
+
+  function resetNotifications() {
     state.notifications = {
       status: "idle",
       page: 0,
@@ -609,6 +613,23 @@ export function createWorkbenchController({
       httpStatus: null,
       error: null,
     };
+  }
+
+  function invalidateNotifications() {
+    abortChannel("notifications");
+    abortChannel("openLink");
+    resetNotifications();
+  }
+
+  function handleAuthorizationError(err) {
+    if (err.code === "AUTH_CHANGED" || err.code === "UNAUTHORIZED") {
+      abortAuthenticatedChannels();
+      resetAuthenticatedSlices();
+      state.stories.requeryRequired = true;
+      state.auth = { ...state.auth, status: "error", account: null, expiresAt: null, mode: null, error: err };
+    } else if (["RECIPIENT_UNAUTHORIZED", "RECIPIENT_UNAVAILABLE", "CHANNEL_DISABLED"].includes(err.code)) {
+      invalidateNotifications();
+    }
   }
 
   function applyStoriesResultChanged({ httpStatus = null, opId = null, message = "", returnedPageStamp = null }) {
@@ -681,6 +702,7 @@ export function createWorkbenchController({
       const env = res?.json;
       if (!isOkHttpStatus(res?.status) || !env?.ok || !env.data || typeof env.data !== "object") {
         const err = makeErrorRecord(res?.status, env, "WHOAMI_FAILED", "个人身份核验失败");
+        handleAuthorizationError(err);
         state.auth = {
           hasToken: true,
           epoch: credentialEpoch,
@@ -915,6 +937,7 @@ export function createWorkbenchController({
       const env = res?.json;
       if (!isOkHttpStatus(res?.status) || !env?.ok || !Array.isArray(env?.data?.items)) {
         const err = makeErrorRecord(res?.status, env, "QUERY_PRODUCTS_FAILED", "拉取可见产品失败");
+        handleAuthorizationError(err);
         state.products.status = "error";
         state.products.items = [];
         state.products.error = err;
@@ -1036,6 +1059,7 @@ export function createWorkbenchController({
 
       if (!isOkHttpStatus(res?.status) || !env?.ok) {
         const err = makeErrorRecord(res?.status, env, "QUERY_STORIES_FAILED", "查询需求失败");
+        handleAuthorizationError(err);
         state.stories.status = "error";
         state.stories.completeness = "partial";
         state.stories.gaps = Array.isArray(env?.gaps) ? env.gaps.filter((g) => typeof g === "string") : [err.code];
@@ -1206,7 +1230,8 @@ export function createWorkbenchController({
 
       if (!isOkHttpStatus(res?.status) || !env?.ok) {
         const err = makeErrorRecord(res?.status, env, "QUERY_STORIES_FAILED", "分批加载失败");
-        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN" || err.code === "AUTH_CHANGED") {
+        handleAuthorizationError(err);
+        if (err.code === "FORBIDDEN") {
           state.stories.items = [];
           state.stories.page = 0;
           state.stories.pagesFetched = 0;
@@ -1214,10 +1239,6 @@ export function createWorkbenchController({
           state.stories.pageStamp = null;
           state.stories.hasMore = false;
           state.stories.requeryRequired = true;
-          if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
-            state.auth.status = "error";
-            state.auth.error = err;
-          }
         }
         state.stories.status = "error";
         state.stories.completeness = "partial";
@@ -1383,21 +1404,24 @@ export function createWorkbenchController({
       const env = res?.json;
       if (!isOkHttpStatus(res?.status) || !env?.ok || !Array.isArray(env?.data?.items)) {
         const err = makeErrorRecord(res?.status, env, "NOTIFICATIONS_FAILED", "拉取个人通知失败");
+        handleAuthorizationError(err);
+        if (err.code === "FORBIDDEN") invalidateNotifications();
         state.notifications.status = "error";
         state.notifications.completeness = "partial";
-        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN" || err.code === "AUTH_CHANGED") {
-          state.notifications.items = [];
-          state.notifications.hasMore = false;
-        }
-        if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
-          state.auth.status = "error";
-          state.auth.error = err;
-        }
         state.notifications.error = err;
         emit();
         return { ok: false, error: err };
       }
 
+      if (Array.isArray(env.gaps) && env.gaps.some(g => g === "CHANNEL_DISABLED" || g === "RECIPIENT_UNAVAILABLE")) {
+        invalidateNotifications();
+        state.notifications.status = "empty";
+        state.notifications.completeness = "partial";
+        state.notifications.gaps = env.gaps.filter(g => typeof g === "string");
+        if (typeof env.opId === "string") state.notifications.opIds.push(env.opId);
+        emit();
+        return { ok: true, notifications: cloneState(state).notifications };
+      }
       const gapSet = new Set(append ? state.notifications.gaps : []);
       if (Array.isArray(env.gaps)) {
         for (const g of env.gaps) {
@@ -1551,6 +1575,7 @@ export function createWorkbenchController({
 
       if (!isOkHttpStatus(res?.status) || !env?.ok) {
         const err = makeErrorRecord(res?.status, env, "OPEN_LINK_FAILED", "打开引用失败");
+        handleAuthorizationError(err);
         state.openLink = {
           status: "error",
           source,

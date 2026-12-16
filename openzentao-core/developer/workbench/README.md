@@ -18,4 +18,4 @@ node developer/workbench/server.mjs --port 4173
 
 1. 在工作台输入服务地址（例如 `http://127.0.0.1:7819`）并存入本人业务令牌（授权后自动核验 `whoami`），点击“检查服务”，确认仅展示只读工具、写入工具已被屏蔽。
 2. 在左栏“我提出的未关闭需求”点击“拉取产品”或输入 `productId`，点击“查询第 1 批”与“加载下一批”，核对 `pageStamp` 锁定、`stage` / `assignedTo` 为 `null` 时显示“待核实”、有效叶子进度列对 `null`/部分可见/无有效任务/旧缺字段的防误导提示、`STAGE_UNKNOWN` / `ASSIGNED_TO_UNKNOWN` / `TASK_PROGRESS_*` 缺口与错误状态（含 `error.code`、`error.message`、`opId`），以及 `RESULT_CHANGED` 或 `AUTH_CHANGED` 时丢弃旧数据重查。
-3. 在右栏“我的企微通知”点击“查询通知”，核对十种事件展示、`manager_rescheduled` 结构化改期原因与方向（不解析正文）及 `task_digest` 条目；点击“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取当前详情（`task_digest` 返回 `{ kind: "digest", day, overdue, today, soon }`，对象通知按 `data.id` 核对编号）。换用无权限账号时返回 `403 NOT_VISIBLE`，不展示上一个账号的内容。
+3. 在右栏“我的企微通知”点击“查询通知”，核对十种事件展示、`manager_rescheduled` 结构化改期原因与方向（不解析正文）及 `task_digest` 条目；点击“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取当前详情（`task_digest` 返回 `{ kind: "digest", day, overdue, today, soon }`，对象通知按 `data.id` 核对编号）。跨账号打开返回 `403 NOT_VISIBLE`，接收授权失效可返回 `403 RECIPIENT_UNAUTHORIZED`，过期返回 `410 LINK_EXPIRED`，不展示上一个账号的内容。

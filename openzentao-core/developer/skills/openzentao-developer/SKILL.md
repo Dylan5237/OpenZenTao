@@ -69,6 +69,6 @@ description: 通过 OpenZenTao Core 1.0 共用契约（公开 HTTP API、CLI 或
   - 到期/改期类事件直接读 `deadline`；`design_handoff` 与 `bug_release_check` 无日期时 `deadline` 为 `null`；
   - `manager_rescheduled` 直接读取结构化字段 `previousDeadline`、`deadline`、`direction`（`"earlier"` | `"later"`）、`reason`、`actionId`；
   - `task_digest` 在通知列表中固定为 `kind="digest"`、`objectId=null`、`productId=null`。
-- **链接打开（`open_link({ ref })`）**：服务端重新核验打开人权限。`task_digest` 成功时返回 `{ kind: "digest", day, overdue, today, soon }`（`overdue`/`today`/`soon` 为数字）；其他事件仍返回各自对象的 `detail`，从 `data.id` 核对编号。无权或不可见统一返回 `403 NOT_VISIBLE`，不返回详情。
+- **链接打开（`open_link({ ref })`）**：服务端重新核验打开人权限。`task_digest` 成功时返回 `{ kind: "digest", day, overdue, today, soon }`（`overdue`/`today`/`soon` 为数字）；其他事件仍返回各自对象的 `detail`，从 `data.id` 核对编号。跨账号或对象不可见返回 `403 NOT_VISIBLE`，本人接收撤权可返回 `403 RECIPIENT_UNAUTHORIZED`，过期返回 `410 LINK_EXPIRED`。均丢弃旧详情。通知列表遇到 `RECIPIENT_UNAVAILABLE` 应清空缓存，不能据此撤销个人业务授权。Core 本人回执限在 Core 内确认的改期，原生改期走管理者通知。
 - **本地模拟与真实发布停发边界**：当前接入演练与通知验证**仅支持本地模拟声明**，**真实发布反馈当前停发**；`receipt.status === "accepted"` 只证明模拟/受理通道收件，不能证明真人收到、已读或反馈人验收。
 - 浏览器工作台接收 `#ref=<不透明ref>` 时，必须立即将 `ref` 转存浏览器内存并清除 URL hash，仅在用户以本人个人令牌授权后再调用 `open_link`；禁止加载外链，禁止任何群发、广播或未授权批量投递。

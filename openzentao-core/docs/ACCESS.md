@@ -2,6 +2,8 @@
 
 只需接入包和 Node 24.11.0 至 24.x，无需安装依赖或读取后端目录。向管理员核实服务地址与本人短期业务令牌，通过安全环境填入 `OZT_URL` 和 `OZT_TOKEN`。先运行 `whoami`，核对账号、模式、到期时间。不要把凭据写入 URL、源文件、提示词、日志或命令参数。个人签名密钥只归本人独立确认端保管，严禁把私钥放给任意 Skill、工作台或 MCP 客户端。
 
+Windows PowerShell 5.1 阅读中文说明时可使用 `Get-Content -Encoding utf8 -LiteralPath ./ACCESS.md`。首次连接或切换身份先核对账号和能力。查询多个产品时可以按产品分组同一轮跨产品分页结果，保留可见但无命中的产品。每次请求仍由服务端核对权限。
+
 ## 首次接入快速清单（HTTP / CLI / MCP 共用同一契约）
 
 HTTP、CLI 和 MCP 三种入口共用同一套工具名、输入参数 Schema、返回 Envelope、错误码、`pageStamp` 规则与两步确认契约（均由 `catalog.ts`、`openapi.json` 和 `tools.json` 同源生成）。
@@ -73,7 +75,7 @@ console.log({ pages: r.pagesFetched, total: r.total, progressSummary: r.progress
 `expiresAt` 和消息时间为 Unix 毫秒整数，日历日期为 `YYYY-MM-DD`。按 `error.code` 判断具体原因。无授权读取可能返回 403，当前可见但非本人责任的改期返回 `409 NOT_TASK_OWNER`，需求未关联执行返回 `409 NO_EXECUTION_LINK`，参数缺失返回 `400 INVALID_INPUT`，未开放事实动作返回 `422 UNSUPPORTED`。这些拒绝均不得自动重发。
 
 1. 用 `query_stories` 查 `type=story, category=feature, status=active`，再用 `query_executions({productId,storyId})` 和 `query_members({productId})` 找到双方关联的执行及成员。确认 `get_detail` 中对象仍可见。下例 101 和 11 仅适用于内置合成模式，原生隔离实例有自己的编号。
-2. 若需发起正式提需（`story.create`），调用 `preview_operation` 时服务端会自动做同产品查重，并在 `data.targets[].warnings` 中返回疑似重复提示。该 `warnings` 已与 `binding`、`changes` 一同计入 `data.digest` 并受独立确认签名绑定；本人核对后签名即代表已知悉风险提示，若对象或提醒变化须重新预览。
+2. 提需 `story.create` 时，服务在同产品、当前可见的需求中按规范化标题相同或互相包含查重，含已关闭项。本人在 `changes` 中核对标题、正文和验收标准，在 `targets[].warnings` 中核对提醒。`targets[].before.duplicateCheck` 返回命中总数、前十项 `matches`、其余编号 `moreIds` 和来源缺口 `gaps`。其余项可按每次最多 100 个编号调用 `query_stories({productId,ids})` 查看。未命中也不能证明所有范围都无重复。签名覆盖全体候选摘要、缺口和提交内容。确认前任一项变化均须重新预览。
 3. 请求 `preview_operation`。为每次新意图生成独立 UUID 作为 `idempotencyKey`。同一意图的超时、双击和重试沿用原键。示例内容如下。
 
 ```json
@@ -100,6 +102,6 @@ console.log({ pages: r.pagesFetched, total: r.total, progressSummary: r.progress
 - **个人任务摘要**：`task_digest`，在通知列表中 `kind="digest"`、`objectId=null`、`productId=null`；调用 `open_link({ref})` 鉴权打开后返回 `{ kind: "digest", day, overdue, today, soon }`（`overdue`/`today`/`soon` 为非负整数）；
 - **设计、缺陷与验收类**：`design_handoff`（设计移交，无日期时 `deadline` 为 `null`）、`bug_release_check`（缺陷发布核对，`deadline` 为 `null`）、`bug_accepted`（新增缺陷已受理，不能用作验收结论）。
 
-**严禁解析通知正文（`body`/`title`）提取日期、原因或计数**；业务关联一律使用结构化 `event`、`kind`、`objectId`、`previousDeadline`、`deadline`、`direction`、`reason`、`actionId`。调用 `open_link` 成功后：`task_digest` 读取 `{ kind: "digest", day, overdue, today, soon }`，其他事件直接从 `data.id` 和各自对象 `detail` 复核。无权或不可见都返回 `403 NOT_VISIBLE`，不含业务详情。
+**严禁解析通知正文（`body`/`title`）提取日期、原因或计数**；业务关联一律使用结构化 `event`、`kind`、`objectId`、`previousDeadline`、`deadline`、`direction`、`reason`、`actionId`。调用 `open_link` 成功后：`task_digest` 读取 `{ kind: "digest", day, overdue, today, soon }`，其他事件直接从 `data.id` 和各自对象 `detail` 复核。跨账号或目标不可见返回 `403 NOT_VISIBLE`。当前接收授权已撤销时，打开旧链接可返回 `403 RECIPIENT_UNAUTHORIZED`，列表返回空且标注 `RECIPIENT_UNAVAILABLE`。引用过期返回 `410 LINK_EXPIRED`。以上情况均不显示旧详情。改映射或会话失效还可能触发 `AUTH_CHANGED`。
 
-模拟服务启动后立即扫描，每轮结束 5 秒后启动下一轮。首次扫描记录原有任务与 Bug，避免历史补发。按 UTC+8 默认工作日 09:00 汇总逾期、今日和未来 3 个工作日内的任务。默认单发新指派、今日到期和首次逾期，临期单发需要另行启用。默认 20:00 至次日 08:30 静默。本人改期回执、管理者通知和普通提醒的订阅相互独立。静默、限额、上游耗时、权限或订阅变化会影响出现时间，超过等待时限应报告待核实。消息默认保留有效期 7 天，深链默认有效 24 小时，以运行配置和当前授权为准。
+模拟服务启动后立即扫描，每轮结束 5 秒后启动下一轮。首次扫描记录原有任务与 Bug，避免历史补发。按 UTC+8 默认工作日 09:00 汇总逾期、今日和未来 3 个工作日内的任务。默认单发新指派、今日到期和首次逾期，临期单发需要另行启用。默认 20:00 至次日 08:30 静默。`task_rescheduled` 是本人在 Core 内确认改期的回执。原生直接改期按原生动作生成管理者通知，不生成 Core 本人回执。各项订阅相互独立。静默、限额、上游耗时、权限或订阅变化会影响出现时间，超过等待时限应报告待核实。消息默认保留有效期 7 天，深链默认有效 24 小时，以运行配置和当前授权为准。
