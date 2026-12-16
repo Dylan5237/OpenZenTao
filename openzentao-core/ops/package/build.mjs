@@ -76,6 +76,14 @@ function assertInside(rel) {
   }
 }
 
+// Windows archive exports can apply core.autocrlf even to a subtree checked
+// out as LF. TypeScript also preserves those CRLFs inside template literals.
+function projectText(bytes) {
+  const text=bytes.toString("utf8");
+  if(!bytes.equals(Buffer.from(text,"utf8")))throw new Error("项目文本须为有效 UTF-8");
+  return Buffer.from(text.replaceAll("\r\n","\n"),"utf8");
+}
+
 function collectCore(root) {
   const rootPkg = readJson(join(root, "package.json"));
   if (rootPkg.name !== CORE_NAME || rootPkg.version !== EXPECTED_VERSION) {
@@ -184,7 +192,7 @@ function collectCore(root) {
   const entries = new Map();
   for (const [rel, buf] of files) {
     assertInside(rel);
-    entries.set(`${top}/${rel}`, buf);
+    entries.set(`${top}/${rel}`, rel.startsWith("node_modules/") ? buf : projectText(buf));
   }
   return { version, top, entries };
 }
@@ -205,7 +213,7 @@ async function collectAccess(root, out) {
   for (const file of walk(accessDir, accessDir)) {
     if (isTemp(file.rel.split("/").pop())) continue;
     assertInside(file.rel);
-    entries.set(`${top}/${file.rel}`, readFileSync(file.full));
+    entries.set(`${top}/${file.rel}`, projectText(readFileSync(file.full)));
   }
   for (const required of [
     "package.json",

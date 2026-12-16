@@ -170,4 +170,12 @@ test("缺依赖、损坏构建、禁止内容与已存在目标目录都会被�
   assert.ok(!core.files.some((f) => /ignore\.tmp|\.hidden\.js/.test(f.path)));
   assert.ok(manifest.archives.every(a=>!a.files.some(f=>f.path.endsWith("local-only.md"))));
   assert.doesNotThrow(() => verifyCandidate(ok));
+
+  // A clean Windows export may change Markdown, PHP and embedded SQL to CRLF.
+  for(const path of ["README.md","docs/ACCESS.md","developer/AI_QUICKSTART.md","ops/zentao/custom/oztcore/read.php","dist/core/store.js"]){
+    const full=join(fixture,path);
+    writeFileSync(full,readFileSync(full,"utf8").replace(/\r?\n/g,"\r\n"));
+  }
+  const converted=await buildCandidate(join(work,"crlf"),{root:fixture});
+  assert.deepEqual(converted,manifest);
 });
