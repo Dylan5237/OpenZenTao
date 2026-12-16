@@ -1,0 +1,85 @@
+{
+  "background": {
+    "mode": "simulated",
+    "rounds": 8,
+    "errors": 0,
+    "upstream": 63
+  },
+  "mode": "isolated OSS 22.6",
+  "node": "v24.11.0",
+  "createdAt": "2026-12-16T11:39:47.826Z",
+  "quick": false,
+  "limit": 200,
+  "cold": {
+    "samples": 5,
+    "healthMs": {
+      "p50": 312.3,
+      "p95": 354.1,
+      "max": 354.1
+    },
+    "firstPageMs": {
+      "p50": 910.3,
+      "p95": 923.6,
+      "max": 923.6
+    },
+    "raw": [
+      {"healthMs":299,"first":910.3},
+      {"healthMs":354.1,"first":919.2},
+      {"healthMs":312.3,"first":847.5},
+      {"healthMs":317.7,"first":923.6},
+      {"healthMs":306.5,"first":873.3}
+    ]
+  },
+  "runs": [
+    {
+      "name": "all_products_my_open_stories",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1207,
+      "pages": 7,
+      "firstMs": {
+        "p50": 1141.7,
+        "p95": 1272.4,
+        "max": 1640.6
+      },
+      "fullMs": {
+        "p50": 2579.4,
+        "p95": 2778.9,
+        "max": 3084.8
+      },
+      "gaps": [
+        "ASSIGNED_TO_UNKNOWN"
+      ],
+      "rowsWithGaps": 3,
+      "upstream": {
+        "p50": 10,
+        "p95": 10,
+        "max": 10
+      },
+      "over6s": 0,
+      "raw": [
+        {"rows":1207,"pages":7,"firstMs":1640.6,"fullMs":3084.8,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1209.4,"fullMs":2688.8,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1255,"fullMs":2709.6,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1272.4,"fullMs":2765,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1122.7,"fullMs":2462.4,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1175.3,"fullMs":2571.4,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1154.4,"fullMs":2670,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1066.4,"fullMs":2463.4,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1140.2,"fullMs":2535.6,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1092.3,"fullMs":2411.5,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1141.7,"fullMs":2595.5,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1124,"fullMs":2519.5,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1172.1,"fullMs":2490.9,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1153.3,"fullMs":2730.7,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1104.8,"fullMs":2527.3,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1135.4,"fullMs":2579.4,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1176,"fullMs":2514.7,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1139.4,"fullMs":2592.1,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1109.6,"fullMs":2663.4,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10},
+        {"rows":1207,"pages":7,"firstMs":1220.1,"fullMs":2778.9,"gaps":["ASSIGNED_TO_UNKNOWN"],"rowsWithGaps":3,"productRows":[1207,0],"productPages":1,"callsPerRequest":10}
+      ]
+    }
+  ],
+  "complete": true
+}
