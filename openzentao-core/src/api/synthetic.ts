@@ -30,7 +30,7 @@ export function seed():Row[] {
     {...story,id:108,productId:2,title:"私有产品需求",assignedTo:"alice",executionIds:[],planIds:[]},
     {...task,id:201,title:"实现提示",assignedTo:"alice"},
     {...task,id:202,title:"独立历史任务",storyId:null,gaps:["STORY_UNLINKED"]},
-    {...task,id:203,title:"【评审】设计核对",storyId:104,storyVersion:1,type:"review",status:"done"},
+    {...task,id:203,title:"【评审】设计核对",storyId:104,storyVersion:1,reviewActionId:1,type:"review",status:"done"},
     {...common,kind:"plan",id:301,title:"首轮交付",begin:"2025-01-01",end:"2031-12-31",storyIds:[101,102,103,104,105,106,107]},
     ...[401,402].map(id=>({...common,...actor,kind:"bug",id,title:"合成缺陷 "+id,status:"resolved",severity:2,
       resolution:"fixed",resolvedBuildId:id===401?501:null,storyId:101,taskId:201})),

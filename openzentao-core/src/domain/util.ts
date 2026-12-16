@@ -59,12 +59,13 @@ export function isReviewCompleted(status: string): boolean {
 export function currentReviews(ctx: Context, design: Entity<"story">): Entity<"task">[] {
   if (!design.storyVersion || design.review?.version!==design.storyVersion ||
       design.review.result!=="pass" || !design.review.actionId) return [];
+  const round = design.review.actionId;
   const linked = new Set((visibleRowsOrNull(ctx, "execution") ?? [])
     .filter(e => e.productId === design.productId && design.executionIds.includes(e.id) && e.storyIds.includes(design.id))
     .map(e => e.id));
   return (visibleRowsOrNull(ctx, "task") ?? []).filter(t =>
     t.productId === design.productId && t.storyId === design.id && t.storyVersion === design.storyVersion &&
-    linked.has(t.executionId) && isReviewType(t.type) && isReviewCompleted(t.status));
+    t.reviewActionId === round && linked.has(t.executionId) && isReviewType(t.type) && isReviewCompleted(t.status));
 }
 
 export function visibleRowsOrNull<K extends Kind>(ctx: Context, kind: K): Entity<K>[] | null {

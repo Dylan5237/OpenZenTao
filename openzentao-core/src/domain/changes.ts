@@ -1,5 +1,6 @@
 import { maxEstimate, type Action, type Change, type Kind } from "../core/catalog.js";
 import { BztError } from "../core/errors.js";
+import { digest } from "../core/signature.js";
 import { find, requireAction, requireRead, requireResultScope, select, storyScope } from "../core/policy.js";
 import type { Context, Entity } from "../core/model.js";
 import {
@@ -61,12 +62,6 @@ function getUsableExecution(ctx: Context, executionId: number, productId:number)
 
 const SINGLE_TASK_MODES = new Set(["single", "personal", "单人", "普通"]);
 
-function isParentTask(ctx: Context, task: Entity<"task">): boolean {
-  if (task.isParent === true) return true;
-  const rows = visibleRowsOrNull(ctx, "task");
-  return rows !== null && rows.some((r) => r.parentId === task.id);
-}
-
 function requireEditableTask(ctx: Context, task: Entity<"task">, action: Action): string {
   requireAction(ctx, task, action, task.executionId);
   if(!["devel","development"].includes(task.type) || task.storyId===null || task.gaps.includes("PARENT_HIDDEN"))
@@ -76,7 +71,7 @@ function requireEditableTask(ctx: Context, task: Entity<"task">, action: Action)
   if(original.type!=="story" || original.category!=="feature")
     invalid("TASK_CLASS_UNVERIFIED","原关联不是可核实的研发需求");
   const mode = task.mode;
-  if (isParentTask(ctx, task) || (mode !== undefined && !SINGLE_TASK_MODES.has(norm(mode)))) {
+  if (task.isParent || (mode !== undefined && !SINGLE_TASK_MODES.has(norm(mode)))) {
     invalid("TASK_MULTI", "仅支持单人任务编辑");
   }
   if (task.assignedTo === null) invalid("TASK_NOT_EDITABLE", "任务缺少当前唯一责任人");
@@ -198,7 +193,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       if (change.templateTaskId !== undefined) {
         template = find(ctx, "task", change.templateTaskId);
         if (template.productId !== story.productId || !["devel","development"].includes(template.type) ||
-            template.storyId === null || template.gaps.includes("PARENT_HIDDEN") || isParentTask(ctx,template) ||
+            template.storyId === null || template.gaps.includes("PARENT_HIDDEN") || template.isParent ||
             (template.mode !== undefined && !SINGLE_TASK_MODES.has(norm(template.mode)))) {
           invalid("TEMPLATE_INVALID", "模板必须是同产品的单项研发任务");
         }
@@ -342,10 +337,17 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
         const key=normalize(s.title);
         return !!key && !!title && (key.includes(title)||title.includes(key));
       }).sort((a,b)=>a.id-b.id);
-      const matches=candidates.slice(0,10).map(({id,title,status})=>({id,title,status}));
-      const before = { product: productSnap(product),duplicateCheck:{scope:"visible",total:candidates.length,matches} };
+      const summaries=candidates.map(({id,title,status})=>({id,title,status}));
+      const matches=summaries.slice(0,10);
+      const moreIds=summaries.slice(10).map(s=>s.id);
+      const gaps=[...new Set(ctx.snapshot.gaps)].sort();
+      const before = { product: productSnap(product), duplicateCheck:{
+        scope:"visible", total:candidates.length, matches, moreIds, gaps, digest:digest(summaries),
+      }};
       const warnings=["查重仅覆盖当前可见的同产品需求（含已关闭），按规范化标题相同或互相包含筛选"];
-      if(candidates.length)warnings.push("疑似重复 "+candidates.length+" 项，请核对后决定是否继续提需"+(candidates.length>10?"（显示前 10 项）":""),
+      if(gaps.length)warnings.push("来源存在缺口，不能确认查重完整性（"+gaps.join("、")+"）");
+      if(!title)warnings.push("标题规范化后为空，无法判断重复项");
+      if(candidates.length)warnings.push("疑似重复 "+candidates.length+" 项，请核对后决定是否继续提需"+(moreIds.length?"（显示前 10 项，其余按 moreIds 分批查询）":""),
         ...matches.map(m=>"#"+m.id+" ["+m.status+"] "+m.title));
       const kindLabel = change.category === "design" ? "设计" : "功能";
       const impact = [
@@ -438,7 +440,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       if(reviews.length && !reviewTasks.length)
         throw new BztError("FORBIDDEN","评审、需求和接收人超出移交权限范围",403);
       if (reviewTasks.length === 0) {
-        invalid("REVIEW_NOT_COMPLETED", "设计需求当前版本缺少可核实的已完成评审任务");
+        invalid("REVIEW_NOT_COMPLETED", "设计需求当前版本、当前轮次缺少可核实的已完成评审任务");
       }
       if (feature.assignedTo === null || feature.assignedTo !== change.assignedTo) {
         invalid("INVALID_ASSIGNEE", "只能指派给功能需求现有接收人");

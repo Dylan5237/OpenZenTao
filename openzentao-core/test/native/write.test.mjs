@@ -48,7 +48,7 @@ function rows() {
       type: 'devel', deadline: '2030-04-01', estimate: 6, mode: 'single', isParent: false },
     { ...common, kind: 'task', id: 203, productId: 1, title: '【评审】设计核对', status: 'done',
       assignedTo: 'alice', openedBy: 'bob', storyId: 104, executionId: 11, parentId: null,
-      type: 'review', storyVersion: 1, deadline: '2030-03-01', estimate: 1, mode: 'single', isParent: false },
+      type: 'review', storyVersion: 1, reviewActionId: 7, deadline: '2030-03-01', estimate: 1, mode: 'single', isParent: false },
   ];
 }
 

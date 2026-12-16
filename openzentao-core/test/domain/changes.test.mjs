@@ -503,7 +503,7 @@ function handoffFixture() {
   });
   const reviewDone = row("task", 40, 1, {
     title: "设计评审", status: "done", storyId: 1, storyVersion: 1, executionId: 10, parentId: null,
-    assignedTo: "bob", openedBy: "alice", type: "review", deadline: "2026-12-15", estimate: 1, allowed: [],
+    assignedTo: "bob", openedBy: "alice", type: "review", reviewActionId: 7, deadline: "2026-12-15", estimate: 1, allowed: [],
   });
   const otherTask = row("task", 41, 1, {
     title: "设计开发", status: "doing", storyId: 1, executionId: 10, parentId: null,

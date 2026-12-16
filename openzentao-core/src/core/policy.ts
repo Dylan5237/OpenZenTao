@@ -51,7 +51,16 @@ export function select<K extends Kind>(ctx:Context, kind:K): Entity<K>[] {
   if (!ctx.principal.grants.some(g=>g.reads.includes(kind))) denied();
   if (!ctx.snapshot.nativeProducts) denied();
   const visible=new Set(ctx.snapshot.nativeProducts);
-  return ctx.snapshot.rows.filter((r):r is Entity<K>=>r.kind===kind && visible.has(r.productId) && allows(ctx.principal,r));
+  const selected=ctx.snapshot.rows.filter((r):r is Entity<K>=>r.kind===kind && visible.has(r.productId) && allows(ctx.principal,r));
+  if (kind !== "task") return selected;
+  // Preserve the parent's role even when its children fall outside the team grant.
+  // Only the boolean is projected. Never attach child ids or counts.
+  const parents = new Set<string>();
+  for (const row of ctx.snapshot.rows) {
+    if (row.kind === "task" && row.parentId !== null) parents.add(row.productId + ":" + row.parentId);
+  }
+  return parents.size ? selected.map(row => parents.has(row.productId + ":" + row.id)
+    ? {...row, isParent:true} : row) : selected;
 }
 export function find<K extends Kind>(ctx:Context,kind:K,id:number,productId?:number): Entity<K> {
   const values=select(ctx,kind).filter(r=>r.id===id && (productId===undefined || r.productId===productId));

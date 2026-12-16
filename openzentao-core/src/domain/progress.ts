@@ -1,5 +1,5 @@
 import type { Context, Entity } from "../core/model.js";
-import { addUnique, isTaskUnfinished, norm, responsibleAccounts } from "./util.js";
+import { addUnique, isTaskUnfinished, norm, responsibleAccounts, visibleRowsOrNull } from "./util.js";
 
 export type ProgressCounts = {
   leafTaskCount: number | null;
@@ -124,18 +124,28 @@ function teamDoneAccounts(task: Entity<"task">): string[] {
   );
 }
 
+/** Native closed tasks may carry the 'closed' sentinel instead of a real account. */
+function usableAccount(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = norm(value);
+  if (normalized === "" || normalized === "closed") return null;
+  return value;
+}
+
 function completionAccounts(task: Entity<"task">): string[] {
   if (isTeamMode(task)) return teamDoneAccounts(task);
   // In ZenTao a closed task may use the sentinel 'closed' for assignedTo.
   // When the source has an explicit finishedBy field, never credit a later assignee instead.
-  const account=task.finishedBy===undefined?task.assignedTo:task.finishedBy;
+  const account=usableAccount(task.finishedBy===undefined?task.assignedTo:task.finishedBy);
   return account ? [account] : [];
 }
 
 function taskCandidateAccounts(task: Entity<"task">): string[] {
   const accounts: string[] = [];
-  if (task.assignedTo !== null) accounts.push(task.assignedTo);
-  for (const member of task.team ?? []) accounts.push(member.account);
+  for (const value of [task.assignedTo, task.finishedBy, ...(task.team ?? []).map((member) => member.account)]) {
+    const account = usableAccount(value);
+    if (account) accounts.push(account);
+  }
   return dedupeAccounts(accounts);
 }
 
@@ -150,26 +160,38 @@ export class ProgressIndex {
   constructor(private readonly ctx: Context, rows: readonly Entity<"task">[] | null) {
     this.availableRows = rows !== null;
     if (rows === null) return;
+    // Conflicting duplicate rows never decide progress by input order.
+    const states = new Map<string, Entity<"task">>();
+    const conflicts = new Set<string>();
+    const executions = new Set((visibleRowsOrNull(ctx, "execution") ?? []).map(e=>taskKey(e.productId,e.id)));
     for (const row of ctx.snapshot.rows) {
-      if (row.gaps.includes("TASK_PROGRESS_PARTIAL"))
-        this.partialProducts.add(row.productId);
+      if (row.gaps.includes("TASK_PROGRESS_PARTIAL")) this.partialProducts.add(row.productId);
+      if (row.kind !== "task") continue;
+      const key = taskKey(row.productId, row.id);
+      const previous = states.get(key);
+      if (!previous) states.set(key, row);
+      else if (previous.storyId !== row.storyId || previous.executionId !== row.executionId ||
+          previous.parentId !== row.parentId || !!previous.isParent !== !!row.isParent ||
+          previous.assignedTo !== row.assignedTo || previous.finishedBy !== row.finishedBy ||
+          previous.mode !== row.mode || JSON.stringify(previous.team) !== JSON.stringify(row.team) ||
+          norm(previous.status) !== norm(row.status) ||
+          norm(previous.closedReason ?? "") !== norm(row.closedReason ?? "")) conflicts.add(key);
     }
-
-    // One entry per product+task id; duplicate snapshot rows never double count.
-    const unique = new Map<string, Entity<"task">>();
+    const seen = new Set<string>();
     for (const task of rows) {
       const key = taskKey(task.productId, task.id);
-      if (!unique.has(key)) unique.set(key, task);
-    }
-    const values = [...unique.values()];
-    const parentKeys = new Set<string>();
-    for (const task of values) {
-      if (task.parentId !== null) parentKeys.add(taskKey(task.productId, task.parentId));
-    }
-    for (const task of values) {
-      const key = taskKey(task.productId, task.id);
-      if (task.isParent === true || parentKeys.has(key)) continue;
+      if (conflicts.has(key)) {
+        this.partialProducts.add(task.productId);
+        continue;
+      }
+      if (task.isParent || seen.has(key)) continue;
+      seen.add(key);
       const entry: LeafEntry = { key, productId: task.productId, task, state: classifyTask(task) };
+      if (entry.state.kind !== "cancelled" && !executions.has(taskKey(task.productId,task.executionId))) {
+        entry.state.gaps.push("TASK_PROGRESS_PARTIAL");
+        for (const account of taskCandidateAccounts(task))
+          this.memberCounts(task.productId,account).gaps.add("TASK_PROGRESS_PARTIAL");
+      }
       if (task.storyId !== null) pushBucket(this.byStory, taskKey(task.productId, task.storyId), entry);
       pushBucket(this.byExecution, taskKey(task.productId, task.executionId), entry);
       this.indexMember(entry);

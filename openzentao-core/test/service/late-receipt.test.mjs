@@ -120,6 +120,8 @@ test("设计内容变更后，旧版本的评审不能用于移交",async t=>{
   rows.find(r=>r.id===203).storyVersion=2;
   assert.equal((await preview(handoff)).error?.code,"REVIEW_UNVERIFIED");
   rows.find(r=>r.id===104).review={version:2,result:"pass",actionId:2};
+  assert.equal((await preview(handoff)).error?.code,"REVIEW_NOT_COMPLETED");
+  rows.find(r=>r.id===203).reviewActionId=2;
   assert.equal((await preview(handoff)).ok,true);
 });
 test("隐藏执行、单向关联、无版本或仅关闭的评审均不能移交",async t=>{

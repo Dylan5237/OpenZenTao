@@ -20,7 +20,20 @@ class Visibility {
   private accountsCache: Set<string> | null | undefined = undefined;
 
   private byProduct?:Map<number,Set<number>>;
+  private partialStories?:Set<string>;
   constructor(private readonly ctx: Context) {}
+
+  planHasHiddenExecution(plan: Entity<"plan">): boolean {
+    if (!this.partialStories) {
+      this.partialStories = new Set();
+      for (const story of this.rows("story") ?? []) {
+        if (story.gaps.includes("EXECUTION_IDS_HIDDEN") || hasHiddenId(story.executionIds, this.executionIds(story.productId)))
+          this.partialStories.add(story.productId + ":" + story.id);
+      }
+    }
+    const partial = this.partialStories;
+    return plan.storyIds.some(id => partial.has(plan.productId + ":" + id));
+  }
 
   executionIds(product:number):Set<number> {
     if(!this.byProduct) {
@@ -162,6 +175,7 @@ function formatStory(row: Entity<"story">, vi: Visibility, progress: ProgressRes
   if (row.category === "unknown") addUnique(gaps, "CATEGORY_UNKNOWN");
   const planIds = maskList(row.planIds, vi.ids("plan"), "PLAN_IDS_HIDDEN", gaps);
   const executionIds = maskList(row.executionIds, vi.executionIds(row.productId), "EXECUTION_IDS_HIDDEN", gaps);
+  if (gaps.includes("EXECUTION_IDS_HIDDEN")) addUnique(gaps, "TASK_PROGRESS_PARTIAL");
   const relatedIds = maskList(row.relatedIds, vi.ids("story"), "RELATED_IDS_HIDDEN", gaps);
   return {
     kind: row.kind,
@@ -261,6 +275,7 @@ function formatPlan(row: Entity<"plan">, vi: Visibility, progress: ProgressIndex
   if (counts.leafTaskCount !== null && (hasHiddenId(row.storyIds, visibleStories) || gaps.includes("STORY_UNVERIFIED"))) {
     addUnique(gaps, "TASK_PROGRESS_PARTIAL");
   }
+  if (vi.planHasHiddenExecution(row)) addUnique(gaps, "TASK_PROGRESS_PARTIAL");
   return {
     kind: row.kind,
     id: row.id,

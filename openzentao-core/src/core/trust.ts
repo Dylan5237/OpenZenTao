@@ -59,11 +59,16 @@ export class Authority {
     if(snapshot.account!==p.account || !snapshot.revision || !snapshot.visibility) changed();
     return {snapshot,principal:p,asOfDay:today(this.time())};
   }
-  async recheck({principal:p,snapshot:s}:Context,continuation=false):Promise<void> {
+  async checkIdentity(p:Principal) {
     this.assertCurrent(p);
     const v=await this.gateway.check(p);
     this.assertCurrent(p);
-    if(v.account!==p.account || v.revision!==s.revision) changed();
+    if(v.account!==p.account || !v.revision || !v.visibility) changed();
+    return v;
+  }
+  async recheck({principal:p,snapshot:s}:Context,continuation=false):Promise<void> {
+    const v=await this.checkIdentity(p);
+    if(v.revision!==s.revision) changed();
     if(v.visibility!==s.visibility) {
       if(continuation || p.purpose==="collector" || p.purpose==="recipient")
         throw new BztError("RESULT_CHANGED","采集期间对象变化，等待重新核实");

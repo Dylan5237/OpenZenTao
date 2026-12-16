@@ -94,49 +94,56 @@ export class Application {
       const now=this.auth.time();
       for(const [key,value] of this.pages)if(value.until<=now)this.pages.delete(key);
       cursor="pageStamp" in input?input.pageStamp:undefined;
-      const reuse=cursor?this.pages.get(cursor):undefined;
-      const ctx:Context=reuse && reuse.session===p.sessionId && reuse.day===today(now)
-        ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
       let output:Output;
-      switch(method) {
-        case "whoami":output={data:{account:actor,expiresAt:p.expiresAt,mode:this.auth.gateway.mode}};break;
-        case "capabilities":output={data:{version,mode:this.auth.gateway.mode,
-          channel:this.channel?.status()??"disabled",tools:tools.map(({name,access})=>{
-            const kind=readKinds[name as Method];
-            const blocked=kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
-              ? !this.channel || this.channel.status()==="disabled"
-              : name==="my_work" && !canRead(ctx,"task") && !canRead(ctx,"story") && !canRead(ctx,"bug");
-            return {name,access:blocked?"restricted":access};
-          }),
-          actions:actions.map(kind=>({kind,access:!this.auth.gateway.verified.includes(kind)?"unsupported":
-            canAct(ctx,kind)?"confirmation_required":"restricted"})),
-          unsupported,confirmation:"独立个人签名，最长 5 分钟，执行前复核对象和授权"}};break;
-        case "preview_operation":output=await this.operations.preview(ctx,input as Input<"preview_operation">);break;
-        case "confirm_operation":{
-          const args=input as Input<"confirm_operation">;
-          opId=args.opId;
-          output=await this.operations.confirm(ctx,binding,args);break;
-        }
-        case "get_operation":output=await this.operations.get(ctx,(input as Input<"get_operation">).opId);break;
-        case "list_notifications":
-          output=this.channel?await this.channel.list(ctx,input as Input<"list_notifications">):
-            {data:{items:[],page:1,limit:50,total:0,hasMore:false},gaps:["CHANNEL_DISABLED"]};break;
-        case "open_link":
-          if(!this.channel)throw new BztError("CHANNEL_DISABLED","未启用企微渠道",409);
-          output=await this.channel.open(ctx,(input as Input<"open_link">).ref);break;
-        default:{
-          output=query(ctx,method,input);
-          if(method!=="get_detail"){
-            const {page,limit,pageStamp,...where}=input as Input<"query_stories">;
-            const stamp=digest([p.sessionId,ctx.asOfDay,ctx.snapshot.revision,ctx.snapshot.visibility,method,limit??50,where,
-              ctx.snapshot.rows.map(r=>r.revision)]);
-            if(pageStamp && pageStamp!==stamp)
-              throw new BztError("RESULT_CHANGED","数据或权限已变化，请从第一页重查");
-            output.data={...output.data as object,pageStamp:stamp};
+      let pageContext:Context|undefined;
+      if (method === "whoami") {
+        // The native identity projection already proves the account. No business rows are returned.
+        await this.auth.checkIdentity(p);
+        output={data:{account:actor,expiresAt:p.expiresAt,mode:this.auth.gateway.mode}};
+      } else {
+        const reuse=cursor?this.pages.get(cursor):undefined;
+        const ctx:Context=reuse && reuse.session===p.sessionId && reuse.day===today(now)
+          ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
+        switch(method) {
+          case "capabilities":output={data:{version,mode:this.auth.gateway.mode,
+            channel:this.channel?.status()??"disabled",tools:tools.map(({name,access})=>{
+              const kind=readKinds[name as Method];
+              const blocked=kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
+                ? !this.channel || this.channel.status()==="disabled"
+                : name==="my_work" && !canRead(ctx,"task") && !canRead(ctx,"story") && !canRead(ctx,"bug");
+              return {name,access:blocked?"restricted":access};
+            }),
+            actions:actions.map(kind=>({kind,access:!this.auth.gateway.verified.includes(kind)?"unsupported":
+              canAct(ctx,kind)?"confirmation_required":"restricted"})),
+            unsupported,confirmation:"独立个人签名，最长 5 分钟，执行前复核对象和授权"}};break;
+          case "preview_operation":output=await this.operations.preview(ctx,input as Input<"preview_operation">);break;
+          case "confirm_operation":{
+            const args=input as Input<"confirm_operation">;
+            opId=args.opId;
+            output=await this.operations.confirm(ctx,binding,args);break;
+          }
+          case "get_operation":output=await this.operations.get(ctx,(input as Input<"get_operation">).opId);break;
+          case "list_notifications":
+            output=this.channel?await this.channel.list(ctx,input as Input<"list_notifications">):
+              {data:{items:[],page:1,limit:50,total:0,hasMore:false},gaps:["CHANNEL_DISABLED"]};break;
+          case "open_link":
+            if(!this.channel)throw new BztError("CHANNEL_DISABLED","未启用企微渠道",409);
+            output=await this.channel.open(ctx,(input as Input<"open_link">).ref);break;
+          default:{
+            output=query(ctx,method,input);
+            if(method!=="get_detail"){
+              const {page,limit,pageStamp,...where}=input as Input<"query_stories">;
+              const stamp=digest([p.sessionId,ctx.asOfDay,ctx.snapshot.revision,ctx.snapshot.visibility,method,limit??50,where,
+                ctx.snapshot.rows.map(r=>r.revision)]);
+              if(pageStamp && pageStamp!==stamp)
+                throw new BztError("RESULT_CHANGED","数据或权限已变化，请从第一页重查");
+              output.data={...output.data as object,pageStamp:stamp};
+              pageContext=ctx;
+            }
           }
         }
+        if(!["preview_operation","confirm_operation","get_operation"].includes(method))await this.auth.recheck(ctx,!!cursor);
       }
-      if(!["preview_operation","confirm_operation","get_operation"].includes(method))await this.auth.recheck(ctx,!!cursor);
       this.auth.assertCurrent(p);
       output.assertDelivery?.();
       if(!resultSchemas[method].safeParse(output.data).success)
@@ -144,11 +151,11 @@ export class Application {
       opId=output.opId??opId;
       const gaps=[...new Set(output.gaps??[])];
       this.store.audit(this.auth.time(),actor,method,opId,gaps.length?"partial":"ok");
-      if(output.data && typeof output.data==="object" && "pageStamp" in output.data && typeof output.data.pageStamp==="string") {
+      if(pageContext && output.data && typeof output.data==="object" && "pageStamp" in output.data && typeof output.data.pageStamp==="string") {
         const stamp=output.data.pageStamp;
         if("hasMore" in output.data && output.data.hasMore && !this.pages.has(stamp)) {
           if(this.pages.size>=4)this.pages.delete(this.pages.keys().next().value!);
-          this.pages.set(stamp,{snapshot:ctx.snapshot,session:p.sessionId,day:ctx.asOfDay!,until:Math.min(p.expiresAt,now+60000)});
+          this.pages.set(stamp,{snapshot:pageContext.snapshot,session:p.sessionId,day:pageContext.asOfDay!,until:Math.min(p.expiresAt,now+60000)});
         } else if(!("hasMore" in output.data && output.data.hasMore))this.pages.delete(stamp);
       }
       return {status:200,body:{ok:true,opId,untrusted:true,completeness:gaps.length?"partial":"complete",gaps,data:output.data}};

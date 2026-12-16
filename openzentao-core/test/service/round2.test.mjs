@@ -133,6 +133,7 @@ test("评审任务完成、标题改成评审、退回和旧版本不能单独�
     assert.equal((await preview(handoff)).error?.code,"REVIEW_UNVERIFIED");
   }
   story.review=granted;
+  task.reviewActionId=granted.actionId;
   task.type="design"; task.title="【评审】仅改名";
   assert.equal((await preview(handoff)).ok,false);
   task.type="review";task.title="核验记录";
@@ -141,6 +142,7 @@ test("评审任务完成、标题改成评审、退回和旧版本不能单独�
   story.review={...granted,result:"reject"};
   assert.equal((await confirm(valid)).error?.code,"REVIEW_UNVERIFIED");
   story.review={...granted,actionId:9};
+  task.reviewActionId=9;
   assert.equal((await confirm(valid)).error?.code,"PLAN_STALE");
 });
 test("改期必须披露原因，备注失败和未知独立保留，重放不重发",async t=>{
@@ -163,5 +165,96 @@ test("改期必须披露原因，备注失败和未知独立保留，重放不�
     assert.equal((await get(p)).data.steps[0].commentStatus,status);
     await confirm(p);
     assert.equal(calls,1);assert.equal(d.gateway.calls,1);
+  }
+});
+
+test("查重超过十项时可按其余编号下钻，换号或改动末项标题需重新预览", async t => {
+  const {rows, preview, confirm, d, call} = setup(t);
+  const story = rows.find(r => r.id === 101);
+  const candidate = {...submit, title: "测试查重边界"};
+  for (let i = 0; i < 11; i++) rows.push({...story, title: candidate.title + i, id: 700 + i});
+  const p = await preview(candidate);
+  const last = rows.at(-1);
+  last.id = 811;
+  assert.equal((await confirm(p)).error?.code, "PLAN_STALE");
+  const another = await preview(candidate);
+  const check = another.data.targets[0].before.duplicateCheck;
+  assert.equal(check.total, 11);
+  assert.equal(check.matches.length, 10);
+  assert.deepEqual(check.moreIds, [811]);
+  const details = await call("query_stories", {productId: 1, ids: check.moreIds});
+  assert.equal(details.data.items[0].title, last.title);
+  last.title += "（重命名）";
+  assert.equal((await confirm(another)).error?.code, "PLAN_STALE");
+  assert.equal(d.gateway.calls, 0);
+});
+
+test("正式提需查重披露来源缺口，确认材料包含待提交正文与验收标准", async t => {
+  const {preview, confirm, d} = setup(t);
+  const read = d.gateway.read.bind(d.gateway);
+  d.gateway.read = async p => ({...await read(p), gaps: ["STORY_SCOPE_INCOMPLETE"]});
+  const content = {...submit, title:"范围测试新条目"};
+  const p = await preview(content);
+  assert.deepEqual(p.data.changes[0], content);
+  assert.notEqual((await preview({...content, verify:"另一标准"})).data.digest, p.data.digest);
+  assert.notEqual((await preview({...content, spec:"另一正文"})).data.digest, p.data.digest);
+  assert.equal(p.data.targets[0].before.duplicateCheck.total, 0);
+  assert.match(p.data.targets[0].warnings.join(" "), /STORY_SCOPE_INCOMPLETE/);
+  d.gateway.read = read;
+  assert.equal((await confirm(p)).error?.code, "PLAN_STALE");
+  assert.equal(d.gateway.calls, 0);
+});
+
+test("同版本的二次评审不能沿用上一轮的评审任务", async t => {
+  const {rows, preview, confirm, d} = setup(t);
+  const story = rows.find(r => r.id === 104), task = rows.find(r => r.id === 203);
+  const former = await preview(handoff);
+  assert.equal(former.ok, true);
+  story.review.actionId++;
+  assert.equal((await preview(handoff)).error?.code, "REVIEW_NOT_COMPLETED");
+  task.reviewActionId = story.review.actionId;
+  assert.equal((await confirm(former)).error?.code, "PLAN_STALE");
+  assert.equal((await preview(handoff)).ok, true);
+  delete task.reviewActionId;
+  assert.equal((await preview(handoff)).error?.code, "REVIEW_NOT_COMPLETED");
+  assert.equal(d.gateway.calls, 0);
+});
+
+test("受限列表不把已知存在子任务的旧父记录当作单人叶子，个人改期与模板均拒绝", async t => {
+  const {rows, call, d, preview} = setup(t);
+  const row = rows.find(r => r.id === 201);
+  delete row.isParent;
+  rows.push({...row, id: 270, title:"另一项", assignedTo:"bob", openedBy:"bob", parentId:201});
+  const grant = d.config.users[0].grants[0];
+  const restricted = {...grant, reads:["task"], mineOnly:true};
+  grant.reads = grant.reads.filter(kind => kind !== "task");
+  d.config.users[0].grants.push(restricted);
+  const detail = await call("get_detail", {kind:"task", id:201});
+  assert.equal(detail.data.isParent, true);
+  assert.equal((await preview(move)).error?.code, "TASK_MULTI");
+  assert.equal((await preview({...create, templateTaskId:201})).error?.code, "TEMPLATE_INVALID");
+  assert.equal(d.gateway.calls, 0);
+});
+
+test("只核验本人身份时不读取全部业务行，仍核实原生身份、撤权和在途过期", async t => {
+  for (const state of ["ok", "changed", "expired", "revoked"]) {
+    const {d, call, advance} = setup(t);
+    const me = d.config.users[0];
+    const read = d.gateway.read.bind(d.gateway), check = d.gateway.check.bind(d.gateway);
+    let loads=0, checks=0;
+    d.gateway.read = async p => { loads++; return read(p); };
+    d.gateway.check = async p => {
+      checks++;
+      const identity = await check(p);
+      if (state === "changed") identity.account = "bob";
+      if (state === "expired") advance(me.expiresAt - Date.parse("2026-12-16T23:59:55+08:00") + 1);
+      if (state === "revoked") me.epoch++;
+      return identity;
+    };
+    const result = await call("whoami", {});
+    assert.equal(result.ok, state === "ok", state);
+    assert.equal(result.data?.account, state === "ok" ? "alice" : undefined);
+    assert.equal(loads, 0);
+    assert.equal(checks, 1);
   }
 });

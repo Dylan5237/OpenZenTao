@@ -538,3 +538,186 @@ test("详情与列表在成员、执行、需求、任务、计划、缺陷上�
   assert.deepEqual(mine.find((x) => x.kind === "task" && x.id === 1), taskItem);
   assert.deepEqual(mine.find((x) => x.kind === "bug" && x.id === 1), bugItem);
 });
+
+test("closed 单人任务缺少可用 finishedBy 时不归给 closed 哨兵，完成归属未知报缺口", () => {
+  const rows = base([
+    task(1, 1, { status: "closed", closedReason: "done", assignedTo: "closed", storyId: 1 }),
+    task(2, 1, { status: "closed", closedReason: "done", assignedTo: "closed", finishedBy: "bob", storyId: 2 }),
+    task(3, 1, { status: "done", assignedTo: "alice", storyId: 2 }),
+  ]);
+  const ctx = makeCtx({ rows, grants: [standardGrant(1)] });
+
+  const story1 = query(ctx, "query_stories", { productId: 1, ids: [1] }).data.items[0];
+  const story2 = query(ctx, "query_stories", { productId: 1, ids: [2] }).data.items[0];
+  assert.deepEqual(progressOf(story1), [1, 1, 0]);
+  assert.deepEqual(progressOf(story2), [2, 2, 0]);
+
+  const members = new Map(query(ctx, "query_members", { productId: 1 }).data.items.map((x) => [x.account, x]));
+  assert.deepEqual(progressOf(members.get("alice")), [1, 1, 0]);
+  assert.deepEqual(progressOf(members.get("bob")), [1, 1, 0]);
+  assert.deepEqual(progressOf(members.get("carol")), [0, 0, 0]);
+  assert.ok(members.get("alice").gaps.includes("TASK_COMPLETION_OWNER_UNKNOWN"));
+  assert.ok(members.get("bob").gaps.includes("TASK_COMPLETION_OWNER_UNKNOWN"));
+  assert.equal(JSON.stringify([...members.values()]).includes('"closed"'), false);
+
+  // 有可用 finishedBy 的 closed+done 仍可正常归属，不报完成归属未知
+  const known = makeCtx({
+    rows: base([
+      task(1, 1, { status: "closed", closedReason: "done", assignedTo: "closed", finishedBy: "bob" }),
+    ]),
+    grants: [standardGrant(1)],
+  });
+  const knownMembers = new Map(query(known, "query_members", { productId: 1 }).data.items.map((x) => [x.account, x]));
+  assert.deepEqual(progressOf(knownMembers.get("bob")), [1, 1, 0]);
+  assert.deepEqual(progressOf(knownMembers.get("alice")), [0, 0, 0]);
+  for (const item of knownMembers.values()) {
+    assert.equal(item.gaps.includes("TASK_COMPLETION_OWNER_UNKNOWN"), false);
+  }
+});
+
+test("closed 无原因时单人任务的 finishedBy 候选成员也见关闭原因未知缺口", () => {
+  const rows = base([
+    task(1, 1, { status: "closed", closedReason: null, assignedTo: "closed", finishedBy: "alice" }),
+    task(2, 1, { status: "closed", closedReason: "other", assignedTo: "bob", finishedBy: "carol", storyId: 2 }),
+  ]);
+  const ctx = makeCtx({ rows, grants: [standardGrant(1)] });
+
+  const members = new Map(query(ctx, "query_members", { productId: 1 }).data.items.map((x) => [x.account, x]));
+  assert.ok(members.get("alice").gaps.includes("TASK_CLOSE_REASON_UNKNOWN"));
+  assert.deepEqual(progressOf(members.get("alice")), [0, 0, 0]);
+  assert.ok(members.get("bob").gaps.includes("TASK_CLOSE_REASON_UNKNOWN"));
+  assert.ok(members.get("carol").gaps.includes("TASK_CLOSE_REASON_UNKNOWN"));
+  assert.equal(JSON.stringify([...members.values()]).includes('"closed"'), false);
+  for (const item of query(ctx, "query_stories", { productId: 1 }).data.items) {
+    assert.ok(item.gaps.includes("TASK_CLOSE_REASON_UNKNOWN"));
+  }
+});
+
+test("mineOnly 下未标 isParent 的父任务有已知不可见子任务时不计为叶子，不泄露子任务", () => {
+  const hiddenChildId = 98765;
+  const rows = base([
+    task(1, 1, { status: "doing", assignedTo: "alice", openedBy: "alice", storyId: 1, isParent: undefined }),
+    task(hiddenChildId, 1, {
+      title: "隐藏子任务", status: "wait", assignedTo: "bob", openedBy: "bob",
+      storyId: 1, parentId: 1,
+    }),
+  ]);
+  const ctx = makeCtx({
+    rows,
+    grants: [grant(1, ["member", "task", "story"], [], { mineOnly: true })],
+    account: "alice",
+  });
+
+  const story = query(ctx, "query_stories", { productId: 1, ids: [1] }).data.items[0];
+  assert.deepEqual(progressOf(story), [0, 0, 0]);
+  assert.ok(story.gaps.includes("TASK_PROGRESS_PARTIAL"));
+  const member = query(ctx, "query_members", { productId: 1 }).data.items[0];
+  assert.equal(member.account, "alice");
+  assert.deepEqual(progressOf(member), [0, 0, 0]);
+  assert.ok(member.gaps.includes("TASK_PROGRESS_PARTIAL"));
+  const text = JSON.stringify([story, member]);
+  assert.equal(text.includes(String(hiddenChildId)), false);
+  assert.equal(text.includes("隐藏子任务"), false);
+
+  const tasks = query(ctx, "query_tasks", { productId: 1 }).data.items;
+  assert.deepEqual(tasks.map((x) => x.id), [1]);
+});
+
+test("故事隐藏执行关联时补 TASK_PROGRESS_PARTIAL 并传递给关联计划", () => {
+  const hiddenExecutionId = 777;
+  const rows = base([
+    task(1, 1, { status: "done", closedReason: "done", storyId: 1 }),
+  ]);
+  const storyRow = rows.find((x) => x.kind === "story" && x.id === 1);
+  storyRow.executionIds = [10, hiddenExecutionId];
+  const ctx = makeCtx({ rows, grants: [standardGrant(1)] });
+
+  for (const item of [
+    query(ctx, "query_stories", { productId: 1, ids: [1] }).data.items[0],
+    query(ctx, "get_detail", { kind: "story", id: 1 }).data,
+    query(ctx, "my_work", { productId: 1, kind: "story" }).data.items.find((x) => x.id === 1),
+  ]) {
+    assert.ok(item.gaps.includes("EXECUTION_IDS_HIDDEN"));
+    assert.ok(item.gaps.includes("TASK_PROGRESS_PARTIAL"));
+    assert.equal(JSON.stringify(item).includes(String(hiddenExecutionId)), false);
+  }
+
+  const plan = query(ctx, "query_plans", { productId: 1, ids: [20] }).data.items[0];
+  const planDetail = query(ctx, "get_detail", { kind: "plan", id: 20 }).data;
+  for (const item of [plan, planDetail]) {
+    assert.ok(item.gaps.includes("TASK_PROGRESS_PARTIAL"));
+    assert.equal(JSON.stringify(item).includes(String(hiddenExecutionId)), false);
+  }
+
+  const clean = makeCtx({
+    rows: base([task(1, 1, { status: "done", closedReason: "done", storyId: 1 })]),
+    grants: [standardGrant(1)],
+  });
+  const cleanPlan = query(clean, "query_plans", { productId: 1, ids: [20] }).data.items[0];
+  assert.equal(cleanPlan.gaps.includes("TASK_PROGRESS_PARTIAL"), false);
+});
+
+test("同产品同编号任务状态或关闭原因互斥时排除统计并标部分，不依赖行顺序", () => {
+  const conflictRows = (reverse) => {
+    const first = task(1, 1, { status: "done", closedReason: "done", storyId: 1 });
+    const second = task(1, 1, { status: "wait", closedReason: null, storyId: 1 });
+    const closedDone = task(2, 1, { status: "closed", closedReason: "done", storyId: 2 });
+    const closedCancel = task(2, 1, { status: "closed", closedReason: "cancel", storyId: 2 });
+    const pairA = reverse ? [second, first] : [first, second];
+    const pairB = reverse ? [closedCancel, closedDone] : [closedDone, closedCancel];
+    return base([...pairA, ...pairB]);
+  };
+
+  for (const reverse of [false, true]) {
+    const ctx = makeCtx({ rows: conflictRows(reverse), grants: [standardGrant(1)] });
+    const story1 = query(ctx, "query_stories", { productId: 1, ids: [1] }).data.items[0];
+    const story2 = query(ctx, "query_stories", { productId: 1, ids: [2] }).data.items[0];
+    assert.deepEqual(progressOf(story1), [0, 0, 0]);
+    assert.deepEqual(progressOf(story2), [0, 0, 0]);
+    assert.ok(story1.gaps.includes("TASK_PROGRESS_PARTIAL"));
+    assert.ok(story2.gaps.includes("TASK_PROGRESS_PARTIAL"));
+
+    const plan = query(ctx, "query_plans", { productId: 1, ids: [20] }).data.items[0];
+    const exec = query(ctx, "query_executions", { productId: 1, ids: [10] }).data.items[0];
+    const alice = query(ctx, "query_members", { productId: 1 }).data.items.find((x) => x.account === "alice");
+    for (const item of [plan, exec, alice]) {
+      assert.deepEqual(progressOf(item), [0, 0, 0]);
+      assert.ok(item.gaps.includes("TASK_PROGRESS_PARTIAL"));
+    }
+  }
+
+  // 完全相同重复行仍按产品+编号去重，不标部分
+  const same = makeCtx({
+    rows: base([
+      task(1, 1, { status: "done", closedReason: "done" }),
+      task(1, 1, { status: "done", closedReason: "done" }),
+    ]),
+    grants: [standardGrant(1)],
+  });
+  const story = query(same, "query_stories", { productId: 1, ids: [1] }).data.items[0];
+  assert.deepEqual(progressOf(story), [1, 1, 0]);
+  assert.equal(story.gaps.includes("TASK_PROGRESS_PARTIAL"), false);
+});
+
+test("任务自身的执行缺失向需求和计划报告部分可见，同号同状态却归属冲突时不任选一行", () => {
+  const queries = ["query_stories","query_plans","query_members"];
+  const missing = makeCtx({rows:base([task(9,1,{status:"done",executionId:777})]),grants:[standardGrant(1)]});
+  for (const name of queries) {
+    const records = query(missing,name,{productId:1}).data.items;
+    assert.ok(records[0].gaps.includes("TASK_PROGRESS_PARTIAL"), name);
+    assert.equal(JSON.stringify(records).includes("777"),false);
+  }
+  for (const patch of [{storyId:2},{executionId:777},{parentId:8},{finishedBy:"bob"}]) {
+    const pair = [task(15,1,{status:"done"}),task(15,1,{status:"done",...patch})];
+    for (const order of [pair, [...pair].reverse()]) {
+      const ctx = makeCtx({rows:base(order),grants:[standardGrant(1)]});
+      for (const name of queries) {
+        const records = query(ctx,name,{productId:1}).data.items;
+        for (const item of records) {
+          assert.deepEqual(progressOf(item), [0,0,0]);
+          assert.ok(item.gaps.includes("TASK_PROGRESS_PARTIAL"));
+        }
+      }
+    }
+  }
+});
