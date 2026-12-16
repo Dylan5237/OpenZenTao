@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 // Exclusive to this repository's disposable Docker lab. Never accepts a URL or external credentials.
 import { once } from "node:events";
 import { mkdtempSync,readFileSync,writeFileSync } from "node:fs";
@@ -19,6 +20,12 @@ export async function startLab(simulate=false) {
     const config=read("server");change(config.users);
     writeFileSync(file("server"),JSON.stringify(config),{mode:0o600});
   };
+  const configure=change=>{
+    if(!simulate)throw Error("Configure only the isolated simulated channel");
+    const settings=read("wecom");change(settings);
+    assert.equal(settings.channel,"simulated");
+    writeFileSync(file("wecom"),JSON.stringify(settings),{mode:0o600});
+  };
   const {app,gateway,channel,store}=openService(dir);
   const server=createHttpServer(app.invoke);
   server.listen(0,"127.0.0.1");
@@ -37,5 +44,5 @@ export async function startLab(simulate=false) {
     const closed=once(server,"close");
     server.close();server.closeIdleConnections();await closed;app.close();
   };
-  return {lab,dir,url,env,invoke,proof,alter,stop,gateway,channel,store};
+  return {lab,dir,url,env,invoke,proof,alter,configure,stop,gateway,channel,store};
 }

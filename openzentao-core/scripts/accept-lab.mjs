@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { today } from "../dist/core/clock.js";
 import { startLab } from "./lab-service.mjs";
+import { verifyReason } from "../ops/lab/round2-fixtures.mjs";
 
 if(process.argv.length!==2)throw Error("No arguments allowed");
 const scenario=JSON.parse(execFileSync(process.execPath,["ops/lab/fixtures.mjs","scenario"],{encoding:"utf8",windowsHide:true}));
-const {lab,env,invoke,proof,alter,stop,channel,dir,store,gateway}=await startLab(true);
+const {lab,env,invoke,proof,alter,configure,stop,channel,dir,store,gateway}=await startLab(true);
 const {productId,privateProductId,storyId,closedStoryId,requirementId,unlinkedStoryId,executionId,taskId}=lab.ids;
 const {featureStoryIds:[feature,second],designStoryId:design,releasedBugId,unreleasedFixedBugId}=scenario.ids;
 const sample=randomUUID().slice(0,10);
@@ -67,6 +68,11 @@ async function mcp(name,input){
   assert.ok(r?.ok,name+" MCP failed");return r;
 }
 async function run(){
+  configure(s=>{
+    s.schedule={defaults:{quiet:null,alertSoon:true}};
+    for(const r of s.recipients)r.events=["task_due","task_rescheduled","design_handoff","manager_rescheduled","bug_release_check"];
+  });
+  assert.equal((await channel.tick()).sent,0,"activation does not replay historical changes");
   const alice=await valid("whoami");
   assert.equal(alice.data.mode,"zentao-22.6");
   const bob=await valid("capabilities",{},"bob");
@@ -137,11 +143,16 @@ async function run(){
   assert.equal((await valid("query_tasks",{keyword:sample})).data.total,1);
   await no("query_stories",{...input,page:2,pageStamp:q.data.pageStamp},"alice","RESULT_CHANGED");
   // Preview from a terminal, approve with an isolated private key, then obtain the receipt over MCP.
-  const move={kind:"task.reschedule",taskId:created,deadline:day(2)};
+  const move={kind:"task.reschedule",reason:"合成排期依赖",taskId:created,deadline:day(2)};
   const planned=await cli("preview_operation",request([move]));
   const moved=await valid("confirm_operation",proof(planned));
   assert.equal(moved.data.status,"confirmed");
   evidence.actions.push({steps:moved.data.steps,status:moved.data.status});
+  const step=moved.data.steps[0];
+  assert.ok(step.actionId,"no reliable native deadline action attribution");
+  assert.equal(step.commentStatus,"accepted");
+  assert.ok(verifyReason(created,step.actionId,move.reason));
+  check("native deadline and separate actor comment action linked by exact deadline action ID");
   assert.deepEqual((await mcp("get_operation",{opId:planned.opId})).data.steps,moved.data.steps);
   assert.equal((await detail("task",created)).deadline,move.deadline);
   check("native create, repeated click, readback, reschedule and cross-client receipt");
@@ -159,7 +170,7 @@ async function run(){
   // owner's right to reschedule this task. No second dispatch is allowed.
   const partial=await valid("preview_operation",request([
     {kind:"task.assign",taskId:copy,assignedTo:"bob"},
-    {kind:"task.reschedule",taskId:copy,deadline:day(5)}
+    {kind:"task.reschedule",reason:"合成排期依赖",taskId:copy,deadline:day(5)}
   ]));
   const signedPartial=proof(partial);
   const write=gateway.write.bind(gateway);
@@ -188,9 +199,9 @@ async function run(){
   const next=owner==="alice"?"bob":"alice";
   if((await detail("story",feature)).assignedTo!==next)
     await commit([{kind:"story.assign",storyId:feature,assignedTo:next}]);
-  await commit([{kind:"story.handoff",storyId:design,featureId:feature,assignedTo:next}]);
-  assert.equal((await detail("story",design)).assignedTo,next);
-  check("personal native story draft, change, assign and reviewed design handoff");
+  await no("preview_operation",request([{kind:"story.handoff",storyId:design,featureId:feature,assignedTo:next}]),"alice","UNSUPPORTED");
+  assert.equal((await detail("story",design)).assignedTo,owner);
+  check("personal native story draft, change and assign; finished design task with title hint cannot authorize handoff");
   for(const [id,expected] of [[releasedBugId,true],[unreleasedFixedBugId,false]]){
     const bug=await detail("bug",id);
     assert.equal(bug.officiallyReleased,expected);
@@ -214,9 +225,13 @@ async function run(){
   assert.match(notice.receipt.receiptId,/^sim-card-[a-f0-9]{64}$/);
   assert.ok(messages.some(m=>m.event==="task_due"&&m.objectId===created && m.deadline===move.deadline));
   assert.ok(messages.filter(m=>m.kind!=="task").every(m=>m.deadline===null));
-  assert.ok(messages.some(m=>m.event==="bug_release_check"&&m.objectId===releasedBugId));
-  assert.ok(messages.some(m=>m.event==="bug_release_check"&&m.objectId===unreleasedFixedBugId));
-  assert.ok((await list(next)).some(m=>m.event==="design_handoff"&&m.objectId===design));
+  assert.ok(!messages.some(m=>m.event==="bug_release_check"));
+  const managed=await list("bob");
+  const route=managed.filter(m=>m.event==="manager_rescheduled" && m.actionId===step.actionId);
+  assert.equal(route.length,1);
+  assert.equal(route[0].reason,move.reason);
+  assert.equal(route[0].direction,"earlier");
+  assert.ok(!managed.some(m=>m.event==="design_handoff"&&m.objectId===design));
   const link={ref:notice.ref};
   assert.equal((await valid("open_link",link)).data.deadline,move.deadline);
   assert.equal((await valid("open_link",link)).data.id,created);
@@ -225,9 +240,9 @@ async function run(){
   assert.equal(replay.sent,0);
   alter(users=>{users.find(u=>u.purpose==="recipient"&&u.account==="alice").grants=[]});
   await no("open_link",link);
-  evidence.channelEvidence={events:[...new Set(messages.map(m=>m.event).concat("design_handoff"))].sort(),card:"offline-textcard",accepted:first.accepted,replayed:replay.sent,delivered:"unverified"};
+  evidence.channelEvidence={events:[...new Set([...messages,...managed].map(m=>m.event))].sort(),card:"offline-textcard",accepted:first.accepted,replayed:replay.sent,delivered:"unverified"};
   evidence.audit=store.db.prepare("SELECT COUNT(*) entries FROM audit").get().entries;
-  check("simulated due, reschedule, handoff, release evidence, reopen, replay and recipient revocation");
+  check("simulated due, self receipt, manager route, historical bug exclusion, no unverified handoff, reopen, replay and revocation");
 }
 try {
   await run();evidence.ok=true;

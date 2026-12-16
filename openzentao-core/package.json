@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test --test-concurrency=1 \"test/**/*.test.mjs\"",
     "coverage": "npm run build && node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=\"dist/**/*.js\" --test-coverage-lines=80 \"test/**/*.test.mjs\"",
-    "test:lab": "npm run build && node scripts/accept-enrollment.mjs && node scripts/accept-lab.mjs",
+    "test:lab": "npm run build && node scripts/accept-enrollment.mjs && node scripts/accept-lab.mjs && node scripts/accept-notifications.mjs",
     "bench:lab": "npm run build && node scripts/benchmark-lab.mjs",
     "access": "npm run build && node scripts/make-access.mjs",
     "bundle": "npm run build && node ops/package/build.mjs",
