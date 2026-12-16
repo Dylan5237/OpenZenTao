@@ -158,6 +158,8 @@ function collectCore(root) {
   add("README.md");
   add("docs/OPERATIONS.md");
   add("docs/CAPABILITIES.md");
+  add("docs/NOTIFICATIONS.md");
+  add("docs/rules.md");
   add("docs/REUSE.md");
 
   const customDir = join(root, "ops", "zentao", "custom");
@@ -223,6 +225,8 @@ async function collectAccess(root, out) {
     "tools.json",
     "examples.json",
     "unsupported.json",
+    "scripts/approve.mjs",
+    "dist/core/signature.js",
     "dist/adapters/cli.js",
     "dist/adapters/mcp.js",
     "developer/AI_QUICKSTART.md",

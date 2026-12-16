@@ -196,6 +196,7 @@
                 <th>状态</th>
                 <th>当前环节</th>
                 <th>责任人</th>
+                <th>有效叶子进度</th>
                 <th>证据缺口</th>
               </tr>
             </thead>
@@ -214,7 +215,7 @@
           </label>
           <button id="openManualRefBtn" type="button" class="secondary">鉴权打开</button>
         </div>
-        <p class="muted-note">每次打开都核对本人当前权限。模拟渠道受理不代表真实送达。</p>
+        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；当前仅支持本地模拟通道，真实发布反馈停发，渠道受理回执不代表真人收到或验收。</p>
 
         <div id="notificationsStatus" class="status">未拉取通知。</div>
         <div id="notificationsAlert" class="alert" hidden>
@@ -227,6 +228,7 @@
               <tr>
                 <th>对象</th>
                 <th>事件与标题</th>
+                <th>结构化信息</th>
                 <th>状态 / 回执</th>
                 <th>操作</th>
               </tr>

@@ -1,4 +1,8 @@
-import { createWorkbenchController } from "./controller.mjs";
+import {
+  createWorkbenchController,
+  formatNotificationMeta,
+  summarizeLeafProgress,
+} from "./controller.mjs";
 
 const csrfMeta = document.querySelector('meta[name="ozt-csrf"]');
 const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") || "" : "";
@@ -228,6 +232,10 @@ function renderStories(state) {
     tr.appendChild(makeTextCell(row.status, "待核实"));
     tr.appendChild(makeTextCell(row.stage, "待核实"));
     tr.appendChild(makeTextCell(row.assignedTo, "待核实"));
+    const progressLabel = row.leafProgress?.label ?? summarizeLeafProgress(row, s.gaps).label;
+    const progressTd = makeTextCell(progressLabel, "待核实");
+    progressTd.title = `leaf=${row.leafTaskCount ?? "null"} / done=${row.doneLeafTaskCount ?? "null"} / open=${row.openLeafTaskCount ?? "null"}`;
+    tr.appendChild(progressTd);
     tr.appendChild(makeTextCell(row.gaps.length > 0 ? row.gaps.join(", ") : "无"));
     storiesTbodyEl.appendChild(tr);
   }
@@ -261,13 +269,24 @@ function renderNotifications(state) {
   notificationsTbodyEl.replaceChildren();
   for (const item of n.items) {
     const tr = document.createElement("tr");
-    const objLabel = item.kind && item.objectId ? `${item.kind}#${item.objectId}` : item.id ?? "-";
+    const objLabel =
+      item.kind === "digest"
+        ? "任务摘要 (digest)"
+        : item.kind && item.objectId !== null
+          ? `${item.kind}#${item.objectId}`
+          : item.id ?? "-";
     tr.appendChild(makeTextCell(objLabel, "-"));
 
-    const titleText = item.event ? `[${item.event}] ${item.title ?? ""}` : item.title ?? "";
+    const eventTag = item.eventLabel || item.event || "";
+    const titleText = eventTag ? `[${eventTag}] ${item.title ?? ""}` : item.title ?? "";
     const titleTd = makeTextCell(titleText.trim(), "（无标题）");
     titleTd.className = "title-col";
+    if (item.event) {
+      titleTd.title = `event=${item.event}`;
+    }
     tr.appendChild(titleTd);
+
+    tr.appendChild(makeTextCell(formatNotificationMeta(item), "-"));
 
     const receiptLabel = item.receipt?.status ? ` / 回执:${item.receipt.status}` : "";
     tr.appendChild(makeTextCell(`${item.status ?? "待核实"}${receiptLabel}`, "待核实"));
@@ -324,25 +343,56 @@ function renderOpenLink(state) {
 
     openLinkDetailEl.hidden = false;
     openLinkDetailGridEl.replaceChildren();
-    appendDetailField(openLinkDetailGridEl, "对象类型 / ID", `${d.kind ?? "unknown"} #${d.id ?? "-"}`);
-    appendDetailField(openLinkDetailGridEl, "产品 ID", d.productId);
-    appendDetailField(openLinkDetailGridEl, "标题 (untrusted)", d.title, "（空）");
-    appendDetailField(openLinkDetailGridEl, "状态", d.status);
-    if ("stage" in d || d.kind === "story") {
-      appendDetailField(openLinkDetailGridEl, "原生环节 (stage)", d.stage, "待核实");
+    if (d.kind === "digest") {
+      appendDetailField(openLinkDetailGridEl, "对象类型", "个人任务摘要 (digest)");
+      appendDetailField(openLinkDetailGridEl, "统计日期 (day)", d.day);
+      appendDetailField(openLinkDetailGridEl, "已逾期 (overdue)", d.overdue);
+      appendDetailField(openLinkDetailGridEl, "今日到期 (today)", d.today);
+      appendDetailField(openLinkDetailGridEl, "即将到期 (soon)", d.soon);
+      appendDetailField(openLinkDetailGridEl, "证据缺口", o.gaps.length > 0 ? o.gaps.join(", ") : "无");
+      appendDetailField(openLinkDetailGridEl, "opId / 完整性", `${o.opId ?? "-"} (${o.completeness ?? "-"})`);
+    } else {
+      appendDetailField(openLinkDetailGridEl, "对象类型 / ID", `${d.kind ?? "unknown"} #${d.id ?? "-"}`);
+      appendDetailField(openLinkDetailGridEl, "产品 ID", d.productId);
+      appendDetailField(openLinkDetailGridEl, "标题 (untrusted)", d.title, "（空）");
+      appendDetailField(openLinkDetailGridEl, "状态", d.status);
+      if ("stage" in d || d.kind === "story") {
+        appendDetailField(openLinkDetailGridEl, "原生环节 (stage)", d.stage, "待核实");
+      }
+      if ("openedBy" in d) {
+        appendDetailField(openLinkDetailGridEl, d.kind === "bug" ? "录入人 (openedBy)" : "提出人 (openedBy)", d.openedBy, "待核实");
+      }
+      if ("assignedTo" in d) {
+        appendDetailField(openLinkDetailGridEl, "责任人 (assignedTo)", d.assignedTo, "待核实");
+      }
+      if (
+        d.kind === "story" ||
+        Object.hasOwn(d, "leafTaskCount") ||
+        Object.hasOwn(d, "doneLeafTaskCount") ||
+        Object.hasOwn(d, "openLeafTaskCount")
+      ) {
+        appendDetailField(openLinkDetailGridEl, "有效叶子进度", summarizeLeafProgress(d, o.gaps).label, "待核实");
+      }
+      if (d.kind === "task") {
+        appendDetailField(openLinkDetailGridEl, "截止日期 (deadline)", d.deadline, "未设置");
+        if (Array.isArray(d.responsibleAccounts)) {
+          appendDetailField(
+            openLinkDetailGridEl,
+            "当前实际责任人",
+            d.responsibleAccounts.length > 0 ? d.responsibleAccounts.join(", ") : "无",
+          );
+        }
+      }
+      if (d.kind === "bug") {
+        appendDetailField(openLinkDetailGridEl, "解决结果", d.resolved ? d.resolution : "尚未解决", "待核实");
+        appendDetailField(openLinkDetailGridEl, "解决人", d.resolvedBy, "待核实");
+        appendDetailField(openLinkDetailGridEl, "修复构建", d.resolvedBuildId, "待核实");
+        appendDetailField(openLinkDetailGridEl, "正式发布证据", d.officiallyReleased === true ? "已核实" : "未核实");
+        appendDetailField(openLinkDetailGridEl, "反馈人验收", "未核实");
+      }
+      appendDetailField(openLinkDetailGridEl, "证据缺口", o.gaps.length > 0 ? o.gaps.join(", ") : "无");
+      appendDetailField(openLinkDetailGridEl, "opId / 完整性", `${o.opId ?? "-"} (${o.completeness ?? "-"})`);
     }
-    if ("openedBy" in d) {
-      appendDetailField(openLinkDetailGridEl, "提出人 (openedBy)", d.openedBy, "待核实");
-    }
-    if ("assignedTo" in d) {
-      appendDetailField(openLinkDetailGridEl, "责任人 (assignedTo)", d.assignedTo, "待核实");
-    }
-    if (d.kind === "bug") {
-      appendDetailField(openLinkDetailGridEl, "正式发布证据", d.releaseVerified ? "已验证" : "未核实");
-      appendDetailField(openLinkDetailGridEl, "反馈人验收", d.acceptance);
-    }
-    appendDetailField(openLinkDetailGridEl, "证据缺口", o.gaps.length > 0 ? o.gaps.join(", ") : "无");
-    appendDetailField(openLinkDetailGridEl, "opId / 完整性", `${o.opId ?? "-"} (${o.completeness ?? "-"})`);
 
     openLinkOutputEl.textContent = JSON.stringify(
       { httpStatus: o.httpStatus, envelope: o.rawEnvelope },

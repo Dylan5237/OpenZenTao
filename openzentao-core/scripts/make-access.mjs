@@ -15,6 +15,9 @@ export function buildAccess(where) {
   if(existsSync(out))throw new Error("接入目录必须为空且未创建");
   mkdirSync(join(out,"dist/core"),{recursive:true});
   mkdirSync(join(out,"dist/adapters"),{recursive:true});
+  mkdirSync(join(out,"scripts"));
+  copyFileSync(join(root,"scripts/approve.mjs"),join(out,"scripts/approve.mjs"));
+  copyFileSync(join(root,"dist/core/signature.js"),join(out,"dist/core/signature.js"));
   const json=(name,value)=>writeFileSync(join(out,name),JSON.stringify(value,null,2)+"\n");
   json("package.json",{name:"openzentao-access",version:"1.0.0",type:"module",private:true,engines:{node:">=24.11 <25"}});
   json("openapi.json",openapi(tools));
@@ -22,7 +25,7 @@ export function buildAccess(where) {
     .map(t=>[t.name,t.inputSchema.examples[0]])));
   json("tools.json",toolsToMcpTools(tools));
   json("unsupported.json",unsupported);
-  for(const name of ["ACCESS.md","CAPABILITIES.md"])copyFileSync(join(root,"docs",name),join(out,name));
+  for(const name of ["ACCESS.md","CAPABILITIES.md","NOTIFICATIONS.md"])copyFileSync(join(root,"docs",name),join(out,name));
   copyFileSync(join(root,"dist/core/transport.js"),join(out,"dist/core/transport.js"));
   writeFileSync(join(out,"dist/core/catalog.js"),"export const tools = "+JSON.stringify(tools)+";\n");
   for(const name of ["client","cli","mcp","spec","catalog"])

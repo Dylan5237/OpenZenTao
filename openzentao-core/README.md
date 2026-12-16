@@ -1,6 +1,6 @@
 # OpenZenTao Core 1.0
 
-同事可以用自己的 AI、工作台或 Skill 查询禅道，再用本人独立确认的操作更改业务数据。Core 在同一进程内执行身份核验、数据范围、团队规则、回读、审计和企微队列。HTTP 是业务边界，CLI 和 stdio MCP 复用该服务。当前候选只用于离线开发和本机隔离验收，企微仅支持停用和本地模拟。
+同事可以用自己的 AI、工作台或 Skill 查询禅道，再用本人独立确认的操作更改业务数据。Core 在同一进程内执行身份核验、数据范围、团队规则、回读、审计和企微队列。HTTP 是业务边界，CLI 和 stdio MCP 复用该服务。当前候选只用于离线开发和本机隔离验收，企微默认停用。本轮只运行本地模拟及协议替身，真实出站驱动未连接真实渠道。
 
 ## 五分钟体验
 
@@ -25,13 +25,13 @@ Remove-Item Env:OZT_TOKEN
 node developer/workbench/server.mjs
 ```
 
-打开工作台输出的本地地址，以本人业务令牌查询产品 1。合成账号 Alice 提出且未关闭的需求包括 #101 和 #102。前者有原生环节和责任人，后者保留“待核实”。切换 Bob 后，产品 2 不可见。工作台只读。开发写入从接入包的 `examples.json` 和 `ACCESS.md` 开始，确认人在单独的受信终端运行后端包的 `scripts/approve.mjs`。正式业务凭据不得用于这些例子。
+打开工作台输出的本地地址，以本人业务令牌查询产品 1。合成账号 Alice 提出且未关闭的需求包括 #101 和 #102。前者有原生环节和责任人，后者保留“待核实”。切换 Bob 后，产品 2 不可见。工作台只读。开发写入从接入包的 `examples.json` 和 `ACCESS.md` 开始，确认人在单独的受信终端运行接入包或后端包的 `scripts/approve.mjs`。正式业务凭据不得用于这些例子。
 
 演示服务可用 Ctrl+C 停止。默认不带 `--simulate` 时渠道停用，查询和本人确认仍可使用。合成身份默认有效 24 小时。
 
 ## 交付内容
 
-- 后端包提供业务服务、内置企微应用、只读禅道扩展、独立确认程序和运维资料。详见 [能力和边界](docs/CAPABILITIES.md)、[运维与试点](docs/OPERATIONS.md)、[接口决定](docs/contract.md) 与 [复用依据](docs/REUSE.md)。
+- 后端包提供业务服务、内置企微应用、只读禅道扩展、独立确认程序和运维资料。详见 [规则追溯](docs/rules.md)、[能力和边界](docs/CAPABILITIES.md)、[通知策略](docs/NOTIFICATIONS.md)、[运维与试点](docs/OPERATIONS.md)、[接口决定](docs/contract.md) 与 [复用依据](docs/REUSE.md)。
 - 接入包提供 `ACCESS.md`、AI 短入口、OpenAPI、工具定义、输入示例、CLI、stdio MCP、桌面工作台与开发者和查询 Skill。仅给消费端分发接入包及其本人短期凭据。
 - 源码另有 `docs/validation.md` 和脱敏证据，记录验证范围、独立开发时间、性能与交付限制。实验脚本、项目源码和私有状态不随运行包分发。
 
@@ -41,8 +41,8 @@ node developer/workbench/server.mjs
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
 npm run coverage
-node ops/package/build.mjs artifacts/core-1.0
-node ops/package/drill.mjs artifacts/core-1.0
+node ops/package/build.mjs artifacts/review-41
+node ops/package/drill.mjs artifacts/review-41
 ```
 
 构建目标须为未创建目录。上面只使用合成数据。原生集成与规模验收按 [运维说明](docs/OPERATIONS.md) 另行运行。合成服务、测试和运行包均不依赖外层仓库、旧工作台或旧 Agent 配置。

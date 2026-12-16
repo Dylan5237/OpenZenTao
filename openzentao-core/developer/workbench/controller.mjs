@@ -44,6 +44,186 @@ export function extractRefFromHash(rawHash) {
   return { present: true, valid: true, ref: candidate, reason: null };
 }
 
+export const NOTIFICATION_EVENTS = Object.freeze([
+  "task_due",
+  "task_rescheduled",
+  "design_handoff",
+  "bug_release_check",
+  "bug_accepted",
+  "task_digest",
+  "task_today",
+  "task_overdue",
+  "task_assigned",
+  "manager_rescheduled",
+]);
+
+export const NOTIFICATION_EVENT_LABELS = Object.freeze({
+  task_due: "任务临期提醒",
+  task_rescheduled: "任务排期变更",
+  design_handoff: "设计交接待处理",
+  bug_release_check: "缺陷发布核对",
+  bug_accepted: "新增缺陷已受理",
+  task_digest: "任务摘要提醒",
+  task_today: "今日到期提醒",
+  task_overdue: "任务逾期提醒",
+  task_assigned: "任务指派提醒",
+  manager_rescheduled: "管理排期调整",
+});
+
+const PROGRESS_PARTIAL_GAPS = new Set([
+  "TASK_PROGRESS_PARTIAL",
+  "TASK_CLOSE_REASON_UNKNOWN",
+  "TASK_STATUS_UNKNOWN",
+  "STORY_IDS_HIDDEN",
+  "TRUNCATED",
+]);
+
+function normalizeNonNegInt(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function normalizePositiveInt(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
+export function summarizeLeafProgress(rawRow, extraGaps = []) {
+  const rec = rawRow && typeof rawRow === "object" ? rawRow : {};
+  const rowGaps = Array.isArray(rec.gaps) ? rec.gaps.filter((g) => typeof g === "string") : [];
+  const mergedGaps = new Set([
+    ...rowGaps,
+    ...(Array.isArray(extraGaps) ? extraGaps.filter((g) => typeof g === "string") : []),
+  ]);
+
+  const hasAnyProgressKey =
+    Object.hasOwn(rec, "leafTaskCount") ||
+    Object.hasOwn(rec, "doneLeafTaskCount") ||
+    Object.hasOwn(rec, "openLeafTaskCount");
+  const leafTaskCount = normalizeNonNegInt(rec.leafTaskCount);
+  const doneLeafTaskCount = normalizeNonNegInt(rec.doneLeafTaskCount);
+  const openLeafTaskCount = normalizeNonNegInt(rec.openLeafTaskCount);
+
+  const hasUnavailableGap = mergedGaps.has("TASK_PROGRESS_UNAVAILABLE");
+  let hasPartialGap = false;
+  for (const g of mergedGaps) {
+    if (PROGRESS_PARTIAL_GAPS.has(g)) {
+      hasPartialGap = true;
+      break;
+    }
+  }
+
+  if (!hasAnyProgressKey && !hasUnavailableGap) {
+    return {
+      leafTaskCount: null,
+      doneLeafTaskCount: null,
+      openLeafTaskCount: null,
+      state: "unavailable",
+      partial: true,
+      legacyMissing: true,
+      hasExplicitInvalidOrNull: false,
+      canClaimLeafComplete: false,
+      label: "待核实（旧接口未返回进度）",
+    };
+  }
+
+  const countMismatch =
+    leafTaskCount === null ||
+    doneLeafTaskCount === null ||
+    openLeafTaskCount === null ||
+    doneLeafTaskCount + openLeafTaskCount !== leafTaskCount;
+
+  if (hasUnavailableGap || countMismatch) {
+    return {
+      leafTaskCount,
+      doneLeafTaskCount,
+      openLeafTaskCount,
+      state: "unavailable",
+      partial: true,
+      legacyMissing: false,
+      hasExplicitInvalidOrNull: true,
+      canClaimLeafComplete: false,
+      label: hasUnavailableGap || leafTaskCount === null ? "待核实（任务进度不可用）" : "待核实（进度计数异常）",
+    };
+  }
+
+  if (hasPartialGap) {
+    return {
+      leafTaskCount,
+      doneLeafTaskCount,
+      openLeafTaskCount,
+      state: "partial",
+      partial: true,
+      legacyMissing: false,
+      hasExplicitInvalidOrNull: false,
+      canClaimLeafComplete: false,
+      label: `可见 ${doneLeafTaskCount}/${leafTaskCount}（未完 ${openLeafTaskCount}，部分可见/含缺口，不可判完成）`,
+    };
+  }
+
+  if (leafTaskCount === 0) {
+    return {
+      leafTaskCount: 0,
+      doneLeafTaskCount: 0,
+      openLeafTaskCount: 0,
+      state: "no_tasks",
+      partial: false,
+      legacyMissing: false,
+      hasExplicitInvalidOrNull: false,
+      canClaimLeafComplete: false,
+      label: "无有效叶子任务（0/0，不可判完成）",
+    };
+  }
+
+  if (openLeafTaskCount > 0) {
+    return {
+      leafTaskCount,
+      doneLeafTaskCount,
+      openLeafTaskCount,
+      state: "in_progress",
+      partial: false,
+      legacyMissing: false,
+      hasExplicitInvalidOrNull: false,
+      canClaimLeafComplete: false,
+      label: `${doneLeafTaskCount}/${leafTaskCount}（未完 ${openLeafTaskCount}）`,
+    };
+  }
+
+  return {
+    leafTaskCount,
+    doneLeafTaskCount,
+    openLeafTaskCount,
+    state: "leaf_done",
+    partial: false,
+    legacyMissing: false,
+    hasExplicitInvalidOrNull: false,
+    canClaimLeafComplete: true,
+    label: `${doneLeafTaskCount}/${leafTaskCount}（有效叶子已完成，未完 0）`,
+  };
+}
+
+export function formatNotificationMeta(item) {
+  const rec = item && typeof item === "object" ? item : {};
+  if (rec.event === "manager_rescheduled") {
+    const prev = rec.previousDeadline ?? "待核实";
+    const next = rec.deadline ?? "待核实";
+    const dir =
+      rec.direction === "earlier"
+        ? "提前(earlier)"
+        : rec.direction === "later"
+          ? "延后(later)"
+          : "待核实";
+    const reason = rec.reason ?? "待核实";
+    const actionText = rec.actionId !== null && rec.actionId !== undefined ? `动作 #${rec.actionId}` : "动作 待核实";
+    return `原截止 ${prev} -> 新截止 ${next}｜方向 ${dir}｜原因 ${reason}｜${actionText}`;
+  }
+  if (rec.kind === "digest" || rec.event === "task_digest") {
+    return "个人任务摘要（无单一对象/产品，点击鉴权打开核对计数）";
+  }
+  if (typeof rec.deadline === "string" && rec.deadline.length > 0) {
+    return `截止日 ${rec.deadline}`;
+  }
+  return "-";
+}
+
 function maskRefPreview(refValue) {
   if (typeof refValue !== "string" || refValue.length < 12) {
     return "ref_***";
@@ -51,9 +231,10 @@ function maskRefPreview(refValue) {
   return `${refValue.slice(0, 8)}…${refValue.slice(-4)} (长度 ${refValue.length})`;
 }
 
-function normalizeStoryRow(row) {
+function normalizeStoryRow(row, extraGaps = []) {
   const rec = row && typeof row === "object" ? row : {};
   const gaps = Array.isArray(rec.gaps) ? rec.gaps.filter((g) => typeof g === "string") : [];
+  const progress = summarizeLeafProgress(rec, extraGaps);
   return {
     id: rec.id ?? null,
     title: typeof rec.title === "string" ? rec.title : null,
@@ -62,6 +243,16 @@ function normalizeStoryRow(row) {
     status: typeof rec.status === "string" ? rec.status : null,
     stage: typeof rec.stage === "string" && rec.stage.length > 0 ? rec.stage : null,
     assignedTo: typeof rec.assignedTo === "string" && rec.assignedTo.length > 0 ? rec.assignedTo : null,
+    leafTaskCount: progress.leafTaskCount,
+    doneLeafTaskCount: progress.doneLeafTaskCount,
+    openLeafTaskCount: progress.openLeafTaskCount,
+    leafProgress: {
+      state: progress.state,
+      partial: progress.partial,
+      legacyMissing: progress.legacyMissing,
+      canClaimLeafComplete: progress.canClaimLeafComplete,
+      label: progress.label,
+    },
     gaps,
   };
 }
@@ -72,18 +263,37 @@ function normalizeNotificationRow(row) {
     rec.receipt && typeof rec.receipt === "object"
       ? {
           status: typeof rec.receipt.status === "string" ? rec.receipt.status : null,
+          code: typeof rec.receipt.code === "string" && rec.receipt.code.length > 0 ? rec.receipt.code : null,
+          receiptId:
+            typeof rec.receipt.receiptId === "string" && rec.receipt.receiptId.length > 0
+              ? rec.receipt.receiptId
+              : null,
+          at: typeof rec.receipt.at === "number" && Number.isFinite(rec.receipt.at) ? rec.receipt.at : null,
         }
       : null;
+  const event = typeof rec.event === "string" && rec.event.length > 0 ? rec.event : null;
+  const eventKnown = Boolean(event && Object.hasOwn(NOTIFICATION_EVENT_LABELS, event));
+  const eventLabel = eventKnown ? NOTIFICATION_EVENT_LABELS[event] : event || "未知事件";
+  const direction = rec.direction === "earlier" || rec.direction === "later" ? rec.direction : null;
   return {
     id: rec.id ?? null,
     ref: typeof rec.ref === "string" ? rec.ref : "",
-    kind: typeof rec.kind === "string" ? rec.kind : null,
-    objectId: rec.objectId ?? null,
-    event: typeof rec.event === "string" ? rec.event : null,
+    kind: typeof rec.kind === "string" && rec.kind.length > 0 ? rec.kind : null,
+    objectId: normalizePositiveInt(rec.objectId),
+    event,
+    eventKnown,
+    eventLabel,
+    deadline: typeof rec.deadline === "string" && rec.deadline.length > 0 ? rec.deadline : null,
+    previousDeadline:
+      typeof rec.previousDeadline === "string" && rec.previousDeadline.length > 0 ? rec.previousDeadline : null,
+    direction,
+    reason: typeof rec.reason === "string" && rec.reason.length > 0 ? rec.reason : null,
+    actionId: normalizePositiveInt(rec.actionId),
     status: typeof rec.status === "string" ? rec.status : null,
-    productId: rec.productId ?? null,
+    productId: normalizePositiveInt(rec.productId),
     title: typeof rec.title === "string" ? rec.title : null,
     body: typeof rec.body === "string" ? rec.body : null,
+    createdAt: typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) ? rec.createdAt : null,
     expiresAt: typeof rec.expiresAt === "number" ? rec.expiresAt : null,
     linkExpiresAt: typeof rec.linkExpiresAt === "number" ? rec.linkExpiresAt : null,
     receipt,
@@ -94,13 +304,33 @@ function extractOpenLinkDetail(data) {
   if (!data || typeof data !== "object") {
     return null;
   }
-  if (typeof data.kind === "string") {
-    return { ...data };
+  const source =
+    typeof data.kind === "string"
+      ? data
+      : data.item && typeof data.item === "object" && typeof data.item.kind === "string"
+        ? data.item
+        : null;
+  if (!source) {
+    return null;
   }
-  if (data.item && typeof data.item === "object") {
-    return { ...data.item };
+  if (source.kind === "digest") {
+    const dayValid = typeof source.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(source.day);
+    const overdue = normalizeNonNegInt(source.overdue);
+    const today = normalizeNonNegInt(source.today);
+    const soon = normalizeNonNegInt(source.soon);
+    if (!dayValid || overdue === null || today === null || soon === null) {
+      return null;
+    }
+    return {
+      kind: "digest",
+      day: source.day,
+      overdue,
+      today,
+      soon,
+      ...(Array.isArray(source.gaps) ? { gaps: source.gaps.filter((g) => typeof g === "string") } : {}),
+    };
   }
-  return null;
+  return { ...source };
 }
 
 function cloneState(state) {
@@ -126,7 +356,11 @@ function cloneState(state) {
       ...state.stories,
       gaps: [...state.stories.gaps],
       opIds: [...state.stories.opIds],
-      items: state.stories.items.map((row) => ({ ...row, gaps: [...row.gaps] })),
+      items: state.stories.items.map((row) => ({
+        ...row,
+        leafProgress: row.leafProgress ? { ...row.leafProgress } : null,
+        gaps: [...row.gaps],
+      })),
       error: state.stories.error ? { ...state.stories.error } : null,
     },
     notifications: {
@@ -143,7 +377,14 @@ function cloneState(state) {
     openLink: {
       ...state.openLink,
       gaps: [...state.openLink.gaps],
-      detail: state.openLink.detail ? { ...state.openLink.detail } : null,
+      detail: state.openLink.detail
+        ? {
+            ...state.openLink.detail,
+            ...(Array.isArray(state.openLink.detail.gaps)
+              ? { gaps: [...state.openLink.detail.gaps] }
+              : {}),
+          }
+        : null,
       error: state.openLink.error ? { ...state.openLink.error } : null,
     },
   };
@@ -834,13 +1075,17 @@ export function createWorkbenchController({
           if (typeof g === "string") gapSet.add(g);
         }
       }
+      const envProgressGaps = [...gapSet].filter((g) => g === "TRUNCATED");
       let completeness = env.completeness === "partial" ? "partial" : "complete";
       const rows = data.items.map((raw) => {
-        const row = normalizeStoryRow(raw);
+        const row = normalizeStoryRow(raw, envProgressGaps);
         for (const g of row.gaps) {
           gapSet.add(g);
         }
-        if (row.gaps.length > 0) completeness = "partial";
+        const progress = summarizeLeafProgress(raw, envProgressGaps);
+        if (row.gaps.length > 0 || progress.hasExplicitInvalidOrNull || progress.state === "partial") {
+          completeness = "partial";
+        }
         return row;
       });
 
@@ -961,13 +1206,18 @@ export function createWorkbenchController({
 
       if (!isOkHttpStatus(res?.status) || !env?.ok) {
         const err = makeErrorRecord(res?.status, env, "QUERY_STORIES_FAILED", "分批加载失败");
-        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN") {
+        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN" || err.code === "AUTH_CHANGED") {
           state.stories.items = [];
           state.stories.page = 0;
           state.stories.pagesFetched = 0;
           state.stories.total = null;
           state.stories.pageStamp = null;
           state.stories.hasMore = false;
+          state.stories.requeryRequired = true;
+          if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
+            state.auth.status = "error";
+            state.auth.error = err;
+          }
         }
         state.stories.status = "error";
         state.stories.completeness = "partial";
@@ -1016,18 +1266,27 @@ export function createWorkbenchController({
       }
 
       const gapSet = new Set(state.stories.gaps);
+      const envProgressGaps = [];
       if (Array.isArray(env.gaps)) {
         for (const g of env.gaps) {
-          if (typeof g === "string") gapSet.add(g);
+          if (typeof g === "string") {
+            gapSet.add(g);
+            if (g === "TRUNCATED") {
+              envProgressGaps.push(g);
+            }
+          }
         }
       }
       let completeness = state.stories.completeness === "partial" || env.completeness === "partial" ? "partial" : "complete";
       const nextRows = data.items.map((raw) => {
-        const row = normalizeStoryRow(raw);
+        const row = normalizeStoryRow(raw, envProgressGaps);
         for (const g of row.gaps) {
           gapSet.add(g);
         }
-        if (row.gaps.length > 0) completeness = "partial";
+        const progress = summarizeLeafProgress(raw, envProgressGaps);
+        if (row.gaps.length > 0 || progress.hasExplicitInvalidOrNull || progress.state === "partial") {
+          completeness = "partial";
+        }
         return row;
       });
 
@@ -1126,9 +1385,13 @@ export function createWorkbenchController({
         const err = makeErrorRecord(res?.status, env, "NOTIFICATIONS_FAILED", "拉取个人通知失败");
         state.notifications.status = "error";
         state.notifications.completeness = "partial";
-        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN") {
+        if (err.code === "UNAUTHORIZED" || err.code === "FORBIDDEN" || err.code === "AUTH_CHANGED") {
           state.notifications.items = [];
           state.notifications.hasMore = false;
+        }
+        if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
+          state.auth.status = "error";
+          state.auth.error = err;
         }
         state.notifications.error = err;
         emit();
@@ -1404,13 +1667,13 @@ export function createWorkbenchController({
       return result;
     }
 
-    if (!result.ok && result.error?.code === "UNAUTHORIZED") {
+    if (!result.ok && (result.error?.code === "UNAUTHORIZED" || result.error?.code === "AUTH_CHANGED")) {
       if (pendingRef === targetRef) {
         state.pendingLink = {
           status: "awaiting_auth",
           hasPendingRef: true,
           refPreview: maskRefPreview(targetRef),
-          message: "当前凭据未通过鉴权（UNAUTHORIZED），请更新本人有效个人令牌后重试打开。",
+          message: "当前凭据未通过鉴权或已变更（UNAUTHORIZED/AUTH_CHANGED），请更新本人有效个人令牌后重试打开。",
         };
         emit();
       }
