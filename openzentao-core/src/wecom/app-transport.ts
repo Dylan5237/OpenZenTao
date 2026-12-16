@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { EventKind, Settings } from "./settings.js";
+import type { Settings } from "./settings.js";
 import type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
 
 export type AppTextCard = {
@@ -16,6 +16,13 @@ export type AppPayload = {
   readonly textcard: AppTextCard;
   readonly enable_duplicate_check: 1;
   readonly duplicate_check_interval: 1800;
+} | {
+  readonly touser:string;
+  readonly agentid:number;
+  readonly msgtype:"text";
+  readonly text:{readonly content:string};
+  readonly enable_duplicate_check:1;
+  readonly duplicate_check_interval:1800;
 };
 
 const accountPattern = /^[a-zA-Z0-9_.@-]{1,60}$/;
@@ -28,26 +35,82 @@ const POST_TIMEOUT_MS = 10_000;
 const BTN_TEXT = "重新登录";
 const INVALID_KEYS = ["invaliduser", "invalidparty", "invalidtag", "unlicenseduser"] as const;
 
-const noticeCopy: Record<EventKind, { readonly title: string; readonly description: string }> = {
-  task_due: {
-    title: "任务到期提醒",
-    description: "您有任务即将到期，请重新登录工作台查看。",
-  },
-  task_rescheduled: {
-    title: "任务排期变更",
-    description: "您有任务排期已调整，请重新登录工作台查看。",
-  },
-  design_handoff: {
-    title: "设计交接待处理",
-    description: "您有设计交接待处理，请重新登录工作台查看。",
-  },
-  bug_release_check: {
-    title: "缺陷发布核对",
-    description: "您有缺陷发布待核对，请重新登录工作台查看。",
-  },
-};
+export type AppEventCopy = { readonly title: string; readonly description: string };
 
-function fixedWorkbenchUrl(value: string): string {
+const noticeCopy = new Map<string, AppEventCopy>([
+  [
+    "task_due",
+    {
+      title: "任务到期提醒",
+      description: "您有任务即将到期，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "task_rescheduled",
+    {
+      title: "任务排期变更",
+      description: "您有任务排期已调整，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "design_handoff",
+    {
+      title: "设计交接待处理",
+      description: "您有设计交接待处理，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "bug_release_check",
+    {
+      title: "缺陷发布核对",
+      description: "您有缺陷发布待核对，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "bug_accepted",
+    {
+      title: "缺陷已受理",
+      description: "您反馈的问题已确认为缺陷并受理，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "task_digest",
+    {
+      title: "任务摘要提醒",
+      description: "您有任务摘要待查看，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "task_today",
+    {
+      title: "今日任务提醒",
+      description: "您有今日任务待处理，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "task_overdue",
+    {
+      title: "任务逾期提醒",
+      description: "您有任务已逾期，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "task_assigned",
+    {
+      title: "任务指派提醒",
+      description: "您有新的任务指派，请重新登录工作台查看。",
+    },
+  ],
+  [
+    "manager_rescheduled",
+    {
+      title: "管理排期调整",
+      description: "您有任务排期已被调整，请重新登录工作台查看。",
+    },
+  ],
+]);
+
+export function fixedWorkbenchUrl(value: string): string {
   if (typeof value !== "string" || value.length === 0 || value !== value.trim()) {
     throw new TypeError("workbenchUrl 无效");
   }
@@ -75,6 +138,79 @@ function fixedWorkbenchUrl(value: string): string {
   return parsed.href;
 }
 
+export function parseAllowlist(
+  allowlist: readonly { account: string; recipient: string }[],
+): ReadonlyMap<string, string> {
+  if (!Array.isArray(allowlist)) throw new TypeError("allowlist 必须为数组");
+  const mapping = new Map<string, string>();
+  const recipients = new Set<string>();
+  for (const entry of allowlist) {
+    if (entry === null || typeof entry !== "object") throw new TypeError("白名单条目无效");
+    const { account, recipient } = entry;
+    if (typeof account !== "string" || !accountPattern.test(account)) {
+      throw new TypeError("白名单账号无效");
+    }
+    if (
+      typeof recipient !== "string" ||
+      !recipientPattern.test(recipient) ||
+      recipient.toLowerCase().includes("@all")
+    ) {
+      throw new TypeError("白名单收件人无效");
+    }
+    if (mapping.has(account)) throw new Error("白名单账号重复");
+    if (recipients.has(recipient.toLowerCase())) throw new Error("白名单收件人重复");
+    mapping.set(account, recipient);
+    recipients.add(recipient.toLowerCase());
+  }
+  return mapping;
+}
+
+export function isValidRef(ref: string): boolean {
+  return refPattern.test(ref);
+}
+
+export function appEventCopy(event: unknown): AppEventCopy | undefined {
+  return typeof event === "string" ? noticeCopy.get(event) : undefined;
+}
+
+export function buildAppPayload(
+  workbenchBase: string,
+  agentId: number,
+  recipient: string,
+  ref: string,
+  event: unknown,
+  message?: OutgoingMessage,
+): AppPayload | null {
+  const copy = appEventCopy(event);
+  if (copy === undefined) return null;
+  const label=message?.approvedProduct;
+  const summary=label && event==="bug_accepted" && message.target.kind==="bug" &&
+    Number.isSafeInteger(message.target.id) && message.target.id>0 && /^[\p{L}\p{N} _（）()-]{1,48}$/u.test(label)
+    ? label+"，您反馈的问题已确认为 Bug #"+message.target.id+"，已受理。" : undefined;
+  if(message?.minimalOnly){
+    if(message.target?.kind!=="bug" || !Number.isSafeInteger(message.target.id) || message.target.id<1 ||
+       (event!=="bug_accepted" && event!=="bug_release_check"))return null;
+    const content=summary??("您反馈的问题已确认为 Bug #"+message.target.id+
+      (event==="bug_accepted"?"，已受理。":"，隔离模拟发布核对，验收未核实。"));
+    return Object.freeze({touser:recipient,agentid:agentId,msgtype:"text" as const,text:Object.freeze({content}),
+      enable_duplicate_check:1 as const,duplicate_check_interval:1800 as const});
+  }
+  const textcard = Object.freeze({
+    title: copy.title,
+    description: summary?summary+"请重新登录工作台查看。":copy.description,
+    url: workbenchBase + "#ref=" + ref,
+    btntxt: BTN_TEXT,
+  });
+  return Object.freeze({
+    touser: recipient,
+    msgtype: "textcard" as const,
+    agentid: agentId,
+    textcard,
+    enable_duplicate_check: 1 as const,
+    duplicate_check_interval: 1800 as const,
+  });
+}
+
 function presentNonEmpty(body: Record<string, unknown>, key: string): boolean {
   if (!Object.hasOwn(body, key)) return false;
   const value = body[key];
@@ -84,39 +220,56 @@ function presentNonEmpty(body: Record<string, unknown>, key: string): boolean {
   return true;
 }
 
-function interpretReply(raw: unknown): TransportReceipt {
+export type ReplyAnalysis = {
+  readonly receipt: TransportReceipt;
+  readonly errcode: number | null;
+};
+
+export function analyzeReply(raw: unknown): ReplyAnalysis {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { status: "unknown", code: "bad_receipt" };
+    return { receipt: { status: "unknown", code: "bad_receipt" }, errcode: null };
   }
   const body = raw as Record<string, unknown>;
   let errcode: unknown;
   let msgid: unknown;
   let invalid: boolean;
   try {
-    if (!Object.hasOwn(body, "errcode")) return { status: "unknown", code: "bad_receipt" };
+    if (!Object.hasOwn(body, "errcode")) {
+      return { receipt: { status: "unknown", code: "bad_receipt" }, errcode: null };
+    }
     errcode = body.errcode;
     msgid = Object.hasOwn(body, "msgid") ? body.msgid : undefined;
     invalid = INVALID_KEYS.some((key) => presentNonEmpty(body, key));
   } catch {
-    return { status: "unknown", code: "bad_receipt" };
+    return { receipt: { status: "unknown", code: "bad_receipt" }, errcode: null };
   }
   if (typeof errcode !== "number" || !Number.isInteger(errcode)) {
-    return { status: "unknown", code: "bad_receipt" };
+    return { receipt: { status: "unknown", code: "bad_receipt" }, errcode: null };
   }
-  if (errcode !== 0) return { status: "failed", code: "api_error_" + String(errcode) };
-  if (invalid) return { status: "failed", code: "invalid_recipient" };
+  if (errcode !== 0) {
+    return {
+      receipt: { status: "failed", code: "api_error_" + String(errcode) },
+      errcode,
+    };
+  }
+  if (invalid) {
+    return { receipt: { status: "failed", code: "invalid_recipient" }, errcode };
+  }
   if (typeof msgid !== "string" || msgid.trim().length === 0) {
-    return { status: "unknown", code: "bad_receipt" };
+    return { receipt: { status: "unknown", code: "bad_receipt" }, errcode };
   }
   return {
-    status: "accepted",
-    receiptId:
-      "wxapp-" + createHash("sha256").update("wecom-app:" + msgid, "utf8").digest("hex"),
+    receipt: {
+      status: "accepted",
+      receiptId:
+        "wxapp-" + createHash("sha256").update("wecom-app:" + msgid, "utf8").digest("hex"),
+    },
+    errcode,
   };
 }
 
 export class WecomAppTransport implements Transport {
-  readonly name = "wecom-app";
+  readonly name = "injected-card";
   private readonly agentId: number;
   private readonly workbenchBase: string;
   private readonly recipientsByAccount: ReadonlyMap<string, string>;
@@ -145,28 +298,7 @@ export class WecomAppTransport implements Transport {
     this.post = post;
     if (typeof now !== "function") throw new TypeError("now 必须为函数");
     this.now = now;
-    if (!Array.isArray(options.allowlist)) throw new TypeError("allowlist 必须为数组");
-    const mapping = new Map<string, string>();
-    const recipients = new Set<string>();
-    for (const entry of options.allowlist) {
-      if (entry === null || typeof entry !== "object") throw new TypeError("白名单条目无效");
-      const { account, recipient } = entry;
-      if (typeof account !== "string" || !accountPattern.test(account)) {
-        throw new TypeError("白名单账号无效");
-      }
-      if (
-        typeof recipient !== "string" ||
-        !recipientPattern.test(recipient) ||
-        recipient.toLowerCase().includes("@all")
-      ) {
-        throw new TypeError("白名单收件人无效");
-      }
-      if (mapping.has(account)) throw new Error("白名单账号重复");
-      if (recipients.has(recipient)) throw new Error("白名单收件人重复");
-      mapping.set(account, recipient);
-      recipients.add(recipient);
-    }
-    this.recipientsByAccount = mapping;
+    this.recipientsByAccount = parseAllowlist(options.allowlist);
   }
 
   async send(message: OutgoingMessage): Promise<TransportReceipt> {
@@ -186,26 +318,16 @@ export class WecomAppTransport implements Transport {
       return { status: "failed", code: "recipient_not_allowed" };
     }
     if (this.now() >= message.expiresAt) return { status: "failed", code: "expired" };
-    if (!refPattern.test(message.ref)) return { status: "failed", code: "invalid_ref" };
-    const copy = Object.hasOwn(noticeCopy, message.event)
-      ? noticeCopy[message.event]
-      : undefined;
-    if (copy === undefined) return { status: "failed", code: "invalid_event" };
-
-    const textcard = Object.freeze({
-      title: copy.title,
-      description: copy.description,
-      url: this.workbenchBase + "#ref=" + message.ref,
-      btntxt: BTN_TEXT,
-    });
-    const payload: Readonly<AppPayload> = Object.freeze({
-      touser: recipient,
-      msgtype: "textcard" as const,
-      agentid: this.agentId,
-      textcard,
-      enable_duplicate_check: 1 as const,
-      duplicate_check_interval: 1800 as const,
-    });
+    if (!isValidRef(message.ref)) return { status: "failed", code: "invalid_ref" };
+    const payload = buildAppPayload(
+      this.workbenchBase,
+      this.agentId,
+      recipient,
+      message.ref,
+      message.event,
+      message,
+    );
+    if (payload === null) return { status: "failed", code: "invalid_event" };
 
     const controller = new AbortController();
     let timedOut = false;
@@ -220,6 +342,7 @@ export class WecomAppTransport implements Transport {
     const post = this.post;
     let raw: unknown;
     try {
+      try{message.assertCurrent?.();}catch{return {status:"failed",code:"canceled",retryable:false};}
       raw = await Promise.race([
         post(payload, controller.signal),
         deadline,
@@ -229,7 +352,7 @@ export class WecomAppTransport implements Transport {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
-    return interpretReply(raw);
+    return analyzeReply(raw).receipt;
   }
 }
 

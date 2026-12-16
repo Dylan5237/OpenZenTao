@@ -30,7 +30,7 @@ test('跨产品可见的同名成员须按指定产品单独下钻',async t=>{
 test('任务空状态或未核实状态，执行没有编辑权限和无效模板均不能写',async t=>{
   for(const status of ['','mystery']){
     const {plan}=app(t,rows=>{rows.find(r=>r.id===201).status=status});
-    assert.equal((await plan({kind:'task.reschedule',taskId:201,deadline:'2030-03-05'})).ok,false);
+    assert.equal((await plan({kind:'task.reschedule',reason:"合成排期依赖",taskId:201,deadline:'2030-03-05'})).ok,false);
   }
   const {plan}=app(t,rows=>{rows.find(r=>r.kind==='execution').allowed=['task.create']});
   assert.equal((await plan({kind:'task.relink',taskId:201,storyId:102})).ok,false);

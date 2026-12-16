@@ -1,4 +1,5 @@
 import { digest } from "../core/trust.js";
+import { clock, type Clock } from "../core/clock.js";
 import type { Store } from "../core/store.js";
 import { actions, type Change } from "../core/catalog.js";
 import { snapshotSchema, type Gateway, type Identity, type NativeResult, type Principal, type Row, type Snapshot } from "../core/model.js";
@@ -21,7 +22,8 @@ export function seed():Row[] {
     {...story,id:101,title:"补齐空列表反馈",relatedIds:[104]},
     {...story,id:102,title:"查询责任人缺失",assignedTo:null,stage:null,gaps:["STAGE_UNKNOWN","ASSIGNED_TO_UNKNOWN"]},
     {...story,id:103,title:"历史关闭记录",status:"closed"},
-    {...story,id:104,title:"交接界面设计",openedBy:"bob",assignedTo:"alice",category:"design",stage:"designed",relatedIds:[101]},
+    {...story,id:104,title:"交接界面设计",openedBy:"bob",assignedTo:"alice",category:"design",stage:"designed",relatedIds:[101],
+      review:{version:1,actionId:1,result:"pass"}},
     {...story,id:105,title:"用户需求",openedBy:"bob",type:"requirement",category:"unknown"},
     {...story,id:106,title:"协作成员提出",openedBy:"bob",assignedTo:"alice"},
     {...story,id:107,title:"待关联执行",executionIds:[],openedBy:"bob"},
@@ -44,7 +46,7 @@ export class Synthetic implements Gateway {
   readonly verified=actions;
   calls=0;
   private readonly identities = new Map<string,string>();
-  constructor(private store:Store,users:{nativeToken:string;account:string}[],private data:Row[]=seed()) {
+  constructor(private store:Store,users:{nativeToken:string;account:string}[],private data:Row[]=seed(),private time:Clock=clock) {
     for(const u of users)this.identities.set(u.nativeToken,u.account);
     store.db.exec("CREATE TABLE IF NOT EXISTS demo_state (id INTEGER PRIMARY KEY, content TEXT NOT NULL)");
     const state=store.db.prepare("SELECT content FROM demo_state WHERE id=1").get();
@@ -62,6 +64,26 @@ export class Synthetic implements Gateway {
     const rows=this.rows(p);
     return {...this.identity(p,rows),nativeProducts:rows.filter(r=>r.kind==="product").map(r=>r.id),rows:structuredClone(rows),gaps:[],unavailable:[]};
   }
+  private save() {
+    this.store.db.prepare("INSERT OR REPLACE INTO demo_state(id,content) VALUES(1,?)").run(JSON.stringify(this.data));
+  }
+  private nextAction() {
+    let last=0;
+    for(const r of this.data)if(r.kind==="task"){
+      last=Math.max(last,r.assignmentId??0);
+      for(const e of r.deadlineEvents??[])last=Math.max(last,e.actionId);
+    }
+    return last+1;
+  }
+  async comment(p:Principal,taskId:number,reason:string,actionId:number,assertCurrent:()=>void):Promise<NativeResult> {
+    assertCurrent();
+    const task=this.rows(p).find(t=>t.kind==="task" && t.id===taskId);
+    const event=task?.kind==="task" && task.deadlineEvents?.find(e=>e.actionId===actionId && e.actor===p.account);
+    if(!event || event.reason || p.purpose!=="personal")return {status:"failed"};
+    event.reason=reason;
+    this.save();
+    return {status:"accepted"};
+  }
   async write(p:Principal,c:Change,before:Snapshot,_key:string):Promise<NativeResult> {
     const rows=this.rows(p);
     if(this.identity(p,rows).visibility!==before.visibility) return {status:"failed",code:"PLAN_STALE"};
@@ -76,6 +98,7 @@ export class Synthetic implements Gateway {
       row={...common,productId:story.productId,kind:"task",title:c.title,id:next("task"),status:"wait",type:"devel",
         assignedTo:c.assignedTo,deadline:c.deadline,executionId:c.executionId,storyId:c.storyId,
         parentId:c.parentId??null,estimate:c.estimate??(template?.kind==="task"?template.estimate:null)??0,mode:"single"};
+      row.assignmentId=this.nextAction();
       this.data.push(row);
     } else if(c.kind==="story.create") {
       row={...common,id:next("story"),kind:"story",storyVersion:1,category:c.category,type:"story",productId:c.productId,title:c.title,
@@ -84,8 +107,12 @@ export class Synthetic implements Gateway {
     } else if("taskId" in c) {
       row=rows.find(r=>r.kind==="task"&&r.id===c.taskId);
       if(row?.kind!=="task")return {status:"failed"};
-      if(c.kind==="task.reschedule")row.deadline=c.deadline;
-      else if(c.kind==="task.assign")row.assignedTo=c.assignedTo;
+      if(c.kind==="task.reschedule"){
+        (row.deadlineEvents??=[]).push({actionId:this.nextAction(),actor:p.account,at:this.time(),
+          from:row.deadline,to:c.deadline,reason:null});
+        row.deadline=c.deadline;
+      }
+      else if(c.kind==="task.assign"){row.assignedTo=c.assignedTo;row.assignmentId=this.nextAction();}
       else row.storyId=c.storyId;
       row.revision=String(Number(row.revision)+1);
     } else {
@@ -98,7 +125,7 @@ export class Synthetic implements Gateway {
       else row.assignedTo=c.assignedTo;
       row.revision=String(Number(row.revision)+1);
     }
-    this.store.db.prepare("INSERT OR REPLACE INTO demo_state(id,content) VALUES(1,?)").run(JSON.stringify(this.data));
+    this.save();
     return {status:"accepted",id:row.id};
   }
 }

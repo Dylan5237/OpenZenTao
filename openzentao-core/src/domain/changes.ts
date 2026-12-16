@@ -1,6 +1,6 @@
 import { maxEstimate, type Action, type Change, type Kind } from "../core/catalog.js";
 import { BztError } from "../core/errors.js";
-import { find, requireAction, select } from "../core/policy.js";
+import { find, requireAction, requireRead, requireResultScope, select, storyScope } from "../core/policy.js";
 import type { Context, Entity } from "../core/model.js";
 import {
   currentReviews, isClosedStatus, isTaskUnfinished, isUsableExecution, norm,
@@ -12,7 +12,8 @@ export type PlanResult = {
   target: { kind: Kind; id: number };
   before: Record<string,unknown> & {
     template?: {id:number;estimate:number|null};
-    design?: {storyVersion?:number|null};
+    design?: {storyVersion?:number|null;reviewActionId?:number|null};
+    task?: {deadline?:string|null; latestActionId?:number};
     reviewTasks?: {id:number;revision:string}[];
   };
   impact: string[];
@@ -67,10 +68,11 @@ function isParentTask(ctx: Context, task: Entity<"task">): boolean {
 }
 
 function requireEditableTask(ctx: Context, task: Entity<"task">, action: Action): string {
-  requireAction(ctx, task, action);
+  requireAction(ctx, task, action, task.executionId);
   if(!["devel","development"].includes(task.type) || task.storyId===null || task.gaps.includes("PARENT_HIDDEN"))
     invalid("TASK_CLASS_UNVERIFIED","独立、设计或关联不明的历史任务只读");
   const original=find(ctx,"story",task.storyId,task.productId);
+  requireRead(ctx,original,task.executionId);
   if(original.type!=="story" || original.category!=="feature")
     invalid("TASK_CLASS_UNVERIFIED","原关联不是可核实的研发需求");
   const mode = task.mode;
@@ -88,11 +90,14 @@ function requireExecutionMember(execution: Entity<"execution">, account: string)
   }
 }
 
-function requireVisibleProductMember(ctx: Context, productId: number, account: string): void {
+function requireVisibleProductMember(ctx: Context, productId: number, account: string, executionId?:number) {
   const members = select(ctx, "member");
-  if (!members.some((m) => m.productId === productId && m.account === account)) {
+  const member = members.find(m=>m.productId===productId && m.account===account);
+  if (!member) {
     invalid("INVALID_ASSIGNEE", "负责人不是当前产品可见成员");
   }
+  requireRead(ctx,member,executionId);
+  return member;
 }
 
 function productSnap(row: Entity<"product">): Record<string, unknown> {
@@ -173,12 +178,13 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
   switch (change.kind) {
     case "task.create": {
       const story = find(ctx, "story", change.storyId);
-      requireAction(ctx, story, "task.create");
+      requireAction(ctx, story, "task.create", change.executionId);
       const execution = getUsableExecution(ctx, change.executionId, story.productId);
       requireAction(ctx, execution, "task.create");
       requireFeatureTarget(story, execution, story.productId);
       requireExecutionMember(execution, change.assignedTo);
-      requireVisibleProductMember(ctx, execution.productId, change.assignedTo);
+      requireVisibleProductMember(ctx, execution.productId, change.assignedTo, execution.id);
+      requireResultScope(ctx,{kind:"task",productId:story.productId,executionId:execution.id,assignedTo:change.assignedTo});
       const warnings: string[] = [];
       let parent: Entity<"task"> | null = null;
       if (change.parentId !== undefined) {
@@ -228,6 +234,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
     case "task.reschedule": {
       const task = find(ctx, "task", change.taskId);
       const assignee = requireEditableTask(ctx, task, "task.reschedule");
+      if (!change.reason?.trim()) invalid("INVALID_INPUT", "请填写改期原因");
       if (assignee !== ctx.principal.account) {
         invalid("NOT_TASK_OWNER", "只能改期本人负责的任务");
       }
@@ -244,11 +251,12 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
         else if (diff < 0) warnings.push(`截止日期提前 ${-diff} 天`);
       }
       const before = {
-        task: taskSummary(task, { executionId: task.executionId }),
+        task: {...taskSummary(task, { executionId: task.executionId }),latestActionId:task.deadlineEvents?.reduce((n,e)=>Math.max(n,e.actionId),0)??0},
         execution: executionSnap(execution),
       };
       const impact = [
         `将任务 #${task.id} 截止日期由 ${task.deadline ?? "未设置"} 调整为 ${change.deadline}`,
+        `改期原因「${change.reason}」，生效后另行写入原生备注，通知与备注失败不回滚日期`,
       ];
       return {
         productId: task.productId,
@@ -262,7 +270,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       const task = find(ctx, "task", change.taskId);
       const assignee = requireEditableTask(ctx, task, "task.relink");
       const story = find(ctx, "story", change.storyId);
-      requireAction(ctx, story, "task.relink");
+      requireAction(ctx, story, "task.relink", task.executionId);
       const execution = getUsableExecution(ctx, task.executionId, task.productId);
       requireAction(ctx, execution, "task.relink");
       requireFeatureTarget(story, execution, task.productId);
@@ -272,7 +280,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
           invalid("PARENT_INVALID","子任务关联必须与父任务相同");
       }
       requireExecutionMember(execution, assignee);
-      requireVisibleProductMember(ctx, execution.productId, assignee);
+      requireVisibleProductMember(ctx, execution.productId, assignee, execution.id);
       const warnings: string[] = [];
       if (task.storyId === story.id) invalid("NO_CHANGE", "需求关联未变化");
       const oldStoryVisible = task.storyId !== null
@@ -302,9 +310,11 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
         invalid("PRODUCT_MISMATCH", "任务与执行不属于同一产品");
       }
       requireExecutionMember(execution, change.assignedTo);
-      requireVisibleProductMember(ctx, execution.productId, change.assignedTo);
+      requireVisibleProductMember(ctx, execution.productId, change.assignedTo, execution.id);
       const warnings: string[] = [];
       if (task.assignedTo === change.assignedTo) invalid("NO_CHANGE", "责任人未变化");
+      requireRead(ctx,{...task,assignedTo:change.assignedTo},execution.id);
+      requireAction(ctx,{...task,assignedTo:change.assignedTo},"task.assign",execution.id);
       const before = {
         task: taskSummary(task, { executionId: task.executionId }),
         execution: executionSnap(execution),
@@ -323,7 +333,20 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       requireAction(ctx, product, "story.create");
       if (!["active","normal"].includes(norm(product.status))) invalid("PRODUCT_CLOSED", "产品已关闭或状态未核实");
       requireVisibleProductMember(ctx, product.id, change.assignedTo);
-      const before = { product: productSnap(product) };
+      requireResultScope(ctx,{kind:"story",productId:product.id,assignedTo:change.assignedTo});
+      const normalize=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[\p{P}\s]/gu,"");
+      const title=normalize(change.title);
+      // Same-product visible candidates, including closed records. No invented similarity score.
+      const candidates=select(ctx,"story").filter(s=>{
+        if(s.productId!==product.id)return false;
+        const key=normalize(s.title);
+        return !!key && !!title && (key.includes(title)||title.includes(key));
+      }).sort((a,b)=>a.id-b.id);
+      const matches=candidates.slice(0,10).map(({id,title,status})=>({id,title,status}));
+      const before = { product: productSnap(product),duplicateCheck:{scope:"visible",total:candidates.length,matches} };
+      const warnings=["查重仅覆盖当前可见的同产品需求（含已关闭），按规范化标题相同或互相包含筛选"];
+      if(candidates.length)warnings.push("疑似重复 "+candidates.length+" 项，请核对后决定是否继续提需"+(candidates.length>10?"（显示前 10 项）":""),
+        ...matches.map(m=>"#"+m.id+" ["+m.status+"] "+m.title));
       const kindLabel = change.category === "design" ? "设计" : "功能";
       const impact = [
         `在产品 #${product.id} 下创建${kindLabel}需求草稿「${change.title}」，负责人 ${change.assignedTo}，优先级 3`,
@@ -333,7 +356,7 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
         target: { kind: "product", id: product.id },
         before,
         impact,
-        warnings: [],
+        warnings,
       };
     }
     case "story.edit": {
@@ -372,7 +395,10 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       if(story.type!=="story" || story.category!=="feature" || !["draft","active","closed"].includes(story.status))
         invalid("STORY_UNVERIFIED","普通指派仅支持已核实的功能类研发需求");
       if (isClosedStatus(story.status)) invalid("STORY_CLOSED", "需求已关闭");
-      requireVisibleProductMember(ctx, story.productId, change.assignedTo);
+      const receiver=requireVisibleProductMember(ctx, story.productId, change.assignedTo);
+      if(!storyScope(ctx.principal,story,"story.assign",receiver))
+        throw new BztError("FORBIDDEN","接收人与需求指派权限没有共同范围",403);
+      requireAction(ctx,{...story,assignedTo:change.assignedTo},"story.assign");
       const warnings: string[] = [];
       if (story.assignedTo === change.assignedTo) invalid("NO_CHANGE", "责任人未变化");
       const before = { story: storySnap(story) };
@@ -402,8 +428,15 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       if (!design.relatedIds.includes(feature.id) || !feature.relatedIds.includes(design.id)) {
         invalid("UNVERIFIED_LINK", "设计与功能需求未双向核实关联");
       }
-      requireVisibleProductMember(ctx, design.productId, change.assignedTo);
-      const reviewTasks = currentReviews(ctx,design).sort((a,b)=>a.id-b.id);
+      const receiver=requireVisibleProductMember(ctx, design.productId, change.assignedTo);
+      requireAction(ctx,{...design,assignedTo:change.assignedTo},"story.handoff");
+      if (!design.storyVersion || design.review?.version!==design.storyVersion || design.review.result!=="pass" || !design.review.actionId)
+        invalid("REVIEW_UNVERIFIED","缺少当前版本明确通过的评审结论，任务完成或标题不能作为通过依据");
+      const reviews = currentReviews(ctx,design);
+      const reviewTasks = reviews.filter(t=>storyScope(ctx.principal,design,"story.handoff",receiver,feature,t))
+        .sort((a,b)=>a.id-b.id);
+      if(reviews.length && !reviewTasks.length)
+        throw new BztError("FORBIDDEN","评审、需求和接收人超出移交权限范围",403);
       if (reviewTasks.length === 0) {
         invalid("REVIEW_NOT_COMPLETED", "设计需求当前版本缺少可核实的已完成评审任务");
       }
@@ -417,7 +450,8 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
       const visibleStoryIds = new Set((visibleRowsOrNull(ctx, "story") ?? []).map((r) => r.id));
       const designBefore = {
         ...storySnap(design),
-        storyVersion: design.storyVersion ?? null,
+        storyVersion: design.storyVersion,
+        reviewActionId: design.review.actionId,
         relatedIds: design.relatedIds.filter((id) => visibleStoryIds.has(id)),
       };
       const featureBefore = {
@@ -529,7 +563,8 @@ export function verify(ctx: Context, change: Change, id: number, approved?: Plan
       if (!design.relatedIds.includes(feature.id) || !feature.relatedIds.includes(design.id)) return false;
       if (design.assignedTo === null || design.assignedTo !== change.assignedTo) return false;
       if (feature.assignedTo === null || feature.assignedTo !== change.assignedTo) return false;
-      if (approved && approved.before.design?.storyVersion !== design.storyVersion) return false;
+      if (approved && (approved.before.design?.storyVersion !== design.storyVersion ||
+        approved.before.design?.reviewActionId!==design.review?.actionId)) return false;
       return currentReviews(ctx,design).some(t => !approved ||
         approved.before.reviewTasks?.some(r=>r.id===t.id && r.revision===t.revision));
     }

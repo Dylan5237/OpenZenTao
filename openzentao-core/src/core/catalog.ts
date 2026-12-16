@@ -16,7 +16,8 @@ const task = {storyId: id, executionId: id, title, assignedTo: account, deadline
 const detailText = z.string().trim().min(1).max(4000).regex(/^[^<>\u0000]*$/u);
 export const changeSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind: z.literal("task.create"), ...task}),
-  z.strictObject({kind: z.literal("task.reschedule"), taskId: id, deadline: z.iso.date()}),
+  z.strictObject({kind: z.literal("task.reschedule"), taskId: id, deadline: z.iso.date(),
+    reason: z.string().trim().min(1).max(300).regex(/^[^\u0000-\u001f<>]*$/u)}),
   z.strictObject({kind: z.literal("task.relink"), taskId: id, storyId: id}),
   z.strictObject({kind: z.literal("task.assign"), taskId: id, assignedTo: account}),
   z.strictObject({kind: z.literal("story.create"), productId: id, title, spec: detailText,

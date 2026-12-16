@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { nativeWrite } from '../../dist/api/write.js';
+import { ZenTao } from '../../dist/api/native.js';
 
 const TOKEN = 'personal-token-0123456789abcdef';
 const TODAY = '2026-12-16';
@@ -37,6 +38,7 @@ function rows() {
       planIds: [], executionIds: [11], relatedIds: [104], spec: '旧描述', verify: '旧验收' },
     { ...common, kind: 'story', id: 104, productId: 1, title: '设计需求', status: 'active',
       type: 'story', storyVersion: 1, category: 'design', stage: 'designed', assignedTo: 'alice', openedBy: 'bob',
+      review: {version:1,actionId:7,result:'pass'},
       planIds: [], executionIds: [11], relatedIds: [101], spec: '设计描述', verify: '设计验收' },
     { ...common, kind: 'task', id: 201, productId: 1, title: '实现任务', status: 'wait',
       assignedTo: 'alice', openedBy: 'alice', storyId: 101, executionId: 11, parentId: null,
@@ -167,7 +169,7 @@ test('v2 子任务明确传递父任务和原生需求，父任务回执不匹�
 test('改期只发送 deadline，回执不匹配或缺失时保持 unknown 且只发一次', async (t) => {
   let response = () => ({ body: { id: '201', deadline: '2030-06-01' } });
   const { base, calls } = await mock(t, () => response());
-  const change = { kind: 'task.reschedule', taskId: 201, deadline: '2030-06-01' };
+  const change = { kind: 'task.reschedule', taskId: 201, deadline: '2030-06-01', reason: '客户调整上线' };
 
   const ok = await nativeWrite(base, principal(), change, snapshot(), 'op.11', TODAY);
   assert.deepEqual(ok, { status: 'accepted', id: 201 });
@@ -360,7 +362,7 @@ test("响应同时给出拒绝和对象编号时不把矛盾回执当成可重�
   let status=200;
   const {base,calls}=await mock(t,()=>({status,body:{id:201,status:"fail",error:"fixture"}}));
   for(status of [200,400]){
-    const update=await nativeWrite(base,principal(),{kind:"task.reschedule",taskId:201,deadline:"2030-04-12"},snapshot(),"contradiction",TODAY);
+    const update=await nativeWrite(base,principal(),{kind:"task.reschedule",taskId:201,deadline:"2030-04-12",reason:"客户调整上线"},snapshot(),"contradiction",TODAY);
     assert.equal(update.status,"unknown");
     assert.equal((await nativeWrite(base,principal(),createChange,snapshot(),"ambiguous",TODAY)).status,"unknown");
   }
@@ -377,4 +379,57 @@ test("明确拒绝和暂时故障分开处理，均不自动重发",async t=>{
     if(code)assert.equal(receipt.code,code);
   }
   assert.equal(calls.length,5);
+});
+
+test("改期缺少或非法 reason 在发出前拒绝，改期只发送 deadline", async (t) => {
+  const { base, calls } = await mock(t, () => ({ body: { id: 201, deadline: "2030-06-01" } }));
+  for (const bad of [
+    { kind: "task.reschedule", taskId: 201, deadline: "2030-06-01" },
+    { kind: "task.reschedule", taskId: 201, deadline: "2030-06-01", reason: "   " },
+    { kind: "task.reschedule", taskId: 201, deadline: "2030-06-01", reason: "x".repeat(301) },
+    { kind: "task.reschedule", taskId: 201, deadline: "2030-06-01", reason: "含<尖括号>" },
+  ]) {
+    const result = await nativeWrite(base, principal(), bad, snapshot(), "fixed", TODAY);
+    assert.equal(result.status, "failed");
+  }
+  assert.equal(calls.length, 0);
+  const ok = await nativeWrite(base, principal(),
+    { kind: "task.reschedule", taskId: 201, deadline: "2030-06-01", reason: "客户调整上线" },
+    snapshot(), "fixed", TODAY);
+  assert.deepEqual(ok, { status: "accepted", id: 201 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "PUT");
+  assert.equal(calls[0].url, "/api.php/v1/tasks/201");
+  assert.deepEqual(calls[0].body, { deadline: "2030-06-01" });
+});
+
+test("网关写入使用传入 dispatchDay 或时钟当天，不重算跨日偏差", async (t) => {
+  let nextId = 910;
+  const { base, calls } = await mock(t, () => ({
+    status: 201,
+    body: {
+      id: ++nextId, execution: 11, story: 101, name: "实现登录", type: "devel",
+      assignedTo: { account: "alice" }, deadline: "2030-05-12", estimate: 3,
+    },
+  }));
+  // 时钟为 +08 的 2026-12-17 00:00:01，传入的 dispatchDay 仍是 2026-12-16。
+  let now = Date.UTC(2026, 11, 16, 16, 0, 1);
+  const gateway = new ZenTao(base, () => now);
+  const first = await gateway.write(principal(), createChange, snapshot(), "op.d1", "2026-12-16");
+  assert.deepEqual(first, { status: "accepted", id: 911 });
+  assert.equal(calls[0].body.estStarted, "2026-12-16");
+
+  // 时钟跨至次日，仍使用主控传入的同一 dispatchDay。
+  now = Date.UTC(2026, 11, 17, 16, 0, 1);
+  const second = await gateway.write(principal(), createChange, snapshot(), "op.d2", "2026-12-16");
+  assert.deepEqual(second, { status: "accepted", id: 912 });
+  assert.equal(calls[1].body.estStarted, "2026-12-16");
+
+  const clocked = await gateway.write(principal(), createChange, snapshot(), "op.d3");
+  assert.deepEqual(clocked, { status: "accepted", id: 913 });
+  assert.equal(calls[2].body.estStarted, "2026-12-18");
+
+  const bad = await gateway.write(principal(), createChange, snapshot(), "op.d4", "2026-13-99");
+  assert.equal(bad.status, "failed");
+  assert.equal(calls.length, 3);
 });

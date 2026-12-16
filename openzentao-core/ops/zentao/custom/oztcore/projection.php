@@ -1,9 +1,13 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/projection-detail.php';
+
 /** OpenZenTao 1.0. Every join starts with the current user's verified scope. */
 trait OztProjection
 {
+    use OztProjectionDetail;
+
     private function base(string $kind, array $r, array $allowed = []): array
     {
         return ['kind' => $kind, 'id' => (int)$r['id'], 'productId' => (int)$r['product'],
@@ -44,17 +48,22 @@ trait OztProjection
         $bugs = $builds = [];
         if ($allow['bug']) {
             foreach ($this->rows('SELECT id,product,project,execution,story,task,title,assignedTo,openedBy,
-                status,resolution,resolvedBuild,severity FROM ' . TABLE_BUG .
+                status,resolution,resolvedBuild,severity,feedbackBy,resolvedBy,openedDate FROM ' . TABLE_BUG .
                 " WHERE product IN ($products) AND deleted='0' ORDER BY id") as $r) {
                 $p=(int)$r['product']; $project=(int)$r['project']; $e=(int)$r['execution'];
                 if ($project && (!isset($projects[$project]) || !$this->projectCan($project,'bug','browse')
                     || !$this->projectCan($project,'bug','view'))) continue;
                 if ($e && (!isset($executions[$e][$p]) || ($project && $executions[$e][$p]['projectId'] !== $project))) continue;
+                $resolvedBy=$this->accountName($r['resolvedBy']);
                 $bug=$this->base('bug',$r) + $this->actor($r) + [
                     'storyId'=>isset($stories[$r['story']]) ? (int)$r['story'] : null,
                     'taskId'=>isset($tasks[$r['task']]) ? (int)$r['task'] : null,
                     'severity'=>(int)$r['severity'], 'resolution'=>$r['resolution'] ?: null,
-                    'resolvedBuildId'=>null];
+                    'resolvedBuildId'=>null,
+                    'feedbackBy'=>($r['feedbackBy'] === null || $r['feedbackBy'] === '') ? null : (string)$r['feedbackBy'],
+                    'resolvedBy'=>$resolvedBy,
+                    'openedAt'=>$this->timestamp($r['openedDate'])];
+                if (trim((string)$r['resolvedBy']) !== '' && $resolvedBy === null) $bug['gaps'][]='RESOLVED_BY_UNVERIFIED';
                 if (($r['story'] && !$bug['storyId']) || ($r['task'] && !$bug['taskId'])) $bug['gaps'][]='RELATION_UNVERIFIED';
                 $bugs[$r['id']]=[$bug, $r['resolvedBuild'], $project];
             }
@@ -110,7 +119,8 @@ trait OztProjection
         $productIds = $this->ids($this->scope('products'));
         $sprintIds = $this->ids($this->scope('sprints'));
         $projects = array_flip($this->scope('projects'));
-        $products = $stories = $executions = $members = $plans = $tasks = [];
+        $products = $stories = $executions = $members = $plans = $tasks = $visibleAccounts = [];
+        $productGaps = $productRowIndex = [];
         $allow = [
             'product' => $this->can('product', 'all') && $this->can('product', 'view'),
             'execution' => $this->can('execution', 'all') && $this->can('execution', 'view'),
@@ -127,14 +137,16 @@ trait OztProjection
         foreach ($this->rows('SELECT id,id product,name,status FROM ' . TABLE_PRODUCT .
             " WHERE id IN ($productIds) AND shadow='0' AND deleted='0' ORDER BY id") as $r) {
             $products[(int)$r['id']] = true;
-            if ($allow['product']) $rows[] = $this->base('product', $r,
-                $this->can('story', 'create') ? ['story.create'] : []);
+            if ($allow['product']) {
+                $productRowIndex[(int)$r['id']] = count($rows);
+                $rows[] = $this->base('product', $r, $this->can('story', 'create') ? ['story.create'] : []);
+            }
         }
         $productIds = $this->ids(array_keys($products));
         if ($allow['story']) {
             if (!$this->can('story','view') || !$this->can('requirement','view')) $gaps[] = 'STORY_TYPE_RESTRICTED';
             $storyData = $this->rows('SELECT s.id,s.product,s.title,s.status,s.type,s.category,s.branch,s.stage,s.version,s.openedBy,
-                s.assignedTo,s.lastEditedDate,s.linkStories,s.linkRequirements,sp.id specId,sp.spec,sp.verify
+                s.assignedTo,s.lastEditedDate,s.reviewedBy,s.reviewedDate,s.linkStories,s.linkRequirements,sp.id specId,sp.spec,sp.verify
                 FROM ' . TABLE_STORY . ' s LEFT JOIN ' . TABLE_STORYSPEC . " sp ON sp.story=s.id AND sp.version=s.version
                 WHERE s.product IN ($productIds) AND s.deleted='0' AND FIND_IN_SET('rnd',s.vision) ORDER BY s.id");
             foreach ($storyData as $r) {
@@ -176,15 +188,32 @@ trait OztProjection
                 if (($stories[$a]['type'] ?? null) === $r['AType']
                     && (!isset($stories[$b]) || $stories[$b]['type'] === $r['BType'])) $relate($a,$b);
             }
+            $this->storyReviews($stories);
         }
 
         if ($allow['execution']) {
+            // Reduce coverage to a boolean per visible product. Never select a hidden execution
+            // identifier, title, task or count for the response.
+            if ($allow['task']) {
+                $projectIds = $this->ids(array_keys($projects));
+                foreach ($this->rows('SELECT DISTINCT pp.product FROM ' . TABLE_PROJECTPRODUCT .
+                    ' pp JOIN ' . TABLE_PROJECT . " e ON e.id=pp.project WHERE pp.product IN ($productIds)
+                    AND e.type IN ('sprint','stage','kanban') AND e.deleted='0' AND e.isTpl='0'
+                    AND (e.id NOT IN ($sprintIds) OR e.project NOT IN ($projectIds))") as $r) {
+                    $productGaps[(int)$r['product']] = true;
+                }
+            }
             $pairs = $this->rows('SELECT DISTINCT e.id,e.name,e.project,e.status,e.`begin`,e.`end`,p.product
                 FROM ' . TABLE_PROJECT . ' e JOIN ' . TABLE_PROJECTPRODUCT . " p ON p.project=e.id
                 WHERE e.id IN ($sprintIds) AND e.deleted='0' AND p.product IN ($productIds) ORDER BY e.id,p.product");
             foreach ($pairs as $r) {
                 $project = (int)$r['project'];
-                if (!isset($projects[$project]) || !$this->projectCan($project, 'execution', 'view')) continue;
+                $p = (int)$r['product'];
+                if (!isset($projects[$project])) continue;
+                if (!$this->projectCan($project, 'execution', 'view')) {
+                    if ($allow['task'] && isset($products[$p])) $productGaps[$p] = true;
+                    continue;
+                }
                 $actions = [];
                 if ($this->projectCan($project,'task','create')) $actions[] = 'task.create';
                 if ($this->projectCan($project,'task','edit')) $actions[] = 'task.relink';
@@ -209,6 +238,7 @@ trait OztProjection
                 foreach ($teams as $r) {
                     if (!$this->accountName($r['account'])) continue;
                     foreach (array_keys($executions[$r['root']] ?? []) as $p) {
+                        $visibleAccounts[$p][$r['account']] = true;
                         $executions[$r['root']][$p]['memberAccounts'][] = $r['account'];
                         $key=$p . ':' . $r['id'];
                         $members[$key] ??= $this->base('member', $r+['product'=>$p]) + ['account'=>$r['account'],'executionIds'=>[]];
@@ -235,24 +265,35 @@ trait OztProjection
         if ($allow['task']) {
             $taskData = $this->rows('SELECT t.id,t.project,t.execution,t.story,t.parent,t.isParent,t.name,t.type,t.mode,t.status,
                 t.assignedTo,t.openedBy,t.estimate,t.deadline,t.estStarted,t.lastEditedDate,t.left,t.consumed,t.storyVersion,
-                IF(t.story>0,s.product,m.root) product
+                t.module,t.closedReason,t.finishedBy,IF(t.story>0,s.product,m.root) product
                 FROM ' . TABLE_TASK . ' t LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story LEFT JOIN ' .
                 TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
                 WHERE t.execution IN ($sprintIds) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' ORDER BY t.id");
             foreach ($taskData as $r) {
                 $p=(int)$r['product']; $e=(int)$r['execution']; $project=(int)$r['project'];
                 if (!$p) { $gaps[]='TASK_PRODUCT_UNVERIFIED'; continue; }
-                if (!isset($executions[$e][$p]) || $executions[$e][$p]['projectId'] !== $project ||
-                    !$this->projectCan($project,'task','view') || !$this->projectCan($project,'execution','task')) continue;
+                if (!isset($executions[$e][$p]) || $executions[$e][$p]['projectId'] !== $project) continue;
+                if (!$this->projectCan($project,'task','view') || !$this->projectCan($project,'execution','task')) {
+                    if (isset($products[$p])) $productGaps[$p] = true;
+                    continue;
+                }
                 $actions=[];
                 if ($this->projectCan($project,'task','edit')) array_push($actions, 'task.reschedule','task.relink');
                 if ($this->projectCan($project,'task','assignTo') && $this->projectCan($project,'task','edit')) $actions[]='task.assign';
+                $closedReason=trim((string)$r['closedReason']);
+                $finishedBy=$this->accountName($r['finishedBy']);
+                if ($finishedBy !== null && !isset($visibleAccounts[$p][$finishedBy])) $finishedBy = null;
                 $task = $this->base('task',$r,$actions)+$this->actor($r)+[
                     'storyVersion'=>max(0, (int)$r['storyVersion']) ?: null,
-                    'type'=>($r['type']==='design' && str_starts_with($r['name'],'【评审】')) ? 'review' : $r['type'], 'executionId'=>$e,
+                    'type'=>(string)$r['type'], 'executionId'=>$e,
                     'parentId'=>max(0,(int)$r['parent']) ?: null, 'isParent'=>(bool)$r['isParent'],
                     'mode'=>$r['mode'] ?: 'single', 'deadline'=>$this->day($r['deadline']),'estimate'=>(float)$r['estimate'],
-                    'storyId'=>isset($stories[$r['story']]) ? (int)$r['story'] : null];
+                    'storyId'=>isset($stories[$r['story']]) ? (int)$r['story'] : null,
+                    'closedReason'=>$closedReason === '' ? null : $closedReason,
+                    'finishedBy'=>$finishedBy,
+                    'moduleId'=>(int)$r['module'] > 0 ? (int)$r['module'] : null,
+                    'projectId'=>$project > 0 ? $project : null,
+                    'team'=>[], 'assignmentId'=>null, 'deadlineEvents'=>[]];
                 if (!$task['storyId']) $task['gaps'][]=$r['story'] ? 'STORY_HIDDEN' : 'STORY_UNLINKED';
                 $tasks[$r['id']]=$task;
             }
@@ -262,11 +303,21 @@ trait OztProjection
                 }
             }
             unset($task);
+            $this->taskDetails($tasks, $visibleAccounts);
         }
         foreach ($executions as $byProduct) foreach ($byProduct as $item) $rows[]=$item;
         foreach ([$members,$stories,$plans,$tasks] as $group) foreach ($group as $item) $rows[]=$item;
         $this->quality($rows,$allow,$productIds,$projects,$executions,$stories,$tasks,$gaps);
+        foreach ($productRowIndex as $p => $index) {
+            if (!isset($productGaps[$p])) continue;
+            $rows[$index]['gaps'][] = 'TASK_PROGRESS_PARTIAL';
+            $rows[$index]['revision'] = hash('sha256', json_encode([$rows[$index]['revision'], $rows[$index]['gaps']], JSON_THROW_ON_ERROR));
+        }
         foreach ($rows as &$row) {
+            if (isset($productGaps[$row['productId']]) && !isset($productRowIndex[$row['productId']])
+                && in_array($row['kind'], ['story','plan','member','execution'], true)) {
+                $row['gaps'][]='TASK_PROGRESS_PARTIAL';
+            }
             foreach (['planIds','storyIds','executionIds','relatedIds','gaps'] as $key) {
                 if (isset($row[$key])) $row[$key] = array_values(array_unique($row[$key]));
             }

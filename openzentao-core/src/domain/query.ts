@@ -5,23 +5,14 @@ import { BztError, denied } from "../core/errors.js";
 import { find, select } from "../core/policy.js";
 import type { Context, Entity, Output, Row } from "../core/model.js";
 import {
-  addUnique, isClosedStatus, isOfficialReleaseStatus, isTaskDoneStatus,
-  leafTasks, mergeGaps, norm, visibleRowsOrNull,
+  addUnique, isClosedStatus, isOfficialReleaseStatus,
+  mergeGaps, norm, responsibleAccounts, visibleRowsOrNull,
 } from "./util.js";
+import {
+  ProgressIndex, type ProgressResult, storyReviewResult, taskClosedReason, taskStatusGaps,
+} from "./progress.js";
 
 type Formatted = Record<string, unknown> & { gaps: string[] };
-type Progress = {
-  leafTaskCount: number | null;
-  doneLeafTaskCount: number | null;
-  openLeafTaskCount: number | null;
-};
-type Counts = { total: number; done: number; open: number };
-
-const UNKNOWN_PROGRESS: Progress = {
-  leafTaskCount: null,
-  doneLeafTaskCount: null,
-  openLeafTaskCount: null,
-};
 
 class Visibility {
   private readonly rowsCache = new Map<Kind, readonly Row[] | null>();
@@ -107,8 +98,8 @@ function formatProduct(row: Entity<"product">): Formatted {
   };
 }
 
-function formatMember(row: Entity<"member">, progress: Progress): Formatted {
-  const gaps = mergeGaps(row.gaps);
+function formatMember(row: Entity<"member">, progress: ProgressResult): Formatted {
+  const gaps = mergeGaps(row.gaps, progress.gaps);
   if (progress.leafTaskCount === null) addUnique(gaps, "TASK_PROGRESS_UNAVAILABLE");
   return {
     kind: row.kind,
@@ -124,8 +115,8 @@ function formatMember(row: Entity<"member">, progress: Progress): Formatted {
   };
 }
 
-function formatExecution(row: Entity<"execution">, vi: Visibility, progress: Progress): Formatted {
-  const gaps = mergeGaps(row.gaps);
+function formatExecution(row: Entity<"execution">, vi: Visibility, progress: ProgressResult): Formatted {
+  const gaps = mergeGaps(row.gaps, progress.gaps);
   let projectId: number | null = row.projectId;
   if (!row.projectVisible) {
     projectId = null;
@@ -162,8 +153,9 @@ function formatExecution(row: Entity<"execution">, vi: Visibility, progress: Pro
   };
 }
 
-function formatStory(row: Entity<"story">, vi: Visibility, detail = false): Formatted {
-  const gaps = mergeGaps(row.gaps);
+function formatStory(row: Entity<"story">, vi: Visibility, progress: ProgressResult, detail = false): Formatted {
+  const gaps = mergeGaps(row.gaps, progress.gaps);
+  if(row.category==="design" && storyReviewResult(row)==="unverified") addUnique(gaps,"REVIEW_UNVERIFIED");
   if (row.stage === null) addUnique(gaps, "STAGE_UNKNOWN");
   if (row.assignedTo === null) addUnique(gaps, "ASSIGNED_TO_UNKNOWN");
   if (row.openedBy === null) addUnique(gaps, "OPENED_BY_UNKNOWN");
@@ -185,6 +177,10 @@ function formatStory(row: Entity<"story">, vi: Visibility, detail = false): Form
     planIds,
     executionIds,
     relatedIds,
+    leafTaskCount: progress.leafTaskCount,
+    doneLeafTaskCount: progress.doneLeafTaskCount,
+    openLeafTaskCount: progress.openLeafTaskCount,
+    reviewResult: storyReviewResult(row),
     ...(detail && row.spec !== undefined ? { spec: row.spec } : {}),
     ...(detail && row.verify !== undefined ? { verify: row.verify } : {}),
     gaps,
@@ -192,7 +188,7 @@ function formatStory(row: Entity<"story">, vi: Visibility, detail = false): Form
 }
 
 function formatTask(row: Entity<"task">, vi: Visibility): Formatted {
-  const gaps = mergeGaps(row.gaps);
+  const gaps = mergeGaps(row.gaps, taskStatusGaps(row));
   if (row.assignedTo === null) addUnique(gaps, "ASSIGNED_TO_UNKNOWN");
   if (row.openedBy === null) addUnique(gaps, "OPENED_BY_UNKNOWN");
   let storyId: number | null = row.storyId;
@@ -219,6 +215,21 @@ function formatTask(row: Entity<"task">, vi: Visibility): Formatted {
       addUnique(gaps, "EXECUTION_HIDDEN");
     }
   }
+  const responsible: string[] = [];
+  const visibleAccounts = vi.accounts();
+  const seenResponsible = new Set<string>();
+  let responsibleHidden = false;
+  for (const account of responsibleAccounts(row)) {
+    if (visibleAccounts !== null && visibleAccounts.has(row.productId + "/" + account)) {
+      if (!seenResponsible.has(account)) {
+        seenResponsible.add(account);
+        responsible.push(account);
+      }
+    } else {
+      responsibleHidden = true;
+    }
+  }
+  if (responsibleHidden) addUnique(gaps, "RESPONSIBLE_ACCOUNTS_HIDDEN");
   return {
     kind: row.kind,
     id: row.id,
@@ -235,48 +246,20 @@ function formatTask(row: Entity<"task">, vi: Visibility): Formatted {
     estimate: row.estimate,
     ...(row.mode !== undefined ? { mode: row.mode } : {}),
     ...(row.isParent !== undefined ? { isParent: row.isParent } : {}),
+    closedReason: taskClosedReason(row),
+    responsibleAccounts: responsible,
     gaps,
   };
 }
 
-type PlanTaskIndex = Map<number, Entity<"task">[]> | null;
-
-function planTaskIndex(vi: Visibility): PlanTaskIndex {
-  const tasks = vi.rows("task");
-  if (tasks === null) return null;
-  const index = new Map<number, Entity<"task">[]>();
-  for (const task of leafTasks(tasks)) {
-    if (task.storyId === null) continue;
-    const list = index.get(task.storyId);
-    if (list) list.push(task);
-    else index.set(task.storyId, [task]);
-  }
-  return index;
-}
-
-function formatPlan(row: Entity<"plan">, vi: Visibility, taskIndex: PlanTaskIndex): Formatted {
+function formatPlan(row: Entity<"plan">, vi: Visibility, progress: ProgressIndex): Formatted {
   const gaps = mergeGaps(row.gaps);
   const visibleStories = vi.ids("story");
   const storyIds = maskList(row.storyIds, visibleStories, "STORY_IDS_HIDDEN", gaps);
-  let progress: Progress = UNKNOWN_PROGRESS;
-  if (taskIndex === null) {
-    addUnique(gaps, "TASK_PROGRESS_UNAVAILABLE");
-  } else {
-    const seen = new Set<number>();
-    let total = 0;
-    let done = 0;
-    let open = 0;
-    for (const storyId of storyIds) {
-      for (const task of taskIndex.get(storyId) ?? []) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
-        total += 1;
-        if (isTaskDoneStatus(task.status)) done += 1;
-        else open += 1;
-      }
-    }
-    progress = { leafTaskCount: total, doneLeafTaskCount: done, openLeafTaskCount: open };
-    if (hasHiddenId(row.storyIds, visibleStories)) addUnique(gaps, "TASK_PROGRESS_PARTIAL");
+  const counts = progress.plan(row.productId, storyIds);
+  for (const gap of counts.gaps) addUnique(gaps, gap);
+  if (counts.leafTaskCount !== null && (hasHiddenId(row.storyIds, visibleStories) || gaps.includes("STORY_UNVERIFIED"))) {
+    addUnique(gaps, "TASK_PROGRESS_PARTIAL");
   }
   return {
     kind: row.kind,
@@ -287,9 +270,9 @@ function formatPlan(row: Entity<"plan">, vi: Visibility, taskIndex: PlanTaskInde
     begin: row.begin,
     end: row.end,
     storyIds,
-    leafTaskCount: progress.leafTaskCount,
-    doneLeafTaskCount: progress.doneLeafTaskCount,
-    openLeafTaskCount: progress.openLeafTaskCount,
+    leafTaskCount: counts.leafTaskCount,
+    doneLeafTaskCount: counts.doneLeafTaskCount,
+    openLeafTaskCount: counts.openLeafTaskCount,
     gaps,
   };
 }
@@ -344,6 +327,17 @@ function formatBug(row: Entity<"bug">, vi: Visibility, releases: ReleaseIndex): 
       addUnique(gaps, "BUILD_HIDDEN");
     }
   }
+  let resolvedBy: string | null = null;
+  const rawResolvedBy = typeof row.resolvedBy === "string" && row.resolvedBy.trim() !== ""
+    ? row.resolvedBy : null;
+  if (rawResolvedBy !== null) {
+    const accounts = vi.accounts();
+    if (accounts !== null && accounts.has(row.productId + "/" + rawResolvedBy)) {
+      resolvedBy = rawResolvedBy;
+    } else {
+      addUnique(gaps, "RESOLVED_BY_HIDDEN");
+    }
+  }
 
   const status = norm(row.status);
   const resolution = row.resolution?.trim() ?? "";
@@ -379,6 +373,7 @@ function formatBug(row: Entity<"bug">, vi: Visibility, releases: ReleaseIndex): 
     severity: row.severity,
     resolution: row.resolution,
     resolvedBuildId,
+    resolvedBy,
     resolved,
     accepted: null,
     acceptance: "unverified",
@@ -430,55 +425,6 @@ function formatRelease(row: Entity<"release">, vi: Visibility): Formatted {
     bugIds,
     gaps,
   };
-}
-
-function memberProgressMap(ctx: Context): Map<string, Counts> | null {
-  const tasks = visibleRowsOrNull(ctx, "task");
-  if (tasks === null) return null;
-  const map = new Map<string, Counts>();
-  for (const task of leafTasks(tasks)) {
-    if (task.assignedTo === null) continue;
-    const key = `${task.productId}:${task.assignedTo}`;
-    let counts = map.get(key);
-    if (counts === undefined) {
-      counts = { total: 0, done: 0, open: 0 };
-      map.set(key, counts);
-    }
-    counts.total += 1;
-    if (isTaskDoneStatus(task.status)) counts.done += 1;
-    else counts.open += 1;
-  }
-  return map;
-}
-
-function memberProgress(map: Map<string, Counts> | null, productId: number, account: string): Progress {
-  if (map === null) return UNKNOWN_PROGRESS;
-  const counts = map.get(`${productId}:${account}`) ?? { total: 0, done: 0, open: 0 };
-  return {
-    leafTaskCount: counts.total,
-    doneLeafTaskCount: counts.done,
-    openLeafTaskCount: counts.open,
-  };
-}
-
-function executionProgressMap(ctx: Context): Map<string, Counts> | null {
-  const tasks=visibleRowsOrNull(ctx,"task");
-  if(!tasks)return null;
-  const map=new Map<string,Counts>();
-  for(const task of leafTasks(tasks)) {
-    const key=task.productId+"/"+task.executionId;
-    const counts=map.get(key)??{total:0,done:0,open:0};
-    counts.total++;
-    if(isTaskDoneStatus(task.status))counts.done++;else counts.open++;
-    map.set(key,counts);
-  }
-  return map;
-}
-
-function executionProgress(map: Map<string, Counts> | null, row:Entity<"execution">): Progress {
-  if(map===null)return UNKNOWN_PROGRESS;
-  const {total,done,open}=map.get(row.productId+"/"+row.id)??{total:0,done:0,open:0};
-  return {leafTaskCount:total,doneLeafTaskCount:done,openLeafTaskCount:open};
 }
 
 function executionProducts(ctx:Context, id?:number, product?:number):Set<number>|undefined {
@@ -572,8 +518,9 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && (idSet === null || idSet.has(r.id))
           && keywordMatches([r.title, r.account], q.keyword))
         .sort((a, b) => a.id - b.id);
-      const progressMap = memberProgressMap(ctx);
-      return paginateRows(ctx, rows, q, (r) => formatMember(r, memberProgress(progressMap, r.productId, r.account)));
+      const vi = new Visibility(ctx);
+      const progress = new ProgressIndex(ctx, vi.rows("task"));
+      return paginateRows(ctx, rows, q, (r) => formatMember(r, progress.member(r.productId, r.account)));
     }
     case "query_executions": {
       const q = schemas.query_executions.parse(input);
@@ -591,8 +538,8 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && (storyId === undefined || r.storyIds.includes(storyId)))
         .sort((a, b) => a.id - b.id);
       const vi = new Visibility(ctx);
-      const progressMap = executionProgressMap(ctx);
-      return paginateRows(ctx, rows, q, (r) => formatExecution(r, vi, executionProgress(progressMap, r)));
+      const progress = new ProgressIndex(ctx, vi.rows("task"));
+      return paginateRows(ctx, rows, q, (r) => formatExecution(r, vi, progress.execution(r.productId, r.id)));
     }
     case "query_stories": {
       const q = schemas.query_stories.parse(input);
@@ -619,7 +566,8 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && (q.relatedTo === undefined || r.relatedIds.includes(q.relatedTo)))
         .sort((a, b) => a.id - b.id);
       const vi = new Visibility(ctx);
-      return paginateRows(ctx, rows, q, (r) => formatStory(r, vi));
+      const progress = new ProgressIndex(ctx, vi.rows("task"));
+      return paginateRows(ctx, rows, q, (r) => formatStory(r, vi, progress.story(r.productId, r.id)));
     }
     case "query_tasks": {
       const q = schemas.query_tasks.parse(input);
@@ -640,7 +588,7 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && (q.executionId === undefined || r.executionId === q.executionId)
           && (q.storyId === undefined || r.storyId === q.storyId)
           && (q.parentId === undefined || r.parentId === q.parentId)
-          && (q.assignedToMe !== true || r.assignedTo === account)
+          && (q.assignedToMe !== true || r.assignedTo === account || responsibleAccounts(r).includes(account))
           && (q.assignedTo === undefined || r.assignedTo === q.assignedTo)
           && (q.dueFrom === undefined && q.dueTo === undefined
             || (r.deadline !== null
@@ -663,8 +611,8 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && keywordMatches([r.title], q.keyword))
         .sort((a, b) => a.id - b.id);
       const vi = new Visibility(ctx);
-      const taskIndex = planTaskIndex(vi);
-      return paginateRows(ctx, rows, q, (r) => formatPlan(r, vi, taskIndex));
+      const progress = new ProgressIndex(ctx, vi.rows("task"));
+      return paginateRows(ctx, rows, q, (r) => formatPlan(r, vi, progress));
     }
     case "query_bugs": {
       const q = schemas.query_bugs.parse(input);
@@ -766,41 +714,38 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
         }
       }
       if (accessible === 0) denied();
-      const allVisibleIds = new Set<number>();
-      for (const r of storyRows) allVisibleIds.add(r.id);
-      for (const r of taskRows) allVisibleIds.add(r.id);
-      for (const r of bugRows) allVisibleIds.add(r.id);
-      if (q.ids !== undefined) {
-        for (const id of q.ids) {
-          if (!allVisibleIds.has(id)) denied();
-        }
-      }
+      if(q.ids)ensureIdsVisible([...storyRows,...taskRows,...bugRows],q);
       const idSet = toIdSet(q.ids);
       const account = ctx.principal.account;
-      const common = (r: { id: number; productId: number; status: string; title: string; assignedTo: string | null }): boolean =>
-        r.assignedTo === account
-        && (q.productId === undefined || r.productId === q.productId)
+      const common = (r: { id: number; productId: number; status: string; title: string }): boolean =>
+        (q.productId === undefined || r.productId === q.productId)
         && (idSet === null || idSet.has(r.id))
         && statusMatches(r.status, q)
         && keywordMatches([r.title], q.keyword);
+      const assignedToMe = (r: { assignedTo: string | null }): boolean => r.assignedTo === account;
       type Entry =
         | { kind: "story"; row: Entity<"story"> }
         | { kind: "task"; row: Entity<"task"> }
         | { kind: "bug"; row: Entity<"bug"> };
       const entries: Entry[] = [];
-      for (const r of storyRows) if (common(r)) entries.push({ kind: "story", row: r });
-      for (const r of taskRows) if (common(r)) entries.push({ kind: "task", row: r });
-      for (const r of bugRows) if (common(r)) entries.push({ kind: "bug", row: r });
+      for (const r of storyRows) if (common(r) && assignedToMe(r)) entries.push({ kind: "story", row: r });
+      for (const r of taskRows) {
+        if (common(r) && (assignedToMe(r) || responsibleAccounts(r).includes(account))) {
+          entries.push({ kind: "task", row: r });
+        }
+      }
+      for (const r of bugRows) if (common(r) && assignedToMe(r)) entries.push({ kind: "bug", row: r });
       const order: Record<"story" | "task" | "bug", number> = { story: 0, task: 1, bug: 2 };
       entries.sort((a, b) => order[a.kind] - order[b.kind] || a.row.id - b.row.id);
       const vi = new Visibility(ctx);
+      const progress = new ProgressIndex(ctx, vi.rows("task"));
       const releases = releaseIndex(vi);
       return paginateRows(
         ctx,
         entries,
         q,
         (entry) => {
-          if (entry.kind === "story") return formatStory(entry.row, vi);
+          if (entry.kind === "story") return formatStory(entry.row, vi, progress.story(entry.row.productId, entry.row.id));
           if (entry.kind === "task") return formatTask(entry.row, vi);
           return formatBug(entry.row, vi, releases);
         },
@@ -815,19 +760,21 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
         case "product":
           return singleOutput(ctx, formatProduct(row));
         case "member": {
-          const map = memberProgressMap(ctx);
-          return singleOutput(ctx, formatMember(row, memberProgress(map, row.productId, row.account)));
+          const progress = new ProgressIndex(ctx, vi.rows("task"));
+          return singleOutput(ctx, formatMember(row, progress.member(row.productId, row.account)));
         }
         case "execution": {
-          const map = executionProgressMap(ctx);
-          return singleOutput(ctx, formatExecution(row, vi, executionProgress(map, row)));
+          const progress = new ProgressIndex(ctx, vi.rows("task"));
+          return singleOutput(ctx, formatExecution(row, vi, progress.execution(row.productId, row.id)));
         }
-        case "story":
-          return singleOutput(ctx, formatStory(row, vi, true));
+        case "story": {
+          const progress = new ProgressIndex(ctx, vi.rows("task"));
+          return singleOutput(ctx, formatStory(row, vi, progress.story(row.productId, row.id), true));
+        }
         case "task":
           return singleOutput(ctx, formatTask(row, vi));
         case "plan":
-          return singleOutput(ctx, formatPlan(row, vi, planTaskIndex(vi)));
+          return singleOutput(ctx, formatPlan(row, vi, new ProgressIndex(ctx, vi.rows("task"))));
         case "bug":
           return singleOutput(ctx, formatBug(row, vi, releaseIndex(vi)));
         case "build":

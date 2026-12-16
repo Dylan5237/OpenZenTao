@@ -52,3 +52,56 @@ test('分别启动 HTTP、CLI、MCP 进程核对本人查询、拒绝和缺口',
   assert.equal(reject.code,1);
   for(const body of [reject.values[0],result(4).structuredContent,await req(bad)])assert.equal(body.error.code,'INVALID_INPUT');
 });
+
+test('三端共享同一个签名挑战、强制规则、查重提示和回执，不能凭客户端确认字段提交',{timeout:60000},async t=>{
+  const demo=createDemo({clock:()=>Date.parse("2026-12-16T10:00:00+08:00")});
+  const server=createHttpServer(demo.invoke);
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  t.after(()=>{server.close();demo.close()});
+  const url="http://127.0.0.1:"+server.address().port;
+  const creds={OZT_URL:url,OZT_TOKEN:demo.tokens.alice};
+  const http=async(name,args)=>(await fetch(url+"/v1/"+name,{
+    headers:{authorization:"Bearer "+creds.OZT_TOKEN,"content-type":"application/json"},
+    method:"POST",body:JSON.stringify(args)})).json();
+  const cli=async(name,args)=>(await client("cli",[name,"-"],JSON.stringify(args),creds)).values[0];
+  const mcp=async(name,args)=>{
+    const requests=[
+      {id:1,method:"initialize",params:{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"signed-parity",version:"1"}}},
+      {method:"notifications/initialized"},
+      {id:2,method:"tools/call",params:{name,arguments:args}},
+    ];
+    const p=await client("mcp",[],requests.map(r=>JSON.stringify({jsonrpc:"2.0",...r})).join("\n")+"\n",creds);
+    return p.values.find(r=>r.id===2)?.result?.structuredContent;
+  };
+  const clients=[http,cli,mcp];
+  const create={kind:"task.create",storyId:101,executionId:11,assignedTo:"alice",title:"跨端联调",deadline:"2030-03-01"};
+  const request=(c,key="isolation-preview")=>({changes:[c],idempotencyKey:key});
+  const {storyId,...unlinked}=create;
+  for(const [c,code] of [[unlinked,"INVALID_INPUT"],[{kind:"task.finish",taskId:201},"UNSUPPORTED"],
+    [{kind:"task.reschedule",taskId:201,deadline:"2030-04-01"},"INVALID_INPUT"],
+    [{...create,storyId:104},"DESIGN_REJECTED"]]){
+    const replies=await Promise.all(clients.map(run=>run("preview_operation",request(c))));
+    assert.deepEqual(replies.map(r=>r.error?.code),[code,code,code]);
+  }
+  const story={kind:"story.create",productId:1,assignedTo:"alice",title:"补齐空列表反馈",spec:"对照",verify:"可查",category:"feature"};
+  for(const run of clients){
+    const r=await run("preview_operation",request(story,"isolated-duplicate-story"));
+    assert.ok(r.data.targets[0].warnings.some(text=>text.includes("#101")));
+  }
+  for(const [i,run] of clients.entries()){
+    const p=await run("preview_operation",request({...create,title:create.title+i},"cross-preview-"+i));
+    assert.ok(p.ok && p.data.status==="preview");
+    const opId=p.opId;
+    const fake=await run("confirm_operation",{opId,previewAck:true,proof:"x".repeat(86)});
+    assert.equal(fake.error.code,"CONFIRMATION_REQUIRED");
+    assert.equal(demo.gateway.calls,i);
+    const signed={opId,previewAck:true,proof:demo.sign(p.data,"alice")};
+    const r=await run("confirm_operation",signed);
+    assert.equal(r.data.status,"confirmed");
+    const replay=await clients[(i+1)%3]("confirm_operation",signed);
+    assert.deepEqual(replay.data,r.data);
+    const status=await clients[(i+2)%3]("get_operation",{opId});
+    assert.deepEqual(status.data,r.data);
+    assert.equal(demo.gateway.calls,i+1);
+  }
+});

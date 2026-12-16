@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { schemas, type Change, type Input } from "../core/catalog.js";
-import { today } from "../core/clock.js";
+import { digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
+import { ContextView, validateEvent, type EventRow, type ObjectKind } from "./event-view.js";
+import { Discovery, initDiscovery, type Candidate, type Destination } from "./discovery.js";
+import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
 import { BztError, denied } from "../core/errors.js";
-import type { Context, Entity, Output } from "../core/model.js";
-import { select } from "../core/policy.js";
+import type { Context, Output } from "../core/model.js";
 import type { Store } from "../core/store.js";
 import { changed, hash, type Authority } from "../core/trust.js";
 import { query } from "../domain/query.js";
-import { currentReviews, isTaskUnfinished } from "../domain/util.js";
 import type { Channel } from "../services/application.js";
 import { demoSettings, eventKinds, settingsSchema } from "./settings.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
@@ -19,19 +20,7 @@ export type { EventKind, RecipientSettings, Settings } from "./settings.js";
 export { SimulatedTransport } from "./transport.js";
 export type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
 
-type ObjectKind = "task" | "story" | "bug";
 type MessageStatus = "pending" | "retry" | "accepted" | "failed" | "unknown" | "expired" | "canceled";
-
-type EventState =
-  | { kind: "task_due"; deadline: string }
-  | { kind: "task_rescheduled"; deadline: string }
-  | { kind: "design_handoff"; featureId: number; storyVersion: number }
-  | {
-    kind: "bug_release_check";
-    resolvedBuildId: number | null;
-    releaseIds: number[];
-    officiallyReleased: boolean;
-  };
 
 type MessageRow = {
   id: string;
@@ -40,6 +29,7 @@ type MessageRow = {
   external_id: string;
   event_kind: EventKind;
   event_key: string;
+  source: string;
   event_state: string;
   object_kind: ObjectKind;
   object_id: number;
@@ -82,14 +72,6 @@ type CollectorState = {
   ctx: Context | null;
 };
 
-type EventRow = {
-  event_kind: EventKind;
-  object_kind: ObjectKind;
-  object_id: number;
-  product_id: number;
-  account: string;
-};
-
 export type TickResult = {
   ok: boolean;
   status: string;
@@ -102,7 +84,6 @@ export type TickResult = {
   gaps: string[];
 };
 
-const SHANGHAI_OFFSET = 8 * 3600000;
 const SAFE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SAFE_RECEIPT_ID = /^[A-Za-z0-9_.-]{1,80}$/;
 const SAFE_TRANSPORT = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -115,7 +96,7 @@ const safeTransport = (value: unknown): string =>
   typeof value === "string" && SAFE_TRANSPORT.test(value) ? value : "transport";
 
 const isScanEvent = (event: EventKind): boolean =>
-  event === "task_due" || event === "bug_release_check";
+  event !== "task_rescheduled" && event !== "design_handoff";
 
 const str = (value: unknown): string => (typeof value === "string" ? value : String(value ?? ""));
 const num = (value: unknown): number => (typeof value === "number" ? value : Number(value ?? 0));
@@ -123,7 +104,6 @@ const nullableStr = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 const nullableNum = (value: unknown): number | null =>
   value === null || value === undefined ? null : Number(value);
-const norm = (value: unknown): string => str(value).trim().toLowerCase();
 
 function toMessageRow(raw: Record<string, unknown>): MessageRow {
   return {
@@ -133,6 +113,7 @@ function toMessageRow(raw: Record<string, unknown>): MessageRow {
     external_id: str(raw.external_id),
     event_kind: str(raw.event_kind) as EventKind,
     event_key: str(raw.event_key),
+    source: str(raw.source),
     event_state: str(raw.event_state),
     object_kind: str(raw.object_kind) as ObjectKind,
     object_id: num(raw.object_id),
@@ -184,224 +165,6 @@ function classifyCheckError(error: unknown): { state: "revoked" | "stale" | "una
   return { state: "unavailable", gap: "SNAPSHOT_PARTIAL" };
 }
 
-function inQuiet(quiet: { from: string; to: string }, now: number): boolean {
-  const local = new Date(now + SHANGHAI_OFFSET);
-  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
-  const parse = (value: string): number => {
-    const [hours, mins] = value.split(":");
-    return Number(hours ?? 0) * 60 + Number(mins ?? 0);
-  };
-  const from = parse(quiet.from);
-  const to = parse(quiet.to);
-  return from < to ? minutes >= from && minutes < to : minutes >= from || minutes < to;
-}
-
-function addDays(isoDate: string, days: number): string {
-  return new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-}
-
-function parseEventState(raw: string): EventState | null {
-  if (!raw) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const value = parsed as Record<string, unknown>;
-  if (value.kind === "task_due" || value.kind === "task_rescheduled") {
-    if (typeof value.deadline !== "string") return null;
-    return { kind: value.kind, deadline: value.deadline };
-  }
-  if (value.kind === "design_handoff") {
-    if (typeof value.featureId !== "number" || !Number.isInteger(value.featureId)) return null;
-    if (typeof value.storyVersion !== "number" || !Number.isSafeInteger(value.storyVersion) || value.storyVersion < 1) return null;
-    return { kind: "design_handoff", featureId: value.featureId, storyVersion: value.storyVersion };
-  }
-  if (value.kind === "bug_release_check") {
-    if (!Array.isArray(value.releaseIds)) return null;
-    if (typeof value.officiallyReleased !== "boolean") return null;
-    const resolvedBuildId = value.resolvedBuildId === null
-      ? null
-      : typeof value.resolvedBuildId === "number" ? value.resolvedBuildId : undefined;
-    if (resolvedBuildId === undefined) return null;
-    const releaseIds: number[] = [];
-    for (const id of value.releaseIds) {
-      if (typeof id !== "number" || !Number.isInteger(id)) return null;
-      releaseIds.push(id);
-    }
-    releaseIds.sort((a, b) => a - b);
-    return {
-      kind: "bug_release_check",
-      resolvedBuildId,
-      releaseIds,
-      officiallyReleased: value.officiallyReleased,
-    };
-  }
-  return null;
-}
-
-/**
- * Batch view over one context snapshot. Each kind is selected at most once per view so
- * scanning many objects does not re-run the full query per object.
- */
-class ContextView {
-  private tasks: Map<number, Entity<"task">> | null = null;
-  private tasksError: unknown = null;
-  private tasksFailed = false;
-  private stories: Map<number, Entity<"story">> | null = null;
-  private storiesError: unknown = null;
-  private storiesFailed = false;
-  private bugs: Map<number, Record<string, unknown>> | null = null;
-  private bugsError: unknown = null;
-  private bugsLoaded = false;
-
-  constructor(private readonly ctx: Context) {}
-
-  hasCurrentReview(story: Entity<"story">): boolean {
-    return currentReviews(this.ctx,story).length > 0;
-  }
-
-  task(id: number): Entity<"task"> | undefined {
-    if (!this.tasksFailed && this.tasks === null) {
-      try {
-        const map = new Map<number, Entity<"task">>();
-        for (const row of select(this.ctx, "task")) map.set(row.id, row);
-        this.tasks = map;
-      } catch (error) {
-        this.tasksFailed = true;
-        this.tasksError = error;
-      }
-    }
-    if (this.tasksFailed) throw this.tasksError;
-    return this.tasks?.get(id);
-  }
-
-  story(id: number): Entity<"story"> | undefined {
-    if (!this.storiesFailed && this.stories === null) {
-      try {
-        const map = new Map<number, Entity<"story">>();
-        for (const row of select(this.ctx, "story")) map.set(row.id, row);
-        this.stories = map;
-      } catch (error) {
-        this.storiesFailed = true;
-        this.storiesError = error;
-      }
-    }
-    if (this.storiesFailed) throw this.storiesError;
-    return this.stories?.get(id);
-  }
-
-  bug(id: number): Record<string, unknown> | undefined {
-    if (!this.bugsLoaded) {
-      this.bugsLoaded = true;
-      try {
-        const map = new Map<number, Record<string, unknown>>();
-        let page = 1;
-        for (;;) {
-          const out = query(this.ctx, "query_bugs", { page, limit: 200 });
-          const data = out.data as { items?: unknown; hasMore?: unknown };
-          const items = Array.isArray(data.items) ? data.items : [];
-          for (const item of items) {
-            if (!item || typeof item !== "object") continue;
-            const row = item as Record<string, unknown>;
-            if (typeof row.id === "number") map.set(row.id, row);
-          }
-          if (data.hasMore !== true) break;
-          page++;
-          if (page > 10000) {
-            throw new BztError("SNAPSHOT_TRUNCATED", "Bug 快照过大", 409);
-          }
-        }
-        this.bugs = map;
-      } catch (error) {
-        this.bugsError = error;
-      }
-    }
-    if (this.bugsError) throw this.bugsError;
-    return this.bugs?.get(id);
-  }
-
-  hasVisible(kind: ObjectKind, id: number, productId: number): boolean {
-    if (kind === "task") {
-      const row = this.task(id);
-      return row !== undefined && row.productId === productId;
-    }
-    if (kind === "story") {
-      const row = this.story(id);
-      return row !== undefined && row.productId === productId;
-    }
-    const row = this.bug(id);
-    return row !== undefined && row.productId === productId;
-  }
-}
-
-function validateEvent(
-  view: ContextView,
-  row: EventRow,
-  state: EventState,
-  settings: Settings,
-  now: number,
-): boolean {
-  const expected: Record<EventState["kind"], { event: EventKind; object: ObjectKind }> = {
-    task_due: { event: "task_due", object: "task" },
-    task_rescheduled: { event: "task_rescheduled", object: "task" },
-    design_handoff: { event: "design_handoff", object: "story" },
-    bug_release_check: { event: "bug_release_check", object: "bug" },
-  };
-  const expectedKind = expected[state.kind];
-  if (row.event_kind !== expectedKind.event || row.object_kind !== expectedKind.object) return false;
-  if (state.kind === "task_due") {
-    const task = view.task(row.object_id);
-    if (!task || task.productId !== row.product_id || task.assignedTo !== row.account) return false;
-    if (typeof task.status !== "string" || !isTaskUnfinished(task.status)) return false;
-    if (typeof task.deadline !== "string" || task.deadline !== state.deadline) return false;
-    if (task.deadline > addDays(today(now), settings.limits.dueWithinDays)) return false;
-    return true;
-  }
-  if (state.kind === "task_rescheduled") {
-    const task = view.task(row.object_id);
-    if (!task || task.productId !== row.product_id || task.assignedTo !== row.account) return false;
-    if (typeof task.status !== "string" || !isTaskUnfinished(task.status)) return false;
-    if (typeof task.deadline !== "string" || task.deadline !== state.deadline) return false;
-    return true;
-  }
-  if (state.kind === "design_handoff") {
-    const story = view.story(row.object_id);
-    if (!story || story.productId !== row.product_id || story.assignedTo !== row.account) return false;
-    if (story.status !== "active" || story.type !== "story" || story.category !== "design") return false;
-    if (story.storyVersion !== state.storyVersion || !view.hasCurrentReview(story)) return false;
-    if (!Array.isArray(story.relatedIds) || !story.relatedIds.includes(state.featureId)) return false;
-    const feature = view.story(state.featureId);
-    if (!feature || feature.productId !== row.product_id || feature.assignedTo !== row.account) return false;
-    if (feature.status !== "active" || feature.type !== "story" || feature.category !== "feature") return false;
-    if (!Array.isArray(feature.relatedIds) || !feature.relatedIds.includes(story.id)) return false;
-    return true;
-  }
-  const bug = view.bug(row.object_id);
-  if (!bug || bug.productId !== row.product_id || bug.openedBy !== row.account) return false;
-  if (bug.resolved !== true) return false;
-  if (typeof bug.resolution !== "string" || norm(bug.resolution) !== "fixed") return false;
-  const resolvedBuildId = bug.resolvedBuildId === null || bug.resolvedBuildId === undefined
-    ? null : Number(bug.resolvedBuildId);
-  if (resolvedBuildId !== state.resolvedBuildId) return false;
-  const releaseIds: number[] = [];
-  if (Array.isArray(bug.releaseIds)) {
-    for (const id of bug.releaseIds) {
-      if (typeof id === "number" && Number.isInteger(id)) releaseIds.push(id);
-    }
-  }
-  releaseIds.sort((a, b) => a - b);
-  if (releaseIds.length !== state.releaseIds.length) return false;
-  for (let i = 0; i < releaseIds.length; i++) {
-    if (releaseIds[i] !== state.releaseIds[i]) return false;
-  }
-  if ((bug.officiallyReleased === true) !== state.officiallyReleased) return false;
-  return true;
-}
-
-/** Simulated Enterprise WeChat channel. One store, server-selected recipient/collector identities. */
 export class Wecom implements Channel {
   private readonly transport: Transport;
   private readonly instanceId = randomBytes(12).toString("base64url");
@@ -418,6 +181,7 @@ export class Wecom implements Channel {
   }
 
   private migrate(): void {
+    initDiscovery(this.store);
     this.store.db.exec(`
       CREATE TABLE IF NOT EXISTS wecom_messages (
         id TEXT PRIMARY KEY,
@@ -473,6 +237,7 @@ export class Wecom implements Channel {
         .map((row) => str((row as Record<string, unknown>).name)),
     );
     const additions: Array<[string, string]> = [
+      ["source", "TEXT NOT NULL DEFAULT ''"],
       ["external_id", "TEXT NOT NULL DEFAULT ''"],
       ["event_state", "TEXT NOT NULL DEFAULT ''"],
       ["claim_id", "TEXT"],
@@ -489,12 +254,26 @@ export class Wecom implements Channel {
 
   private currentSettings(): Settings | null {
     try {
-      return settingsSchema.parse(this.settings());
+      const settings=settingsSchema.parse(this.settings());
+      if(settings.channel!=="disabled" && (settings.channel==="wecom")!==(this.transport.name==="wecom-app"))return null;
+      return settings;
     } catch {
       return null;
     }
   }
 
+  private instance(settings:Settings){
+    const g=this.auth.gateway;
+    return hash(JSON.stringify([g.mode,"base" in g?g.base:null,settings.channel,settings.app?.corpId,settings.app?.agentId]));
+  }
+  eventSource():string|undefined {
+    const settings=this.currentSettings();
+    return settings && settings.channel!=="disabled"?this.instance(settings):undefined;
+  }
+  private inSource(row:MessageRow,settings:Settings){
+    // Legacy simulated receipts remain inspectable. Never replay them on a live channel.
+    return row.source===this.instance(settings) || (!row.source && settings.channel==="simulated");
+  }
   private attemptsInWindow(now: number, windowMs: number): number {
     const start = Math.floor(now / windowMs) * windowMs;
     const row = this.store.db.prepare(`
@@ -502,7 +281,7 @@ export class Wecom implements Channel {
         SELECT message_id, attempt FROM wecom_quota WHERE at >= ?
         UNION
         SELECT r.message_id, r.attempt FROM wecom_receipts r
-        WHERE r.at >= ? AND NOT EXISTS (
+        WHERE r.at >= ? AND r.transport <> 'wecom-app' AND NOT EXISTS (
           SELECT 1 FROM wecom_quota q WHERE q.message_id = r.message_id AND q.attempt = r.attempt
         )
       )
@@ -566,6 +345,7 @@ export class Wecom implements Channel {
     claimId: string,
     settings: Settings,
     quiet?: { from: string; to: string },
+    refresh = false,
   ): { status: "reserved"; at: number } | { status: "quota" | "expired" | "lost" | "quiet" } {
     return this.store.transaction(() => {
       const now = this.auth.time();
@@ -590,7 +370,7 @@ export class Wecom implements Channel {
       if (Number(marked.changes) !== 1) return { status: "lost" } as const;
       const inserted = this.store.db.prepare(
         "INSERT OR IGNORE INTO wecom_quota (message_id, attempt, at) VALUES (?, ?, ?)",
-      ).run(messageId, attempt, now);
+      ).run(refresh?messageId+".refresh":messageId, attempt, now);
       if (Number(inserted.changes) !== 1) throw new Error("额度预占冲突");
       return { status: "reserved", at: now } as const;
     });
@@ -639,6 +419,7 @@ export class Wecom implements Channel {
             fresh.external_id !== row.external_id ||
             fresh.expires_at !== row.expires_at ||
             fresh.link_expires_at !== row.link_expires_at ||
+            fresh.event_state !== row.event_state ||
             fresh.event_kind !== row.event_kind ||
             fresh.object_kind !== row.object_kind ||
             fresh.object_id !== row.object_id ||
@@ -657,12 +438,13 @@ export class Wecom implements Channel {
   }
 
   status(): string {
+    if(this.transport.name==="blocked")return "stopped";
     const settings = this.currentSettings();
     if (!settings || settings.channel === "disabled") return "disabled";
     if (this.attemptsInWindow(this.auth.time(), settings.limits.quota.windowMs) >= settings.limits.quota.max) {
       return "stopped";
     }
-    return "simulated";
+    return settings.channel;
   }
 
   private subscription(
@@ -674,7 +456,7 @@ export class Wecom implements Channel {
     const cfg = settings.recipients.find((r) => r.account === account);
     if (!cfg) return null;
     if (!cfg.events.includes(event)) return null;
-    if (cfg.productIds && !cfg.productIds.includes(productId)) return null;
+    if (event!=="task_digest" && cfg.productIds && !cfg.productIds.includes(productId)) return null;
     return cfg;
   }
 
@@ -685,8 +467,10 @@ export class Wecom implements Channel {
       status: row.status,
       event: row.event_kind,
       deadline: "deadline" in state ? state.deadline : null,
-      objectId: row.object_id,
-      productId: row.product_id,
+      objectId: row.object_kind==="digest"?null:row.object_id,
+      productId: row.object_kind==="digest"?null:row.product_id,
+      ...(state.kind==="manager_rescheduled"?{previousDeadline:state.previousDeadline,
+        direction:state.deadline<state.previousDeadline?"earlier":"later",reason:state.reason,actionId:state.actionId}:{}),
       title: row.title,
       body: row.body,
       createdAt: row.created_at,
@@ -753,9 +537,9 @@ export class Wecom implements Channel {
     for (const row of rows) {
       if (row.status === "canceled" || row.status === "expired") continue;
       if (row.expires_at <= now || row.link_expires_at <= now) continue;
-      if (row.recipient_session !== recipientSession) continue;
+      if (!this.inSource(row,settings) || row.recipient_session !== recipientSession) continue;
       const cfg = this.subscription(settings, account, row.event_kind, row.product_id);
-      if (!cfg) continue;
+      if (!cfg || cfg.feedback?.minimalOnly) continue;
       if (row.external_id !== cfg.externalId) continue;
       const state = parseEventState(row.event_state);
       if (!state) {
@@ -806,7 +590,7 @@ export class Wecom implements Channel {
     const raw = this.store.db.prepare("SELECT * FROM wecom_messages WHERE ref = ?").get(ref);
     if (!raw) denied();
     const row = toMessageRow(raw as Record<string, unknown>);
-    if (row.account !== account) denied();
+    if (row.account !== account || !this.inSource(row,settings)) denied();
     let recipientCtx: Context;
     let recipientSession: string;
     try {
@@ -824,7 +608,7 @@ export class Wecom implements Channel {
       throw new BztError("LINK_EXPIRED", "消息链接已过期", 410);
     }
     const cfg = this.subscription(settings, account, row.event_kind, row.product_id);
-    if (!cfg) denied();
+    if (!cfg || cfg.feedback?.minimalOnly) denied();
     if (row.recipient_session !== recipientSession) changed();
     if (row.external_id !== cfg.externalId) changed();
     const state = parseEventState(row.event_state);
@@ -846,7 +630,8 @@ export class Wecom implements Channel {
       throw new BztError("INTERNAL_ERROR", "服务暂时不可用，请按操作编号核实", 500);
     }
     // Always re-query under the opener's current personal context; never return a stored snapshot.
-    const detail = query(ctx, "get_detail", { kind: row.object_kind, id: row.object_id });
+    const detail = state.kind==="task_digest"?{data:digestDetail(state)}:
+      query(ctx,"get_detail",{kind:row.object_kind,id:row.object_id,productId:row.product_id});
     return this.attachDeliveryAssertion(
       detail, JSON.stringify(settings), account, recipientCtx, recipientSession, [row],
     );
@@ -864,6 +649,7 @@ export class Wecom implements Channel {
       const binding = this.auth.internal(cfg.account, "recipient");
       const ctx = await this.auth.load(binding.principal);
       await this.auth.recheck(ctx);
+      if(ctx.snapshot.gaps.length)return {cfg,sessionId:null,ctx:null,state:"transient",gap:"SNAPSHOT_PARTIAL"};
       return { cfg, sessionId: binding.principal.sessionId, ctx, state: "ready" };
     } catch (error) {
       if (isRevocation(error)) {
@@ -893,12 +679,14 @@ export class Wecom implements Channel {
     };
     const settings = this.currentSettings();
     if (!settings || settings.channel === "disabled") {
-      result.status = "disabled";
+      if(!settings){result.ok=false;addGap(gaps,"CHANNEL_INVALID");}
+      result.status = this.status();
       return result;
     }
     const now = this.auth.time();
     const runtimes = new Map<string, RecipientRuntime>();
     for (const cfg of settings.recipients) {
+      if(cfg.feedback?.minimalOnly)continue;
       const runtime = await this.loadRecipientRuntime(cfg);
       runtimes.set(cfg.account, runtime);
       if (runtime.state !== "ready") addGap(gaps, runtime.gap ?? "RECIPIENT_UNAVAILABLE");
@@ -919,17 +707,27 @@ export class Wecom implements Channel {
         addGap(gaps, failure.gap || "COLLECTOR_UNAVAILABLE");
       }
     }
-    if (collectorState.ctx) {
-      try {
-        result.generated += this.scanTasks(settings, collectorState.ctx, runtimes, now, gaps);
-      } catch {
-        addGap(gaps, "SNAPSHOT_PARTIAL");
+    if(collectorState.ctx && !collectorState.ctx.snapshot.gaps.length){
+      const collector=collectorState.ctx;
+      const destinations=new Map<string,Destination>();
+      for(const cfg of settings.recipients){
+        if(cfg.feedback?.minimalOnly){
+          // The collector supplies evidence only. A minimal identity is never a native principal.
+          runtimes.set(cfg.account,{cfg,sessionId:feedbackProof(cfg),ctx:collector,state:"ready"});
+        }
+        const r=runtimes.get(cfg.account);
+        if(r?.ctx && r.sessionId && r.state==="ready")
+          destinations.set(cfg.account,{cfg,sessionId:r.sessionId,view:this.runtimeView(r)});
       }
-      try {
-        result.generated += this.scanBugs(settings, collectorState.ctx, runtimes, now, gaps);
-      } catch {
-        addGap(gaps, "SNAPSHOT_PARTIAL");
+      const scanner=new Discovery(this.store,this.instance(settings),settings,collector,destinations,now,gaps,
+        candidate=>{const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;});
+      for(const scan of ["tasks","bugs"] as const){
+        try{this.store.transaction(()=>scanner[scan]());}
+        catch{addGap(gaps,"SNAPSHOT_PARTIAL");}
       }
+    }else if(collectorState.ctx){
+      addGap(gaps,"SNAPSHOT_PARTIAL");
+      collectorState={state:"transient",ctx:null};
     }
     result.generated += this.consumeOutbox(settings, runtimes, now, gaps);
     const reconciled = this.reconcile(settings, runtimes, now, collectorState, gaps);
@@ -948,220 +746,39 @@ export class Wecom implements Channel {
 
   private insertMessage(
     settings: Settings,
-    input: {
-      account: string;
-      sessionId: string;
-      externalId: string;
-      event: EventKind;
-      eventKey: string;
-      eventState: EventState;
-      objectKind: ObjectKind;
-      objectId: number;
-      productId: number;
-      title: string;
-      body: string;
-      now: number;
-      expiresBase?: number;
-    },
+    input: Candidate,
   ): boolean {
-    const id = hash(`wecom:v1:${input.account}:${input.eventKey}`).slice(0, 32);
+    const source=this.instance(settings);
+    const key=source+":"+input.eventKey;
+    const id=hash("wecom:v1:"+input.account+":"+key).slice(0,32);
     const ref = randomBytes(24).toString("base64url");
     const expiresBase = input.expiresBase ?? input.now;
     const expiresAt = expiresBase + settings.limits.messageTtlMs;
     const linkExpiresAt = Math.min(expiresAt, expiresBase + settings.limits.linkTtlMs);
+    if(linkExpiresAt<=input.now)return false;
+    if(input.event==="task_digest"){
+      this.store.db.prepare(`UPDATE wecom_messages SET event_state=?,body=?
+        WHERE id=? AND recipient_session=? AND external_id=? AND status IN ('pending','retry')
+        AND claim_id IS NULL AND expires_at>? AND link_expires_at>? AND event_state<>?`)
+        .run(JSON.stringify(input.eventState),input.body,id,input.sessionId,input.externalId,
+          input.now,input.now,JSON.stringify(input.eventState));
+    }
     const result = this.store.db.prepare(`
       INSERT OR IGNORE INTO wecom_messages
-        (id, account, recipient_session, external_id, event_kind, event_key, event_state,
+        (id, account, recipient_session, external_id, event_kind, event_key, event_state, source,
          object_kind, object_id, product_id, title, body, ref, status, attempts,
          next_attempt_at, expires_at, link_expires_at, created_at,
          receipt_status, receipt_code, receipt_id, receipt_at, claim_id, claimed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL)
     `).run(
-      id, input.account, input.sessionId, input.externalId, input.event, input.eventKey,
-      JSON.stringify(input.eventState), input.objectKind, input.objectId, input.productId,
+      id, input.account, input.sessionId, input.externalId, input.event, key,
+      JSON.stringify(input.eventState), source, input.objectKind, input.objectId, input.productId,
       input.title, input.body, ref, expiresAt, linkExpiresAt, input.now,
     );
     return Number(result.changes) > 0;
   }
 
-  private scanTasks(
-    settings: Settings,
-    collectorCtx: Context,
-    runtimes: Map<string, RecipientRuntime>,
-    now: number,
-    gaps: string[],
-  ): number {
-    let created = 0;
-    const todayStr = today(now);
-    const dueLimit = addDays(todayStr, settings.limits.dueWithinDays);
-    let page = 1;
-    for (;;) {
-      let out: Output;
-      try {
-        out = query(collectorCtx, "query_tasks", { page, limit: 200 });
-      } catch {
-        addGap(gaps, "SNAPSHOT_PARTIAL");
-        break;
-      }
-      const data = out.data as { items?: unknown; hasMore?: unknown };
-      const items = Array.isArray(data.items) ? data.items : [];
-      for (const raw of items) {
-        if (!raw || typeof raw !== "object") continue;
-        const task = raw as {
-          kind?: unknown; id?: unknown; productId?: unknown; status?: unknown;
-          deadline?: unknown; assignedTo?: unknown;
-        };
-        if (task.kind !== "task" || typeof task.id !== "number" || typeof task.productId !== "number" ||
-            typeof task.status !== "string" || typeof task.deadline !== "string" ||
-            typeof task.assignedTo !== "string") continue;
-        if (!isTaskUnfinished(task.status)) continue;
-        if (task.deadline > dueLimit) continue;
-        const account = task.assignedTo;
-        if (!this.subscription(settings, account, "task_due", task.productId)) continue;
-        const runtime = runtimes.get(account);
-        if (!runtime || runtime.state !== "ready" || !runtime.ctx || !runtime.sessionId) continue;
-        let detail: Entity<"task"> | undefined;
-        try {
-          detail = this.runtimeView(runtime).task(task.id);
-        } catch (error) {
-          const failure = classifyCheckError(error);
-          if (failure.state === "unavailable") addGap(gaps, failure.gap);
-          continue;
-        }
-        if (!detail || detail.productId !== task.productId || detail.assignedTo !== account ||
-            typeof detail.deadline !== "string" || detail.deadline !== task.deadline ||
-            typeof detail.status !== "string" || !isTaskUnfinished(detail.status)) continue;
-        const overdue = task.deadline < todayStr;
-        const title = overdue ? "任务已逾期" : "任务即将到期";
-        const body = overdue
-          ? `任务 #${task.id} 已逾期，截止日期 ${task.deadline}`
-          : `任务 #${task.id} 将于 ${task.deadline} 到期`;
-        try {
-          if (this.insertMessage(settings, {
-            account,
-            sessionId: runtime.sessionId,
-            externalId: runtime.cfg.externalId,
-            event: "task_due",
-            eventKey: `task_due:task:${task.id}:${task.deadline}`,
-            eventState: { kind: "task_due", deadline: task.deadline },
-            objectKind: "task",
-            objectId: task.id,
-            productId: task.productId,
-            title,
-            body,
-            now,
-          })) created++;
-        } catch {
-          addGap(gaps, "SNAPSHOT_PARTIAL");
-        }
-      }
-      if (data.hasMore !== true) break;
-      page++;
-      if (page > 10000) {
-        addGap(gaps, "SNAPSHOT_TRUNCATED");
-        break;
-      }
-    }
-    return created;
-  }
-
-  private scanBugs(
-    settings: Settings,
-    collectorCtx: Context,
-    runtimes: Map<string, RecipientRuntime>,
-    now: number,
-    gaps: string[],
-  ): number {
-    let created = 0;
-    let page = 1;
-    for (;;) {
-      let out: Output;
-      try {
-        out = query(collectorCtx, "query_bugs", { page, limit: 200 });
-      } catch {
-        addGap(gaps, "SNAPSHOT_PARTIAL");
-        break;
-      }
-      const data = out.data as { items?: unknown; hasMore?: unknown };
-      const items = Array.isArray(data.items) ? data.items : [];
-      for (const raw of items) {
-        if (!raw || typeof raw !== "object") continue;
-        const bug = raw as {
-          kind?: unknown; id?: unknown; productId?: unknown; openedBy?: unknown;
-          resolved?: unknown; resolution?: unknown;
-        };
-        if (bug.kind !== "bug" || typeof bug.id !== "number" || typeof bug.productId !== "number" ||
-            typeof bug.openedBy !== "string" || bug.resolved !== true) continue;
-        if (typeof bug.resolution !== "string" || norm(bug.resolution) !== "fixed") continue;
-        const account = bug.openedBy;
-        if (!this.subscription(settings, account, "bug_release_check", bug.productId)) continue;
-        const runtime = runtimes.get(account);
-        if (!runtime || runtime.state !== "ready" || !runtime.ctx || !runtime.sessionId) continue;
-        let detail: Record<string, unknown> | undefined;
-        try {
-          detail = this.runtimeView(runtime).bug(bug.id);
-        } catch (error) {
-          const failure = classifyCheckError(error);
-          if (failure.state === "unavailable") addGap(gaps, failure.gap);
-          continue;
-        }
-        if (!detail || detail.productId !== bug.productId || detail.openedBy !== account ||
-            detail.resolved !== true) continue;
-        if (typeof detail.resolution !== "string" || norm(detail.resolution) !== "fixed") continue;
-        const releaseIds: number[] = [];
-        if (Array.isArray(detail.releaseIds)) {
-          for (const value of detail.releaseIds) {
-            if (typeof value === "number" && Number.isInteger(value) && !releaseIds.includes(value)) {
-              releaseIds.push(value);
-            }
-          }
-        }
-        releaseIds.sort((a, b) => a - b);
-        const verified = detail.officiallyReleased === true && releaseIds.length > 0;
-        const resolvedBuildId = detail.resolvedBuildId === null || detail.resolvedBuildId === undefined
-          ? null : Number(detail.resolvedBuildId);
-        const buildKey = resolvedBuildId === null ? "none" : String(resolvedBuildId);
-        const eventKey =
-          `bug_release_check:bug:${bug.id}:build:${buildKey}:release:${verified ? releaseIds.join(",") : "unverified"}`;
-        const title = verified ? "Bug 修复发布已核实" : "Bug 修复发布待核实";
-        const body = verified
-          ? `Bug #${bug.id} 已解决，已核实正式发布 ${releaseIds.map((id) => `#${id}`).join("、")}；验收未核实`
-          : `Bug #${bug.id} 已解决，正式发布证据待核实；验收未核实`;
-        try {
-          if (this.insertMessage(settings, {
-            account,
-            sessionId: runtime.sessionId,
-            externalId: runtime.cfg.externalId,
-            event: "bug_release_check",
-            eventKey,
-            eventState: {
-              kind: "bug_release_check",
-              resolvedBuildId,
-              releaseIds,
-              officiallyReleased: verified,
-            },
-            objectKind: "bug",
-            objectId: bug.id,
-            productId: bug.productId,
-            title,
-            body,
-            now,
-          })) created++;
-        } catch {
-          addGap(gaps, "SNAPSHOT_PARTIAL");
-        }
-      }
-      if (data.hasMore !== true) break;
-      page++;
-      if (page > 10000) {
-        addGap(gaps, "SNAPSHOT_TRUNCATED");
-        break;
-      }
-    }
-    return created;
-  }
-
-  private outboxChange(row: OutboxRow): (Change & { approvedVersion?: number }) | null {
+  private outboxChange(row: OutboxRow): (Change & { approvedVersion?: number; reviewActionId?:number; actionId?:number }) | null {
     const dot = row.id.lastIndexOf(".");
     if (dot <= 0) return null;
     const opId = row.id.slice(0, dot);
@@ -1177,6 +794,10 @@ export class Wecom implements Channel {
       return null;
     }
     if (!parsed || typeof parsed !== "object") return null;
+    const op=parsed as {revoked?:boolean;notificationSource?:string};
+    const settings=this.currentSettings();
+    if(op.revoked || !settings || (op.notificationSource!==this.instance(settings) &&
+      (settings.channel==="wecom" || op.notificationSource!==undefined)))return null;
     const changes = (parsed as { changes?: unknown }).changes;
     const steps = (parsed as { steps?: unknown }).steps;
     if (!Array.isArray(changes) || !Array.isArray(steps)) return null;
@@ -1184,15 +805,15 @@ export class Wecom implements Channel {
     const step = steps[index];
     if (!change || typeof change !== "object" || !step || typeof step !== "object") return null;
     if ((change as { kind?: unknown }).kind !== row.kind) return null;
-    const state = step as { id?: unknown; status?: unknown };
+    const state = step as { id?: unknown; status?: unknown; actionId?:number };
     if (state.status !== "confirmed" || state.id !== row.object_id) return null;
     if (row.kind === "story.handoff") {
-      const {targets} = parsed as {targets?: {before?: {design?: {storyVersion?: unknown}}}[]};
+      const {targets} = parsed as {targets?: {before?: {design?: {storyVersion?: unknown;reviewActionId?:number}}}[]};
       const version = targets?.[index]?.before?.design?.storyVersion;
       if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) return null;
-      return {...(change as Change), approvedVersion:version};
+      return {...(change as Change), approvedVersion:version,reviewActionId:targets?.[index]?.before?.design?.reviewActionId};
     }
-    return change as Change;
+    return {...change as Change,actionId:state.actionId};
   }
 
   private consumeOutbox(
@@ -1263,7 +884,8 @@ export class Wecom implements Channel {
                       sessionId: runtime.sessionId,
                       externalId: cfg.externalId,
                       event: "task_rescheduled",
-                      eventKey: `outbox:${row.id}:task.reschedule:${change.taskId}:${change.deadline}`,
+                      eventKey: change.actionId?`deadline:${change.taskId}:${change.actionId}`:
+                        `outbox:${row.id}:task.reschedule:${change.taskId}:${change.deadline}`,
                       eventState: state,
                       objectKind: "task",
                       objectId: change.taskId,
@@ -1285,7 +907,7 @@ export class Wecom implements Channel {
             const change = this.outboxChange(row);
             if (!change) {
               addGap(gaps, "OUTBOX_PARTIAL");
-            } else if (change.kind === "story.handoff" && change.storyId === row.object_id && change.approvedVersion &&
+            } else if (change.kind === "story.handoff" && change.storyId === row.object_id && change.approvedVersion && change.reviewActionId &&
                        typeof change.assignedTo === "string" && typeof change.featureId === "number") {
               const account = change.assignedTo;
               const expiresAt = row.created + settings.limits.messageTtlMs;
@@ -1294,7 +916,7 @@ export class Wecom implements Channel {
               const runtime = runtimes.get(account);
               if (now < expiresAt && now < linkExpiresAt && cfg && runtime) {
                 if (runtime.state === "ready" && runtime.ctx && runtime.sessionId) {
-                  const state: EventState = { kind: "design_handoff", featureId: change.featureId, storyVersion: change.approvedVersion };
+                  const state: EventState = { kind: "design_handoff", featureId: change.featureId, storyVersion: change.approvedVersion, reviewActionId:change.reviewActionId };
                   const eventRow: EventRow = {
                     event_kind: "design_handoff",
                     object_kind: "story",
@@ -1359,6 +981,7 @@ export class Wecom implements Channel {
   ): { expired: number; canceled: number } {
     let expired = 0;
     let canceled = 0;
+    const collectorView=collector.ctx?new ContextView(collector.ctx):null;
     this.store.transaction(() => {
       const expiredResult = this.store.db.prepare(
         `UPDATE wecom_messages SET status = 'expired'
@@ -1377,7 +1000,16 @@ export class Wecom implements Channel {
         canceled += Number(result.changes);
       };
       for (const row of rows) {
+        if (!this.inSource(row,settings)){cancelRow(row.id);continue;}
         if (row.expires_at <= now || row.link_expires_at <= now) continue;
+        // A known loss of recipient authority is final even during a collector outage.
+        const cfg = this.subscription(settings, row.account, row.event_kind, row.product_id);
+        const runtime = runtimes.get(row.account);
+        if(!cfg || cfg.externalId!==row.external_id || runtime?.state==="revoked" ||
+           (runtime?.state==="ready" && runtime.sessionId!==row.recipient_session) ||
+           (cfg.feedback?.minimalOnly && (cfg.feedback.validUntil<=now || feedbackProof(cfg)!==row.recipient_session))){
+          cancelRow(row.id);continue;
+        }
         if (isScanEvent(row.event_kind)) {
           if (collector.state === "revoked") {
             cancelRow(row.id);
@@ -1400,7 +1032,7 @@ export class Wecom implements Channel {
             continue;
           }
           try {
-            if (!new ContextView(collector.ctx).hasVisible(row.object_kind, row.object_id, row.product_id)) {
+            if (!collectorView?.hasVisible(row.object_kind, row.object_id, row.product_id)) {
               cancelRow(row.id);
               continue;
             }
@@ -1414,13 +1046,7 @@ export class Wecom implements Channel {
             continue;
           }
         }
-        const cfg = this.subscription(settings, row.account, row.event_kind, row.product_id);
-        if (!cfg) {
-          cancelRow(row.id);
-          continue;
-        }
-        const runtime = runtimes.get(row.account);
-        if (!runtime || runtime.state === "revoked") {
+        if (!runtime) {
           cancelRow(row.id);
           continue;
         }
@@ -1440,7 +1066,8 @@ export class Wecom implements Channel {
         }
         let valid: boolean;
         try {
-          valid = validateEvent(this.runtimeView(runtime), row, state, settings, now);
+          valid = validateEvent(this.runtimeView(runtime), row, state, settings, now) &&
+            (!isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true)));
         } catch (error) {
           const failure = classifyCheckError(error);
           if (failure.state === "stale" || failure.state === "revoked") {
@@ -1450,12 +1077,22 @@ export class Wecom implements Channel {
             continue;
           }
         }
-        if (!valid) cancelRow(row.id);
+        if (!valid && !(state.kind==="task_digest" && state.day===dayAt(now))) cancelRow(row.id);
       }
     });
     return { expired, canceled };
   }
 
+  private covered(row:MessageRow,state:EventState,now:number):boolean{
+    if(state.kind!=="task_due" && state.kind!=="task_today" && state.kind!=="task_overdue")return false;
+    const daily=this.store.db.prepare("SELECT event_state FROM wecom_messages WHERE account=? AND event_key=? AND status='accepted'")
+      .get(row.account,row.source+":digest:"+dayAt(now));
+    if(!daily)return false;
+    const digest=parseEventState(String(daily.event_state));
+    const risk=state.kind==="task_due"?"soon":state.kind==="task_today"?"today":"overdue";
+    return digest?.kind==="task_digest" && digest.items.some(item=>item.productId===row.product_id &&
+      item.id===row.object_id && item.deadline===state.deadline && item.risk===risk);
+  }
   private async deliver(
     gaps: string[],
   ): Promise<{ sent: number; accepted: number; failed: number; canceled: number; expired: number }> {
@@ -1465,7 +1102,7 @@ export class Wecom implements Channel {
       SELECT * FROM wecom_messages
       WHERE status IN ('pending', 'retry') AND claim_id IS NULL
         AND expires_at > ? AND link_expires_at > ? AND next_attempt_at <= ?
-      ORDER BY created_at DESC, rowid DESC
+      ORDER BY (event_kind='task_digest') DESC, created_at DESC, rowid DESC
     `).all(startNow, startNow, startNow).map((row) => toMessageRow(row as Record<string, unknown>));
     for (const row of rows) {
       const preSettings = this.currentSettings();
@@ -1475,7 +1112,7 @@ export class Wecom implements Channel {
       }
       if (preSettings.channel === "disabled") break;
       const preCfg = this.subscription(preSettings, row.account, row.event_kind, row.product_id);
-      if (!preCfg || row.external_id !== preCfg.externalId) {
+      if (!this.inSource(row,preSettings) || !preCfg || row.external_id !== preCfg.externalId) {
         const canceled = this.store.db.prepare(
           `UPDATE wecom_messages SET status = 'canceled'
            WHERE id = ? AND status IN ('pending', 'retry') AND claim_id IS NULL`,
@@ -1484,6 +1121,11 @@ export class Wecom implements Channel {
         continue;
       }
       const preNow = this.auth.time();
+      const early=parseEventState(row.event_state);
+      if(early && this.covered(row,early,preNow)){
+        this.store.db.prepare("UPDATE wecom_messages SET status='canceled' WHERE id=? AND status IN ('pending','retry') AND claim_id IS NULL").run(row.id);
+        continue;
+      }
       if (preCfg.quiet && inQuiet(preCfg.quiet, preNow)) continue;
       if (this.attemptsInWindow(preNow, preSettings.limits.quota.windowMs) >= preSettings.limits.quota.max) {
         addGap(gaps, "QUOTA_STOPPED");
@@ -1540,9 +1182,10 @@ export class Wecom implements Channel {
       let recipientPrincipal: Context["principal"];
       let recipientCtx: Context;
       try {
-        const binding = this.auth.internal(row.account, "recipient");
+        const binding = cfg.feedback?.minimalOnly?this.auth.internal(settings.collector,"collector"):
+          this.auth.internal(row.account,"recipient");
         recipientPrincipal = binding.principal;
-        recipientBindingSession = binding.principal.sessionId;
+        recipientBindingSession = cfg.feedback?.minimalOnly?feedbackProof(cfg):binding.principal.sessionId;
         recipientCtx = await this.auth.load(recipientPrincipal);
         await this.auth.recheck(recipientCtx);
       } catch (error) {
@@ -1581,6 +1224,7 @@ export class Wecom implements Channel {
           const collectorBinding = this.auth.internal(settings.collector, "collector");
           const collectorCtx = await this.auth.load(collectorBinding.principal);
           await this.auth.recheck(collectorCtx);
+          if(collectorCtx.snapshot.gaps.length){addGap(gaps,"SNAPSHOT_PARTIAL");releaseClaim();continue;}
           freshCollector = collectorCtx;
         } catch (error) {
           if (isRevocation(error)) {
@@ -1597,6 +1241,7 @@ export class Wecom implements Channel {
       // Load the recipient snapshot again after every other await; the final checks below are synchronous.
       try {
         recipientCtx = await this.auth.load(recipientPrincipal);
+        if(recipientCtx.snapshot.gaps.length){addGap(gaps,"SNAPSHOT_PARTIAL");releaseClaim();continue;}
       } catch (error) {
         if (isRevocation(error)) {
           addGap(gaps, "RECIPIENT_UNAVAILABLE");
@@ -1645,7 +1290,9 @@ export class Wecom implements Channel {
         }
         continue;
       }
-      if (recipientCtx.principal.sessionId !== row.recipient_session) {
+      if (!this.inSource(row,settings) || (cfg.feedback?.minimalOnly
+          ? feedbackProof(cfg)!==row.recipient_session || recipientCtx.principal.purpose!=="collector" || recipientCtx.principal.account!==settings.collector
+          : recipientCtx.principal.sessionId !== row.recipient_session || recipientCtx.principal.purpose!=="recipient")) {
         if (cancelClaimed()) out.canceled++;
         continue;
       }
@@ -1696,7 +1343,9 @@ export class Wecom implements Channel {
       }
       let valid = false;
       try {
-        valid = validateEvent(new ContextView(recipientCtx), row, state, settings, sendNow);
+        valid = validateEvent(new ContextView(recipientCtx), row, state, settings, sendNow) &&
+          (!freshCollector || (!freshCollector.snapshot.gaps.length &&
+            validateEvent(new ContextView(freshCollector),row,state,settings,sendNow,true)));
       } catch (error) {
         const failure = classifyCheckError(error);
         if (failure.state === "stale" || failure.state === "revoked") {
@@ -1709,10 +1358,19 @@ export class Wecom implements Channel {
         continue;
       }
       if (!valid) {
+        if(state.kind==="task_digest" && state.day===dayAt(sendNow)){releaseClaim();continue;}
         if (cancelClaimed()) out.canceled++;
         continue;
       }
-      const reservation = this.reserveQuota(row.id, row.attempts + 1, claimId, settings, cfg.quiet);
+      const view=new ContextView(recipientCtx);
+      const policy=resolvePolicy(settings.schedule,row.object_kind==="task"?view.task(row.object_id):undefined,cfg.account);
+      if(!policy){releaseClaim();addGap(gaps,"POLICY_CONFLICT");continue;}
+      const window=cfg.quiet??(state.kind==="task_digest"?view.scheduled(cfg,sendNow,settings).digest?.quiet:policy.quiet)??undefined;
+      if(window && inQuiet(window,sendNow)){releaseClaim();continue;}
+      // For the real driver the only ambiguous boundary is the message POST. A process killed
+      // while fetching a token leaves a prepared claim and has spent no message quota.
+      const live=settings.channel==="wecom";
+      const reservation = live?{status:"prepared" as const}:this.reserveQuota(row.id, row.attempts + 1, claimId, settings, window);
       if (reservation.status === "quiet") {
         releaseClaim();
         continue;
@@ -1727,7 +1385,40 @@ export class Wecom implements Channel {
         continue;
       }
       if (reservation.status === "lost") continue;
+      let posts=live?0:1;
+      const approvedSettings=settings;
+      const commitPost=()=>{
+        const slot=this.reserveQuota(row.id,row.attempts+1,claimId,approvedSettings,window,posts>0);
+        if(slot.status==="quiet")return false;
+        if(slot.status==="quota"){addGap(gaps,"QUOTA_STOPPED");return false;}
+        if(slot.status!=="reserved")changed();
+        posts++;
+        return true;
+      };
+      const sealed=JSON.stringify(settings);
+      const assertCurrent=()=>{
+        const actual=this.currentSettings(),now=this.auth.time();
+        if(!actual || actual.channel==="disabled" || JSON.stringify(actual)!==sealed ||
+           now>=row.link_expires_at || now>=row.expires_at)changed();
+        this.auth.assertCurrent(recipientCtx.principal);
+        if(freshCollector)this.auth.assertCurrent(freshCollector.principal);
+        if(window && inQuiet(window,now)){
+          if(live)return; // commitPost rechecks the window before any POST.
+          changed();
+        }
+        const owned=this.store.db.prepare("SELECT id FROM wecom_messages WHERE id=? AND claim_id=? AND claim_stage=? AND event_state=?")
+          .get(row.id,claimId,posts?"sending":"prepared",row.event_state);
+        if(!owned || !validateEvent(new ContextView(recipientCtx),row,state,actual,now) ||
+          (freshCollector && !validateEvent(new ContextView(freshCollector),row,state,actual,now,true)))changed();
+      };
       const outgoing: OutgoingMessage = {
+        assertCurrent, minimalOnly:cfg.feedback?.minimalOnly===true,
+        approvedProduct:settings.feedbackProducts?.find(p=>p.productId===row.product_id)?.name,
+        ...(live?{commitPost}:{}),
+        beforePost:async()=>{
+          if(freshCollector)await this.auth.recheck(freshCollector,true);
+          await this.auth.recheck(recipientCtx,true);
+        },
         messageId: row.id,
         recipient: cfg.externalId,
         account: row.account,
@@ -1739,6 +1430,7 @@ export class Wecom implements Channel {
         expiresAt: row.link_expires_at,
       };
       let outcome: "accepted" | "failed" | "unknown";
+      let retryable=true;
       let receiptCode: string | null = null;
       let receiptId: string | null = null;
       try {
@@ -1753,6 +1445,7 @@ export class Wecom implements Channel {
             receiptId = safeReceiptId(id);
           } else if (status === "failed") {
             outcome = "failed";
+            retryable=rawReceipt.retryable!==false;
             receiptCode = safeCode(code, "TRANSPORT_REJECTED");
           } else {
             outcome = "unknown";
@@ -1771,6 +1464,14 @@ export class Wecom implements Channel {
       }
       const attempt = row.attempts + 1;
       const at = this.auth.time();
+      if(live && !posts && receiptCode==="quota"){
+        releaseClaim();
+        if(gaps.includes("QUOTA_STOPPED"))break;
+        continue;
+      }
+      if(live && !posts && outcome==="accepted"){
+        outcome="unknown";receiptCode="POST_UNVERIFIED";receiptId=null;
+      }
       let nextStatus: MessageStatus;
       let receiptStatus: string;
       let nextAttemptAt = 0;
@@ -1779,7 +1480,7 @@ export class Wecom implements Channel {
         receiptStatus = "accepted";
       } else if (outcome === "failed") {
         receiptStatus = "failed";
-        if (attempt >= settings.limits.maxAttempts) {
+        if (!retryable || attempt >= settings.limits.maxAttempts) {
           nextStatus = "failed";
         } else {
           nextStatus = "retry";
@@ -1802,7 +1503,7 @@ export class Wecom implements Channel {
           WHERE id = ? AND status IN ('pending', 'retry') AND claim_id = ?
         `).run(nextStatus, attempt, nextAttemptAt, receiptStatus, receiptCode, receiptId, at, row.id, claimId);
       });
-      out.sent += 1;
+      out.sent += posts;
       if (outcome === "accepted") out.accepted += 1;
       else out.failed += 1;
     }

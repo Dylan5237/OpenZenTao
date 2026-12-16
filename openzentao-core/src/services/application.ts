@@ -8,11 +8,13 @@ import type { Store } from "../core/store.js";
 import { digest, type Authority } from "../core/trust.js";
 import { resultSchemas } from "../core/result.js";
 import { Operations } from "./operations.js";
-import { allows } from "../core/policy.js";
+import { allows, storyScope } from "../core/policy.js";
 import { query } from "../domain/query.js";
+import { currentReviews } from "../domain/util.js";
 
 export interface Channel {
   status():string;
+  eventSource?():string|undefined;
   list(ctx:Context,input:Input<"list_notifications">):Promise<Output>;
   open(ctx:Context,ref:string):Promise<Output>;
 }
@@ -30,9 +32,30 @@ function canRead(ctx:Context,kind:Kind) {
     g.reads.includes(kind) && ctx.snapshot.nativeProducts.includes(g.productId));
 }
 function canAct(ctx:Context,action:Action) {
+  const reads=(kind:Kind,id:number,execution?:number)=>!ctx.snapshot.unavailable.includes(kind) &&
+    ctx.principal.grants.some(g=>g.productId===id && g.reads.includes(kind) &&
+      (!g.executionIds || (execution!==undefined && g.executionIds.includes(execution))));
+  if(action==="task.create" || action==="task.relink"){
+    return ctx.snapshot.rows.some(e=>e.kind==="execution" && ctx.snapshot.nativeProducts.includes(e.productId) &&
+      !ctx.snapshot.unavailable.includes("execution") && !ctx.snapshot.unavailable.includes("story") &&
+      allows(ctx.principal,e,action) && reads("task",e.productId,e.id) && reads("member",e.productId,e.id) &&
+      ctx.snapshot.rows.some(s=>s.kind==="story" && s.productId===e.productId && s.type==="story" &&
+        s.category==="feature" && s.executionIds.includes(e.id) && e.storyIds.includes(s.id) && allows(ctx.principal,s,action,e.id)) &&
+      (action==="task.create" || ctx.snapshot.rows.some(t=>t.kind==="task" && t.productId===e.productId &&
+        t.executionId===e.id && allows(ctx.principal,t,action,e.id))));
+  }
+  if(action==="story.assign"){
+    if(!canRead(ctx,"member") || !canRead(ctx,"story"))return false;
+    const members=ctx.snapshot.rows.filter(row=>row.kind==="member");
+    return ctx.snapshot.rows.some(s=>s.kind==="story" && ctx.snapshot.nativeProducts.includes(s.productId) &&
+      s.type==="story" && s.category==="feature" && ["draft","active"].includes(s.status) &&
+      allows(ctx.principal,s,action) && members.some(m=>m.account!==s.assignedTo && storyScope(ctx.principal,s,action,m)));
+  }
   const has=(kind:Kind,productId:number)=>canRead(ctx,kind) && ctx.snapshot.rows.some(row=>
     row.kind===kind && row.productId===productId && allows(ctx.principal,row,action)
-    && (row.kind!=="story" || (action==="story.handoff"?row.category==="design":row.type==="story")));
+    && (action!=="story.create" || (reads("story",productId) && reads("member",productId)))
+    && (action!=="task.reschedule" || (row.kind==="task" && row.assignedTo===ctx.principal.account))
+    && (row.kind!=="story" || (action==="story.handoff"?row.category==="design" && currentReviews(ctx,row).length>0:row.type==="story")));
   return ctx.snapshot.nativeProducts.some(id=>actionKinds[action].every(k=>has(k,id)));
 }
 
@@ -41,7 +64,7 @@ export class Application {
   // Only a requested continuation can reuse rows. A live native check always precedes delivery.
   private readonly pages=new Map<string,{snapshot:Snapshot; session:string; day:string; until:number}>();
   constructor(readonly store:Store,readonly auth:Authority,readonly channel?:Channel) {
-    this.operations=new Operations(store,auth);
+    this.operations=new Operations(store,auth,()=>channel?.eventSource?.());
     this.operations.recover();
   }
   invoke:Invoke=async (name,raw,token)=>{
@@ -132,7 +155,12 @@ export class Application {
     } catch(e) {
       if(cursor)this.pages.delete(cursor);
       const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
-      try { this.store.audit(this.auth.time(),actor,method,opId,error.code); }
+      try {
+        if((method==="get_operation" || method==="confirm_operation") &&
+           ["AUTH_CHANGED","UNAUTHORIZED","FORBIDDEN","NOT_VISIBLE"].includes(error.code))
+          this.operations.observeRevocation(actor,opId);
+        this.store.audit(this.auth.time(),actor,method,opId,error.code);
+      }
       catch {return failure(503,"STORE_UNAVAILABLE","无法保存审计，请按操作编号核实",opId);}
       return failure(error.status,error.code,error.message,opId);
     }

@@ -49,11 +49,14 @@ test('原生读接口区分无权限、会话过期、截断、协议不符和�
     [500,'','UPSTREAM_UNAVAILABLE'],[200,'bad-json','UPSTREAM_UNAVAILABLE'],[200,'{}','NATIVE_SCHEMA'],
     [503,'{"gaps":["row_budget_or_warning"]}','TRUNCATED'],[503,'{"gaps":["response_budget"]}','TRUNCATED'],
     [503,'{"gaps":["read_unavailable"]}','UPSTREAM_UNAVAILABLE'],
+    [503,'{"gaps":["read_snapshot_changed"]}','RESULT_CHANGED'],
   ]){
     state.status=status;state.raw=raw;
+    const count=requests.length;
     await assert.rejects(gateway.read(p),{code});
+    assert.equal(requests.length,count+1);
+    assert.equal(requests.at(-1).path,'/zentao/api.php/v2/my/oztcore?part=snapshot');
   }
-  assert.equal(requests.length,10);
   state.status=200;state.raw='{}';
   await assert.rejects(gateway.check(p),{code:'UPSTREAM_UNAVAILABLE'});
 });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createDemo } from '../../dist/demo.js';
 import { seed } from '../../dist/api/synthetic.js';
 const create={kind:'task.create',storyId:101,executionId:11,title:'回执复核',assignedTo:'alice',deadline:'2030-03-20'};
-const move={kind:'task.reschedule',taskId:201,deadline:'2030-03-05'};
+const move={kind:'task.reschedule',reason:"合成排期依赖",taskId:201,deadline:'2030-03-05'};
 const handoff={kind:'story.handoff',storyId:104,featureId:101,assignedTo:'bob'};
 function fixture(t){
   const rows=seed(), d=createDemo({rows,clock:()=>Date.UTC(2026,11,16)});

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, renameSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ZenTao } from "./api/native.js";
@@ -17,13 +17,7 @@ const enrollment=z.strictObject({
   publicKey:userSchema.shape.publicKey.optional(),
 });
 
-export function issueKey(name:unknown,out:string) {
-  const owner=account.parse(name);
-  const {privateKey,publicKey}=keys();
-  mkdirSync(out,{mode:0o700});
-  savePrivate(join(out,"approver.json"),{account:owner,privateKey});
-  savePrivate(join(out,"public.json"),{account:owner,publicKey});
-}
+export {issueKey} from "./core/signature.js";
 
 function commit(dir:string,before:Config,next:Config,issue?:()=>void) {
   const lock=join(dir,".policy.lock");

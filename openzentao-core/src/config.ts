@@ -10,7 +10,7 @@ import { demoSettings } from "./wecom/settings.js";
 
 export const configSchema=z.strictObject({
   mode:z.enum(["synthetic","zentao-22.6"]), nativeUrl:z.string().optional(),
-  port:z.int().min(0).max(65535),users:z.array(userSchema).min(1),channel:z.enum(["disabled","simulated"]),
+  port:z.int().min(0).max(65535),users:z.array(userSchema).min(1),channel:z.enum(["disabled","simulated","wecom"]),
 }).superRefine((c,ctx)=>{
   const unique=(values:string[])=>values.length===new Set(values).size;
   const normalized=c.users.map(u=>u.publicKey.replaceAll("\r\n","\n").trimEnd()+"\n");
@@ -21,6 +21,8 @@ export const configSchema=z.strictObject({
     ctx.addIssue({code:"custom",message:"身份或权限配置冲突"});
   if(c.mode==="zentao-22.6" && !c.nativeUrl || c.mode==="synthetic" && c.nativeUrl)
     ctx.addIssue({code:"custom",message:"必须明确选择独立数据源"});
+  if(c.channel==="wecom" && c.mode!=="zentao-22.6")
+    ctx.addIssue({code:"custom",message:"合成环境不得接入真实企微"});
   try {
     if(c.nativeUrl)labUrl(c.nativeUrl);
     for(const pem of normalized) {
@@ -40,6 +42,7 @@ const lab=z.object({
   ids:z.object({productId:z.int().positive(),privateProductId:z.int().positive()}),
 });
 export function provision(dir:string,port:number,runtime?:string,channel:Config["channel"]="disabled") {
+  if(channel==="wecom")throw Error("初始化不会启用真实渠道");
   const native=runtime?lab.parse(readJson(runtime)):undefined;
   if(existsSync(join(dir,"server.json")))throw new Error("该目录已初始化");
   const users:Config["users"]=[];

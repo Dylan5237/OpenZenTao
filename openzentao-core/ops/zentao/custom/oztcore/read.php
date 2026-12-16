@@ -92,6 +92,7 @@ final class OztNative
         }
         try {
             $before = $this->authorize($includeRows);
+            $beforePolicy = $this->policyEpoch;
             $payload = $includeRows ? $this->projectRows() : [];
         } finally {
             if (!$db->rollBack()) $this->fail(503, 'read_snapshot_unavailable');
@@ -101,7 +102,8 @@ final class OztNative
         // object digest once, after the transaction. Core compares that digest
         // to the original snapshot before releasing any page or receipt.
         $visibility = $this->revision();
-        if ($before !== ($includeRows ? $visibility : $this->policyEpoch)) $this->fail(409, 'read_scope_changed');
+        if ($beforePolicy !== $this->policyEpoch) $this->fail(409, 'read_scope_changed');
+        if ($before !== ($includeRows ? $visibility : $this->policyEpoch)) $this->fail(503, 'read_snapshot_changed');
         return ['account' => $this->account, 'revision' => $this->policyEpoch, 'visibility' => $visibility] + $payload;
     }
 

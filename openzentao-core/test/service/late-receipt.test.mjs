@@ -5,7 +5,7 @@ import { createDemo } from "../../dist/demo.js";
 import { seed } from "../../dist/api/synthetic.js";
 
 const start=Date.UTC(2026,11,16);
-const move={kind:"task.reschedule",taskId:201,deadline:"2027-02-16"};
+const move={kind:"task.reschedule",reason:"合成排期依赖",taskId:201,deadline:"2027-02-16"};
 function fixture(t) {
   let now=start;
   const rows=seed(),d=createDemo({rows,clock:()=>now});
@@ -89,16 +89,19 @@ for(const id of [11,101])test("目标对象撤去写权限后不能核实旧结�
   const p=await preview(create);
   const write=d.gateway.write.bind(d.gateway);
   const object=rows.find(r=>r.id===id),old=object.allowed;
+  let upstreamId;
   d.gateway.write=async(...args)=>{
     const result=await write(...args);
+    upstreamId=result.id;
     if(id===11)object.allowed=[];
     else rows.find(r=>r.id===result.id).estimate=10;
     return result;
   };
   const result=await confirm(p);
   assert.equal(result.data.status,"unknown");
+  if(id===11)assert.equal(result.data.steps[0].id,undefined);
   object.allowed=[];
-  rows.find(r=>r.id===result.data.steps[0].id).estimate=0;
+  rows.find(r=>r.id===upstreamId).estimate=0;
   const again=await call("get_operation",{opId:p.opId});
   assert.equal(again.data.status,"unknown");
   assert.ok(again.gaps.includes("AUTH_CHANGED"));
@@ -113,8 +116,10 @@ test("设计内容变更后，旧版本的评审不能用于移交",async t=>{
   assert.equal((await preview(handoff)).ok,true);
   const changed=await confirm(await preview({kind:"story.edit",storyId:104,title:"新方案",spec:"重做",verify:"复核"}));
   assert.equal(changed.data.status,"confirmed");
-  assert.equal((await preview(handoff)).error?.code,"REVIEW_NOT_COMPLETED");
+  assert.equal((await preview(handoff)).error?.code,"REVIEW_UNVERIFIED");
   rows.find(r=>r.id===203).storyVersion=2;
+  assert.equal((await preview(handoff)).error?.code,"REVIEW_UNVERIFIED");
+  rows.find(r=>r.id===104).review={version:2,result:"pass",actionId:2};
   assert.equal((await preview(handoff)).ok,true);
 });
 test("隐藏执行、单向关联、无版本或仅关闭的评审均不能移交",async t=>{

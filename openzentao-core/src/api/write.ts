@@ -27,7 +27,7 @@ function unknown(id?: number): NativeResult {
 
 const daySchema = z.iso.date();
 
-function readId(value: unknown): number | undefined {
+export function readId(value: unknown): number | undefined {
   if (typeof value === "number") {
     return Number.isInteger(value) && value >= 1 && value <= MAX_ID ? value : undefined;
   }
@@ -101,19 +101,19 @@ function mismatchNumber(body: Record<string, unknown>, key: string, expected: nu
   return presentMismatch(body, key, (value) => numberValue(value) === expected);
 }
 
-function rejectedCode(status: number): string {
+export function rejectedCode(status: number): string {
   if (status === 401) return "UNAUTHORIZED";
   if (status === 403) return "FORBIDDEN";
   if (status === 409) return "CONFLICT";
   return "NATIVE_REJECTED";
 }
 
-type Reply =
+export type Reply =
   | { kind: "body"; status: number; body: Record<string, unknown> }
   | { kind: "rejected"; status: number }
   | { kind: "unknown" };
 
-async function call(
+export async function call(
   base: string,
   principal: Principal,
   method: "POST" | "PUT",

@@ -1,15 +1,16 @@
+import { activatedWorld } from "./_helper.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settingsSchema, demoSettings } from "../../dist/wecom/index.js";
 import { createWorld } from "./_helper.mjs";
 
-test("demoSettings 严格校验并只声明 alice/bob 与 alice collector，不写死产品编号", () => {
+test("demoSettings 严格校验并只声明 alice/bob 与 alice collector，演示配置仅含显式产品编号", () => {
   const settings = demoSettings();
   assert.equal(settingsSchema.safeParse(settings).success, true);
   assert.equal(settings.channel, "simulated");
   assert.equal(settings.collector, "alice");
   assert.deepEqual(settings.recipients.map((r) => r.account), ["alice", "bob"]);
-  assert.ok(settings.recipients.every((r) => r.productIds === undefined));
+  assert.deepEqual(settings.recipients.map(r=>r.productIds),[[1,2],[1]]);
   assert.equal(settingsSchema.safeParse({ ...settings, extra: true }).success, false);
   assert.equal(settingsSchema.safeParse({ ...settings, channel: "wecom" }).success, false);
   assert.equal(settingsSchema.safeParse({
@@ -40,7 +41,8 @@ test("改期本人任务后一次 tick 可查消息，渠道受理不冒充送�
   assert.equal(capabilities.data.channel, "simulated");
 
   const tick = await world.wecom.tick();
-  assert.equal(tick.ok, true, JSON.stringify(tick));
+  assert.equal(tick.ok, false);
+  assert.deepEqual(tick.gaps,["MANAGER_UNROUTED"]); // This fixture subscribes only the operator.
   assert.equal(tick.status, "simulated");
   assert.ok(tick.accepted >= 1);
   const outbound = world.transport.sent.find((m) => m.target.kind === "task" && m.target.id === 201);
@@ -96,7 +98,7 @@ test("改期本人任务后一次 tick 可查消息，渠道受理不冒充送�
 });
 
 test("列表分页与按最新消息排序", async (t) => {
-  const world = createWorld();
+  const world = await activatedWorld();
   t.after(() => world.close());
   await world.reschedule(201, "2030-05-12");
   await world.wecom.tick();
@@ -166,7 +168,7 @@ test("设计移交 outbox 只为接收人产生消息并可打开当前详情", 
 });
 
 test("Bug 修复发布核对复用当前查询证据，区分已解决/已核实发布/验收未核实", async (t) => {
-  const world = createWorld();
+  const world = await activatedWorld({},false);
   t.after(() => world.close());
   await world.wecom.tick();
 
@@ -175,7 +177,7 @@ test("Bug 修复发布核对复用当前查询证据，区分已解决/已核实
   const released = bugs.find((i) => i.objectId === 401);
   const missing = bugs.find((i) => i.objectId === 402);
   assert.ok(released, JSON.stringify(listed.data.items));
-  assert.ok(missing, JSON.stringify(listed.data.items));
+  assert.equal(missing,undefined,"无发布证据时不发验收通知");
   assert.equal(released.kind, "bug");
   assert.equal(released.deadline, null);
   assert.equal(released.status, "accepted");
@@ -183,11 +185,7 @@ test("Bug 修复发布核对复用当前查询证据，区分已解决/已核实
   assert.match(released.body, /已核实正式发布 #601/);
   assert.match(released.body, /验收未核实/);
   assert.equal(released.body.includes("反馈人"), false);
-  assert.match(missing.body, /已解决/);
-  assert.match(missing.body, /正式发布证据待核实/);
-  assert.match(missing.body, /验收未核实/);
-  assert.equal(missing.body.includes("反馈人"), false);
-  assert.equal(missing.body.includes("已核实正式发布"), false);
+  assert.ok(!world.transport.sent.some(m=>m.target.id===402));
   assert.equal(released.body.includes("合成缺陷 401"), false);
 
   const openReleased = await world.call("open_link", { ref: released.ref });
@@ -199,7 +197,7 @@ test("Bug 修复发布核对复用当前查询证据，区分已解决/已核实
   const directReleased = await world.call("get_detail", { kind: "bug", id: 401 });
   assert.deepEqual(openReleased.data, directReleased.data);
 
-  const openMissing = await world.call("open_link", { ref: missing.ref });
+  const openMissing = await world.call("get_detail", { kind:"bug", id:402 });
   assert.equal(openMissing.data.officiallyReleased, false);
   assert.deepEqual(openMissing.data.releaseIds, []);
   assert.ok(openMissing.data.gaps.includes("RELEASE_UNVERIFIED"));

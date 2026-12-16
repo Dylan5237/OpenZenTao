@@ -14,7 +14,7 @@ function setup(t){
 }
 
 const create={kind:'task.create',title:'样例开发',deadline:'2027-05-10',assignedTo:'alice',storyId:101,executionId:11};
-const reschedule={kind:'task.reschedule',taskId:201,deadline:'2027-05-10'};
+const reschedule={kind:'task.reschedule',reason:"合成排期依赖",taskId:201,deadline:'2027-05-10'};
 test('模板的预计工时明确显示、写入和回读，不继承其他字段',async t=>{
   const {call,preview,confirm}=setup(t);
   const p=await preview({...create,templateTaskId:201});

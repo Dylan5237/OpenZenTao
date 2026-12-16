@@ -246,7 +246,7 @@ test("task.create 硬门禁与日期、成员、父任务、模板反例", () =>
 test("任务编辑要求当前可见、单人未完成；日期按 today 与执行范围提示", () => {
   const b = base();
   const ctx = ctxFor(baseRows(b));
-  const reschedule = { kind: "task.reschedule", taskId: 20, deadline: "2026-12-22" };
+  const reschedule = { kind: "task.reschedule",reason:"合成排期依赖", taskId: 20, deadline: "2026-12-22" };
   const p = plan(ctx, reschedule, TODAY);
   assert.equal(p.productId, 1);
   assert.deepEqual(p.target, { kind: "task", id: 20 });
@@ -492,6 +492,7 @@ function handoffFixture() {
   });
   const design = row("story", 1, 1, {
     title: "设计需求", status: "active", storyVersion: 1, type: "story", category: "design", stage: "design",
+    review: {version:1,actionId:7,result:"pass"},
     assignedTo: "alice", openedBy: "alice", planIds: [], executionIds: [10], relatedIds: [2],
     spec: "设计描述", verify: "设计验收", allowed: ["story.handoff", "story.edit"],
   });
@@ -598,7 +599,7 @@ test("verify 严格核对当前可见对象的预期字段，不猜测", () => {
   const b2 = base();
   b2.editableTask.deadline = "2026-12-22";
   const ctxReschedule = ctxFor(baseRows(b2));
-  const reschedule = { kind: "task.reschedule", taskId: 20, deadline: "2026-12-22" };
+  const reschedule = { kind: "task.reschedule",reason:"合成排期依赖", taskId: 20, deadline: "2026-12-22" };
   assert.equal(verify(ctxReschedule, reschedule, 20), true);
   assert.equal(verify(ctxReschedule, { ...reschedule, deadline: "2026-12-23" }, 20), false);
   assert.equal(verify(ctxReschedule, reschedule, 21), false);

@@ -4,6 +4,7 @@ import { createHttpServer } from "./adapters/http.js";
 import { provision } from "./config.js";
 import { enroll, issueKey, revoke } from "./enrollment.js";
 import { openService } from "./services/runtime.js";
+import { manageNotifications } from "./wecom/admin.js";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   state:{type:"string",default:".local/demo"}, port:{type:"string",default:"7819"},
@@ -13,6 +14,13 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 const dir=resolve(values.state);
 async function start() {
   if(positionals.length!==1)throw new Error("命令无效");
+  const command=positionals[0];
+  if(command==="notify-check" || command==="notify-apply" || command==="notify-status"){
+    const result=await manageNotifications(dir,command,values.input?resolve(values.input):undefined);
+    console.log(JSON.stringify(result));
+    if(!result || typeof result!=="object" || !("ok" in result) || !result.ok)process.exitCode=1;
+    return;
+  }
   if(positionals[0]==="keygen" && values.out && values.account) {
     issueKey(values.account,resolve(values.out));
     console.log("本人确认密钥已生成。仅向受信管理员提供 public.json。");
@@ -42,7 +50,7 @@ async function start() {
     if(!channel || stopped)return;
     running=channel.tick().then(result=>{
       if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
-    },()=>console.error("企微模拟扫描失败，本轮不重放未知回执")).finally(()=>{
+    },()=>console.error("企微扫描失败，本轮不重放未知回执")).finally(()=>{
       if(!stopped)timer=setTimeout(scan,5000);
     });
   }

@@ -19,7 +19,7 @@ export function createDemo(options:{clock?:Clock;rows?:Row[];database?:string}={
   const credentials=Object.fromEntries(["alice","bob"].map(account=>[account,
     issue(account,secret(),account==="alice"?[1,2]:[1],time()+86400000)]));
   const config={users:Object.values(credentials).map(c=>c.user)};
-  const gateway=new Synthetic(store,config.users,options.rows);
+  const gateway=new Synthetic(store,config.users,options.rows,time);
   const auth=new Authority(()=>config,gateway,time);
   const app=new Application(store,auth);
   return {invoke:app.invoke,store,auth,gateway,config,tokens:Object.fromEntries(

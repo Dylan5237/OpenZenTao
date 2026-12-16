@@ -6,7 +6,7 @@ import { clock } from "../core/clock.js";
 import { Store } from "../core/store.js";
 import { Authority, changed, readJson } from "../core/trust.js";
 import { Wecom, settingsSchema } from "../wecom/index.js";
-import { simulatedApp } from "../wecom/app-transport.js";
+import { configuredTransport, liveSettings, readAppSecret } from "../wecom/configuration.js";
 import { Application } from "./application.js";
 
 export function openService(dir:string) {
@@ -20,12 +20,32 @@ export function openService(dir:string) {
       return c;
     };
     const auth=new Authority(current,gateway,clock);
+    let application:string|undefined;
     const readSettings=()=>{
       const settings=settingsSchema.parse(readJson(join(dir,"wecom.json")));
-      if(current().channel!=="simulated")settings.channel="disabled";
+      const live=current();
+      if(live.channel!==conf.channel || settings.channel!==conf.channel)settings.channel="disabled";
+      if(settings.channel==="wecom"){
+        const next=JSON.stringify(settings.app);
+        if(application && application!==next)changed();
+        application=next;
+        return liveSettings(live,settings);
+      }
       return settings;
     };
-    const channel=conf.channel==="simulated"?new Wecom(store,auth,readSettings,simulatedApp(readSettings,clock)):undefined;
+    const secret=()=>readAppSecret(dir,process.env.OZT_WECOM_SECRET_FILE);
+    let channel:Wecom|undefined;
+    if(conf.channel!=="disabled"){
+      try{
+        const transport=configuredTransport(conf,readSettings,clock,secret);
+        if(conf.channel==="wecom")secret();
+        channel=new Wecom(store,auth,readSettings,transport);
+      }catch(error){
+        if(conf.channel!=="wecom")throw error;
+        // Keep normal business available. A configuration error never selects simulation or sends.
+        channel=new Wecom(store,auth,()=>{throw Error("渠道配置无效");},{name:"blocked",send:async()=>({status:"failed",retryable:false})});
+      }
+    }
     channel?.recoverInterrupted();
     const app=new Application(store,auth,channel);
     return {conf,gateway,app,auth,store,channel};

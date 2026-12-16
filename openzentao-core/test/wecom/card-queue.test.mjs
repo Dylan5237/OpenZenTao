@@ -1,3 +1,4 @@
+import { activatedWorld } from "./_helper.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createWorld,demoSettings} from "./_helper.mjs";
@@ -33,7 +34,7 @@ test("从实际改期回读到应用卡片，只带授权引用，重新鉴权�
 test("运行时模拟通道使用单人应用卡片并明确标示模拟回执，无网络请求",async t=>{
   const settings=demoSettings();
   t.mock.method(globalThis,"fetch",async()=>{throw Error("forbidden")});
-  const world=createWorld({settings,now,transport:simulatedApp(()=>settings,()=>now)});
+  const world=await activatedWorld({settings,now,transport:simulatedApp(()=>settings,()=>now)});
   t.after(()=>world.close());
   await world.reschedule(201,"2026-12-18");
   await world.handoff(104,101,"bob");

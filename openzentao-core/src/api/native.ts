@@ -5,10 +5,12 @@ import type { Action, Change } from "../core/catalog.js";
 
 import { clock, today, type Clock } from "../core/clock.js";
 import { labUrl, nativeWrite } from "./write.js";
+import { commentTask } from "./comment.js";
 export { labUrl };
 export class ZenTao implements Gateway {
   readonly mode="zentao-22.6";
-  readonly verified:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign","story.handoff"];
+  // Stock 22.6 has no typed design-review task linked to an approved design revision.
+  readonly verified:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign"];
   readonly base:string;
   calls=0;
   constructor(url:string,private readonly time:Clock=clock) {this.base=labUrl(url);}
@@ -31,6 +33,9 @@ export class ZenTao implements Gateway {
       const data:unknown=JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if(!response.ok){
         if(data && typeof data==="object" && "gaps" in data && Array.isArray(data.gaps) &&
+          data.gaps.includes("read_snapshot_changed"))
+          throw new BztError("RESULT_CHANGED","读取期间业务数据变化，请重新核实");
+        if(data && typeof data==="object" && "gaps" in data && Array.isArray(data.gaps) &&
           data.gaps.some(g=>g==="row_budget_or_warning" || g==="response_budget"))
           throw new BztError("TRUNCATED","原生批量读取超过限制，已丢弃整批结果",503);
         unavailable();
@@ -48,9 +53,13 @@ export class ZenTao implements Gateway {
     if(!result.success)unavailable();
     return result.data;
   }
-  async write(p:Principal,c:Change,before:Snapshot,key:string):Promise<NativeResult> {
+  async write(p:Principal,c:Change,before:Snapshot,key:string,dispatchDay?:string):Promise<NativeResult> {
     if(!this.verified.includes(c.kind))return {status:"failed",code:"UNSUPPORTED"};
     this.calls++;
-    return nativeWrite(this.base,p,c,before,key,today(this.time()));
+    return nativeWrite(this.base,p,c,before,key,dispatchDay ?? today(this.time()));
+  }
+  async comment(p:Principal,taskId:number,reason:string,actionId:number,assertCurrent:()=>void):Promise<NativeResult> {
+    this.calls++;
+    return commentTask(this.base,p,taskId,reason,actionId,assertCurrent);
   }
 }

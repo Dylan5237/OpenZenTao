@@ -27,6 +27,17 @@ export function isTaskUnfinished(status: string): boolean {
   return MUTABLE_TASK_STATUSES.has(norm(status));
 }
 
+/** Current responsibility is separate from permission to reschedule a task. */
+export function responsibleAccounts(task:Entity<"task">): string[] {
+  if(!isTaskUnfinished(task.status))return [];
+  const mode=norm(task.mode??"");
+  if(["","single","personal","普通","单人"].includes(mode))return task.assignedTo?[task.assignedTo]:[];
+  const active=task.team?.filter(m=>["doing","wait","pause"].includes(norm(m.status)))??[];
+  if(mode==="linear")return task.assignedTo&&active.some(m=>m.account===task.assignedTo)?[task.assignedTo]:[];
+  if(mode==="multi")return [...new Set(active.map(m=>m.account))];
+  return [];
+}
+
 export function isUsableExecution(status: string): boolean {
   return USABLE_EXECUTION_STATUSES.has(norm(status));
 }
@@ -46,7 +57,8 @@ export function isReviewCompleted(status: string): boolean {
 
 /** A closed task or a review for a previous version cannot authorize a design handoff. */
 export function currentReviews(ctx: Context, design: Entity<"story">): Entity<"task">[] {
-  if (!design.storyVersion) return [];
+  if (!design.storyVersion || design.review?.version!==design.storyVersion ||
+      design.review.result!=="pass" || !design.review.actionId) return [];
   const linked = new Set((visibleRowsOrNull(ctx, "execution") ?? [])
     .filter(e => e.productId === design.productId && design.executionIds.includes(e.id) && e.storyIds.includes(design.id))
     .map(e => e.id));

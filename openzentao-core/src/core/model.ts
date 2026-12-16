@@ -11,6 +11,10 @@ const common = {id, productId:id, title: z.string().max(1024), status: short,
   // Only the trusted native adapter supplies allowed operations on this particular object.
   allowed: z.array(z.enum(actions)), revision: short.min(1)};
 const actor = {assignedTo:person.nullable(), openedBy:person.nullable()};
+const review = z.strictObject({version:id,result:z.enum(["pass","reject","pending","unverified"]),actionId:id.nullable()});
+const deadlineEvent = z.strictObject({actionId:id,actor:person.nullable(),at:z.int().nonnegative(),
+  from:date,to:date,reason:z.string().max(500).nullable()});
+export type DeadlineEvent = z.infer<typeof deadlineEvent>;
 export const rowSchema = z.discriminatedUnion("kind", [
   z.strictObject({...common, kind:z.literal("product")}),
   z.strictObject({...common, kind:z.literal("member"), account:person, executionIds:ids.optional()}),
@@ -18,12 +22,17 @@ export const rowSchema = z.discriminatedUnion("kind", [
     begin:date, end:date}),
   z.strictObject({...common, ...actor, kind:z.literal("story"), storyVersion:id.nullable().optional(), type:z.enum(["story","requirement"]),
     category:z.enum(["feature","design","unknown"]), stage:short.nullable(), planIds:ids, executionIds:ids,
-    relatedIds:ids, spec:z.string().max(65536).optional(), verify:z.string().max(65536).optional()}),
+    relatedIds:ids, review:review.optional(), spec:z.string().max(65536).optional(), verify:z.string().max(65536).optional()}),
   z.strictObject({...common, ...actor, kind:z.literal("task"), storyVersion:id.nullable().optional(), storyId:id.nullable(), executionId:id, parentId:id.nullable(),
-    type:short, deadline:date, estimate:z.number().nonnegative().nullable(), mode: short.optional(), isParent:z.boolean().optional()}),
+    type:short, deadline:date, estimate:z.number().nonnegative().nullable(), mode: short.optional(), isParent:z.boolean().optional(),
+    closedReason:short.nullable().optional(),finishedBy:person.nullable().optional(),
+    moduleId:id.nullable().optional(),projectId:id.nullable().optional(),
+    team:z.array(z.strictObject({account:person,status:short,order:z.int().nonnegative()})).optional(),
+    assignmentId:id.nullable().optional(),deadlineEvents:z.array(deadlineEvent).optional()}),
   z.strictObject({...common, kind:z.literal("plan"), begin:date, end:date, storyIds:ids}),
   z.strictObject({...common, ...actor, kind:z.literal("bug"), storyId:id.nullable(), taskId:id.nullable(),
-    severity:z.int().nullable(), resolution:short.nullable(), resolvedBuildId:id.nullable()}),
+    severity:z.int().nullable(), resolution:short.nullable(), resolvedBuildId:id.nullable(),
+    feedbackBy:z.string().max(100).nullable().optional(),resolvedBy:person.nullable().optional(),openedAt:z.int().nonnegative().nullable().optional()}),
   z.strictObject({...common, kind:z.literal("build"), bugIds:ids, projectId:id,projectVisible:z.boolean().optional()}),
   z.strictObject({...common, kind:z.literal("release"), buildIds:ids, bugIds:ids, date, projectId:id,projectVisible:z.boolean().optional()}),
 ]);
@@ -49,6 +58,7 @@ export interface Gateway {
   readonly verified: readonly Action[];
   read(principal:Principal): Promise<Snapshot>;
   check(principal:Principal): Promise<Identity>;
-  write(principal:Principal, change:Change, before:Snapshot, key:string): Promise<NativeResult>;
+  write(principal:Principal, change:Change, before:Snapshot, key:string, dispatchDay?:string): Promise<NativeResult>;
+  comment?(principal:Principal, taskId:number, reason:string, actionId:number, assertCurrent:()=>void):Promise<NativeResult>;
 }
 export type Output = {data:unknown; gaps?:string[]; opId?:string; assertDelivery?:()=>void};

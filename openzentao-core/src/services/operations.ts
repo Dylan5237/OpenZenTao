@@ -3,20 +3,30 @@ import type { Change, Input, Kind } from "../core/catalog.js";
 import type { Context, NativeResult, Output } from "../core/model.js";
 import { BztError, denied } from "../core/errors.js";
 import { today } from "../core/clock.js";
-import { allows, find } from "../core/policy.js";
+import { allows, find, select, storyScope } from "../core/policy.js";
 import { Authority, changed, checkProof, digest, type Binding, type Challenge } from "../core/trust.js";
 import type { Store } from "../core/store.js";
 import { plan, verify } from "../domain/changes.js";
 
-type Step = {kind:Change["kind"]; status:"not_executed"|"dispatching"|"confirmed"|"unknown"|"failed"; id?:number; code?:string};
+type Step = {kind:Change["kind"]; status:"not_executed"|"dispatching"|"confirmed"|"unknown"|"failed"; id?:number; code?:string;
+  actionId?:number; commentStatus?:"accepted"|"failed"|"unknown"|"not_sent"};
 type State = "preview"|"executing"|"confirmed"|"unknown"|"partial"|"not_executed"|"failed";
 type Preview = ReturnType<typeof plan>;
 type Operation = Challenge & {
   binding:string; key:string; changes:Change[]; targets:Preview[]; status:State; steps:Step[];
-  dispatchedAt?:number[];
+  dispatchedAt?:number[]; revoked?:boolean; notificationSource?:string;
 };
 function bind(ctx:Context) {return digest([ctx.principal.sessionId,ctx.snapshot.revision]);}
 function objectKind(c:Change):Kind {return c.kind.startsWith("task.")?"task":"story";}
+// A changed request key or a different spelling of a template cannot release a pending intent.
+// Updates also exclude competing writers to the same object, including another personal account.
+function intent(account:string,c:Change,target:Preview) {
+  if(c.kind==="task.create"){
+    const {templateTaskId,estimate,...task}=c;
+    return digest([account,task,estimate??target.before.template?.estimate??0]);
+  }
+  return c.kind==="story.create"?digest([account,c]):digest([objectKind(c),target.target.id]);
+}
 function challenge(r:Operation) {
   const {opId,account,expiresAt,digest}=r;
   return {opId,account,expiresAt,digest};
@@ -30,6 +40,7 @@ function settle(steps:Step[]):State {
 function stale():never {throw new BztError("PLAN_STALE","目标、权限或影响已变化，请重新预览");}
 function assertCurrent(ctx:Context,r:Operation,now:number,confirming=false) {
   if(ctx.principal.account!==r.account)denied();
+  if(r.revoked && (r.status==="preview" || r.status==="executing"))changed();
   if((r.status==="preview" || r.status==="executing" || confirming) && bind(ctx)!==r.binding)changed();
   if(r.status==="preview"){
     if(r.expiresAt<=now)throw new BztError("PREVIEW_EXPIRED","预览已过期，请重新核对");
@@ -49,19 +60,30 @@ function assertCurrent(ctx:Context,r:Operation,now:number,confirming=false) {
     if(c.kind==="story.handoff")find(ctx,"story",c.featureId,p.productId);
     if(target.productId!==p.productId)denied();
     const id=r.steps[i]!.id;
-    if(id)find(ctx,objectKind(c),id,p.productId);
+    if(id && !(r.steps[i]!.status==="unknown" && (c.kind==="task.create" || c.kind==="story.create")))
+      find(ctx,objectKind(c),id,p.productId);
   }
 }
-function receipt(r:Operation):Output {
-  const {status,steps}=r;
+function receipt(r:Operation,ctx?:Context):Output {
+  const {status}=r;
+  const steps=r.steps.map((step,i)=>{
+    if(ctx && step.id && step.status==="unknown"){
+      if(step.code==="AUTH_CHANGED"){const {id,...masked}=step;return masked;}
+      try {find(ctx,objectKind(r.changes[i]!),step.id,r.targets[i]!.productId);}
+      catch {const {id,...masked}=step;return masked;}
+    }
+    return step;
+  });
   const gaps=steps.flatMap(s=>s.status==="unknown"?["RESULT_UNKNOWN",...(s.code==="AUTH_CHANGED"?[s.code]:[])]:s.code?[s.code]:[]);
   if(status==="partial")gaps.push("PARTIAL_WRITE");
+  for(const s of steps)if(s.commentStatus && s.commentStatus!=="accepted")
+    gaps.push("COMMENT_"+s.commentStatus.toUpperCase());
   return {opId:r.opId,gaps,data:{...challenge(r),status,steps,
     ...(status==="preview"?{changes:r.changes,targets:r.targets,binding:r.binding}:{}),
     ...(status==="unknown"?{recovery:"只用原操作编号重新核实，禁止重复创建"}:{})}};
 }
 export class Operations {
-  constructor(private store:Store, private auth:Authority){}
+  constructor(private store:Store, private auth:Authority, private eventSource?:()=>string|undefined){}
   private lookup(actor:string,field:"id"|"request_key",key:string):Operation|undefined {
     const row=this.store.db.prepare(`SELECT record FROM operations WHERE actor=? AND ${field}=?`).get(actor,key);
     if(row) return JSON.parse(String(row.record)) as Operation;
@@ -75,6 +97,16 @@ export class Operations {
     this.store.transaction(()=>{
       const claimed=this.store.db.prepare("UPDATE operations SET status='executing' WHERE id=? AND status='preview'").run(r.opId);
       if(!claimed.changes)throw new BztError("IN_PROGRESS","操作已提交，请按编号核实");
+      // Compare against the original signed plans as well as the stored request hash. This also
+      // protects unresolved records made before this check was added, without rewriting receipts.
+      const intents=new Set(r.changes.map((c,i)=>intent(r.account,c,r.targets[i]!)));
+      const pending=this.store.db.prepare("SELECT DISTINCT o.record FROM pending p JOIN operations o ON o.id=p.op_id").all();
+      for(const row of pending){
+        const old=JSON.parse(String(row.record)) as Operation;
+        if(old.changes.some((c,i)=>(old.status==="executing" || old.steps[i]?.status==="unknown") &&
+            intents.has(intent(old.account,c,old.targets[i]!))))
+          throw new BztError("PENDING_RESULT","目标存在执行中或未核实的变更，请先核对原操作");
+      }
       for(const c of r.changes) {
         const lock=this.store.db.prepare("INSERT OR IGNORE INTO pending(actor,fingerprint,op_id) VALUES(?,?,?)")
           .run(r.account,digest(c),r.opId);
@@ -87,6 +119,7 @@ export class Operations {
   private checkpoint(r:Operation,i:number) {
     const step=r.steps[i]!,c=r.changes[i]!;
     this.store.transaction(()=>{
+      if(!r.revoked && this.lookup(r.account,"id",r.opId)?.revoked)changed();
       if(step.status==="confirmed" && step.id) {
         this.store.db.prepare("INSERT OR IGNORE INTO outbox(id,actor,kind,object_id,product_id,created) VALUES(?,?,?,?,?,?)")
           .run(r.opId+"."+i,r.account,c.kind,step.id,r.targets[i]!.productId,r.dispatchedAt?.[i]??0);
@@ -96,39 +129,102 @@ export class Operations {
     });
   }
   /** A role may still grant reads while the native object has lost this specific action. */
-  private reconcile(ctx:Context,r:Operation,i:number):boolean {
+  private stillAuthorized(ctx:Context,r:Operation,i:number):boolean {
     const step=r.steps[i]!,c=r.changes[i]!,p=r.targets[i]!;
-    if(step.status!=="unknown" || !step.id || step.code==="AUTH_CHANGED")return false;
     let authorized=bind(ctx)===r.binding && this.auth.gateway.verified.includes(c.kind);
     try {
       const target=find(ctx,p.target.kind,p.target.id,p.productId);
       authorized &&= allows(ctx.principal,target,c.kind);
+      if(c.kind==="task.reschedule")authorized &&= target.kind==="task" && target.assignedTo===r.account;
       if(c.kind==="task.create" || c.kind==="task.relink"){
         const executionId=c.kind==="task.create"?c.executionId:find(ctx,"task",c.taskId,p.productId).executionId;
         authorized &&= allows(ctx.principal,find(ctx,"execution",executionId,p.productId),c.kind)
-          && allows(ctx.principal,find(ctx,"story",c.storyId,p.productId),c.kind);
+          && allows(ctx.principal,find(ctx,"story",c.storyId,p.productId),c.kind,executionId);
         if(c.kind==="task.create"){
           if(c.parentId)find(ctx,"task",c.parentId,p.productId);
           if(c.templateTaskId)find(ctx,"task",c.templateTaskId,p.productId);
         }
       }
-      if(c.kind==="story.handoff")find(ctx,"story",c.featureId,p.productId);
-      find(ctx,objectKind(c),step.id,p.productId);
+      if(c.kind==="story.handoff" || c.kind==="story.assign"){
+        const receiver=select(ctx,"member").find(m=>m.productId===p.productId && m.account===c.assignedTo);
+        const feature=c.kind==="story.handoff"?find(ctx,"story",c.featureId,p.productId):undefined;
+        authorized &&= !!receiver && target.kind==="story" &&
+          (c.kind==="story.assign"?storyScope(ctx.principal,target,c.kind,receiver):
+            !!p.before.reviewTasks?.some(r=>storyScope(ctx.principal,target,"story.handoff",receiver,
+              feature,find(ctx,"task",r.id,p.productId))));
+      }
+      if(step.id && c.kind!=="task.create" && c.kind!=="story.create")find(ctx,objectKind(c),step.id,p.productId);
     } catch(error) {
       if(!(error instanceof BztError) || !["NOT_VISIBLE","FORBIDDEN"].includes(error.code))throw error;
       authorized=false;
     }
-    if(!authorized){
+    return authorized;
+  }
+  private reconcile(ctx:Context,r:Operation,i:number):boolean {
+    const step=r.steps[i]!,c=r.changes[i]!,p=r.targets[i]!;
+    if(r.revoked || step.status!=="unknown" || !step.id || step.code==="AUTH_CHANGED")return false;
+    if(!this.stillAuthorized(ctx,r,i)){
       // Once observed, loss of authority is terminal for this dispatch, even after regrant.
       step.code="AUTH_CHANGED";
       this.checkpoint(r,i);
       return false;
     }
+    // A new id may be absent from the first authorized projection. Never infer its success
+    // or return a hidden id. Reconcile only this upstream id, never a title match.
     if(!verify(ctx,c,step.id,p))return false;
+    if(c.kind==="task.reschedule"){
+      const task=find(ctx,"task",c.taskId,p.productId), before=p.before.task;
+      const events=task.deadlineEvents?.filter(e=>e.actionId>(before?.latestActionId??0))??[];
+      const [event]=events;
+      if(!task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE") && events.length===1 && event &&
+        event.actor===r.account && event.from===before?.deadline && event.to===c.deadline)
+        step.actionId=event.actionId;
+      step.commentStatus="not_sent";
+    }
     step.status="confirmed";
     delete step.code;
     this.checkpoint(r,i);
     return true;
+  }
+  // Best effort, only in the signed foreground request. Never POST in a poll or recovery.
+  private async comment(ctx:Context,r:Operation,i:number) {
+    const step=r.steps[i]!,c=r.changes[i]!,gateway=this.auth.gateway;
+    if(c.kind!=="task.reschedule" || !step.actionId || !gateway.comment || this.auth.time()>=r.expiresAt)return;
+    const task=find(ctx,"task",c.taskId,r.targets[i]!.productId);
+    if(!allows(ctx.principal,task,c.kind,task.executionId) || task.assignedTo!==r.account)return;
+    step.commentStatus="unknown";
+    this.save(r); // A crash from here may have sent the comment. Never automatically repeat it.
+    try{
+      const ack=await gateway.comment(ctx.principal,c.taskId,c.reason,step.actionId,()=>{
+        this.auth.assertCurrent(ctx.principal);
+        if(this.auth.time()>=r.expiresAt || bind(ctx)!==r.binding)changed();
+      });
+      step.commentStatus=ack.status;
+    }catch(e){
+      if(e instanceof BztError && ["AUTH_CHANGED","UNAUTHORIZED"].includes(e.code))step.commentStatus="not_sent";
+    }
+    this.store.transaction(()=>{
+      if(this.lookup(r.account,"id",r.opId)?.revoked)changed();
+      this.store.audit(this.auth.time(),r.account,"task.comment",r.opId,step.commentStatus!,c.taskId);
+      this.save(r);
+    });
+  }
+  private freeze(r:Operation){
+    if(r.revoked || !["preview","executing","unknown"].includes(r.status))return;
+    this.store.transaction(()=>{
+      r.revoked=true;
+      for(const step of r.steps)if(step.status==="unknown" || step.status==="dispatching"){
+        step.status="unknown";
+        step.code="AUTH_CHANGED";
+      }
+      this.store.audit(this.auth.time(),r.account,"operation.revoked",r.opId,"AUTH_CHANGED");
+      this.save(r);
+    });
+  }
+  // An authenticated lookup can observe revocation before it even obtains its first snapshot.
+  observeRevocation(actor:string,opId:string){
+    const old=this.lookup(actor,"id",opId);
+    if(old)this.freeze(old);
   }
   private finish(r:Operation) {
     this.store.transaction(()=>{
@@ -137,6 +233,7 @@ export class Operations {
       const saved=this.lookup(r.account,"id",r.opId);
       if(!saved)denied();
       r.steps=saved.steps;
+      if(saved.revoked)r.revoked=true;
       for(const s of r.steps)if(s.status==="dispatching")s.status="unknown";
       r.status=settle(r.steps);
       for(const [i,s] of r.steps.entries()) if(s.status!=="unknown" && s.status!=="dispatching")
@@ -166,6 +263,9 @@ export class Operations {
         throw new BztError("UNSUPPORTED","当前环境未核实此写入，禁止执行",422);
       return plan(ctx,c,today(now));
     });
+    const creating=changes.flatMap((c,i)=>c.kind==="task.create"?[intent(account,c,targets[i]!)]:[]);
+    if(new Set(creating).size!==creating.length)
+      throw new BztError("DUPLICATE_CHANGE","模板展开后存在完全相同的新建任务",400);
     const r:Operation={opId:randomUUID(),account,key,expiresAt:Math.min(now+300000,ctx.principal.expiresAt),
       binding:bind(ctx),changes,targets,status:"preview",digest:"",
       steps:changes.map(c=>({kind:c.kind,status:"not_executed"}))};
@@ -177,16 +277,26 @@ export class Operations {
     return receipt(r);
   }
   async get(ctx:Context,id:string):Promise<Output> {
-    await this.auth.recheck(ctx);
+    try {await this.auth.recheck(ctx,true);}
+    catch(error){
+      if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED"].includes(error.code)){
+        this.observeRevocation(ctx.principal.account,id);
+      }
+      throw error;
+    }
     // Re-read after the await. Another lookup can already have confirmed this receipt.
     const r=this.lookup(ctx.principal.account,"id",id);
     if(!r)denied();
+    if(r.status==="executing" && r.steps.some((s,i)=>s.status!=="confirmed" && !this.stillAuthorized(ctx,r,i))){
+      this.freeze(r);
+      changed();
+    }
     if(r.status==="unknown") {
       for(const i of r.steps.keys())this.reconcile(ctx,r,i);
       this.finish(r);
     }
     assertCurrent(ctx,r,this.auth.time());
-    return receipt(r);
+    return receipt(r,ctx);
   }
   async confirm(ctx:Context,binding:Binding,input:Input<"confirm_operation">):Promise<Output> {
     const r=this.lookup(ctx.principal.account,"id",input.opId);
@@ -194,6 +304,9 @@ export class Operations {
     assertCurrent(ctx,r,this.auth.time(),true);
     checkProof(r,input.proof,binding.publicKey);
     if(r.status!=="preview")return this.get(ctx,r.opId);
+    // An unavailable channel cannot veto a change. A later live channel cannot replay an
+    // operation that was originally performed without this particular application enabled.
+    try {const source=this.eventSource?.();if(source)r.notificationSource=source;}catch{/* no live delivery */}
     this.reserve(r);
     let current=ctx;
     try {
@@ -204,12 +317,13 @@ export class Operations {
         if(!this.auth.gateway.verified.includes(c.kind) || digest(plan(current,c,today(this.auth.time())))!==digest(r.targets[i]))stale();
         await this.auth.recheck(current);
         const dispatchedAt=this.auth.time();
-        if(r.expiresAt<=dispatchedAt)stale();
+        const dispatchDay=today(dispatchedAt);
+        if(r.expiresAt<=dispatchedAt || digest(plan(current,c,dispatchDay))!==digest(r.targets[i]))stale();
         (r.dispatchedAt??=[])[i]=dispatchedAt;
         s.status="dispatching";
         this.checkpoint(r,i);
         let result:NativeResult;
-        try {result=await this.auth.gateway.write(ctx.principal,c,current.snapshot,r.opId+"."+i);}
+        try {result=await this.auth.gateway.write(ctx.principal,c,current.snapshot,r.opId+"."+i,dispatchDay);}
         catch {result={status:"unknown"};}
         const isCreate=c.kind==="task.create" || c.kind==="story.create";
         const existed=isCreate && current.snapshot.rows.some(row=>row.kind===objectKind(c) && row.id===result.id);
@@ -223,12 +337,16 @@ export class Operations {
         if(!s.id)break;
         current=await this.auth.load(ctx.principal);
         if(bind(current)!==r.binding)changed();
-        await this.auth.recheck(current);
+        await this.auth.recheck(current,true);
         if(!this.reconcile(current,r,i))break;
+        if(c.kind==="task.reschedule")await this.comment(current,r,i);
       }
     } catch(error) {
-      if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED","NOT_VISIBLE","FORBIDDEN"].includes(error.code))throw error;
       const saved=this.lookup(r.account,"id",r.opId);
+      if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED","NOT_VISIBLE","FORBIDDEN"].includes(error.code)){
+        if(saved)this.freeze(saved);
+        throw error;
+      }
       const i=saved?.steps.findIndex(s=>s.status==="not_executed")??-1;
       if(saved && i>=0 && !saved.steps.some(s=>s.status==="dispatching")) {
         saved.steps[i]!.code=error instanceof BztError?error.code:"UPSTREAM_UNAVAILABLE";

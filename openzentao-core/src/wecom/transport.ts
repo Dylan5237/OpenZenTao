@@ -10,6 +10,8 @@ export type TransportReceipt = {
   status: "accepted" | "failed" | "unknown";
   receiptId?: string;
   code?: string;
+  /** True only for an explicit rejection that may succeed on retry (for example rate limiting). */
+  retryable?: boolean;
 };
 
 export type OutgoingMessage = {
@@ -20,18 +22,25 @@ export type OutgoingMessage = {
   /** Server-side account that owns the message. */
   readonly account: string;
   readonly event: EventKind;
-  readonly target: { readonly kind: "task" | "story" | "bug"; readonly id: number };
+  readonly target: { readonly kind: "task" | "story" | "bug" | "digest"; readonly id: number };
+  /** Minimal feedback recipients have no ZenTao account or link. */
+  readonly minimalOnly?:boolean;
+  readonly approvedProduct?:string;
   readonly title: string;
   readonly body: string;
   /** High-entropy opaque deep-link reference. Contains no business identifiers. */
   readonly ref: string;
   readonly expiresAt: number;
+  /** Host-injected synchronous freshness check; called after token acquisition and before each POST. */
+  readonly assertCurrent?: () => void;
+  readonly beforePost?: () => Promise<void>;
+  /** Host-injected final synchronous gate immediately before each actual POST. */
+  readonly commitPost?: () => boolean;
 };
 
 /**
  * Real-channel seam. Implementations are responsible for a single recipient only and must
- * return a channel receipt; acceptance is not delivery. This package ships no real implementation
- * and no real channel configuration.
+ * return a channel receipt; acceptance is not delivery. Real send is opt-in only.
  */
 export interface Transport {
   readonly name?: string;
@@ -44,11 +53,13 @@ export class SimulatedTransport implements Transport {
   private readonly receipts = new Map<string, string>();
 
   async send(message: OutgoingMessage): Promise<TransportReceipt> {
+    message.assertCurrent?.();
     const existing = this.receipts.get(message.messageId);
     if (existing !== undefined) return { status: "accepted", receiptId: existing };
     const receiptId = "sim-" + hash(message.messageId).slice(0, 17);
     this.receipts.set(message.messageId, receiptId);
-    this.sent.push(message);
+    const {assertCurrent,beforePost,commitPost,...safe}=message;
+    this.sent.push(safe);
     return { status: "accepted", receiptId };
   }
 }

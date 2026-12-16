@@ -1,3 +1,4 @@
+import { activatedWorld } from "./_helper.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createWorld, demoSettings, seed, ScriptedTransport } from "./_helper.mjs";
@@ -20,7 +21,7 @@ test("发送前逐条重载配置与身份：首条发送期间撤权后第二�
     }
     return { status: "accepted", receiptId: "receipt-" + call };
   });
-  world = createWorld({ settings, transport, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  world = await activatedWorld({ settings, transport, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   const tick = await world.wecom.tick();
@@ -40,7 +41,7 @@ test("发送前重载外部收件标识：旧消息不转投新映射", async (t
     }
     return { status: "accepted", receiptId: "receipt-" + call };
   });
-  world = createWorld({
+  world = await activatedWorld({
     settings: () => settings,
     transport,
     now: Date.UTC(2026, 11, 16, 2, 0, 0),
@@ -65,7 +66,7 @@ test("发送前重载配置：首条发送后新静默立即生效", async (t) =
     }
     return { status: "accepted", receiptId: "receipt-" + call };
   });
-  world = createWorld({
+  world = await activatedWorld({
     settings: () => settings,
     transport,
     now: Date.UTC(2026, 11, 16, 2, 0, 0), // 10:00 +08:00
@@ -92,7 +93,7 @@ test("发送前重载配置：首条发送后新额度立即生效", async (t) =
     }
     return { status: "accepted", receiptId: "receipt-" + call };
   });
-  world = createWorld({
+  world = await activatedWorld({
     settings: () => settings,
     transport,
     now: Date.UTC(2026, 11, 16, 2, 0, 0),
@@ -138,7 +139,7 @@ test("安静排队期间 Bug 重开或发布撤销：原事件取消不投递", 
   const settings = demoSettings();
   settings.recipients[0].quiet = { from: "09:00", to: "11:00" };
   settings.recipients[1].events = [];
-  const world = createWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   await world.wecom.tick();
@@ -156,7 +157,7 @@ test("安静排队期间 Bug 重开或发布撤销：原事件取消不投递", 
   assert.equal(world.transport.sent.some((m) => m.target.id === 402), false);
   assert.ok(tick.canceled >= 2, JSON.stringify(tick));
   const old = world.store.db.prepare(
-    "SELECT status FROM wecom_messages WHERE event_state LIKE '%\"officiallyReleased\":true%'",
+    "SELECT status FROM wecom_messages WHERE event_kind='bug_release_check' AND object_id=401",
   ).get();
   assert.equal(String(old.status), "canceled");
 });
@@ -236,7 +237,7 @@ test("Bug 非 fixed 不生成修复通知，文案不把 openedBy 称为反馈�
   const rows = seed();
   const bug401 = rows.find((r) => r.kind === "bug" && r.id === 401);
   bug401.resolution = "wontfix";
-  const world = createWorld({ rows, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ rows, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   await world.wecom.tick();
@@ -259,7 +260,7 @@ test("collector 失效后已入队的扫描型事件取消且不补发", async (
   settings.recipients[0].quiet = { from: "09:00", to: "11:00" };
   settings.recipients[0].events = ["task_due", "bug_release_check"];
   settings.recipients[1].events = [];
-  const world = createWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   const first = await world.wecom.tick();
@@ -401,7 +402,7 @@ test("大规模到期扫描批量处理并完整生成事件", async (t) => {
     return s;
   });
   settings.recipients[1].events = [];
-  const world = createWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   const tick = await world.wecom.tick();

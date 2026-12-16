@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-
 import { WecomAppTransport } from "../../dist/wecom/app-transport.js";
 
 const NOW = 1_000_000;
@@ -209,6 +208,42 @@ test("事件类型使用固定纯文本文案并引导重新登录", async () =>
     assert.equal(card.btntxt, "重新登录");
     assert.ok(!/[<>]|https?:|href|src/i.test(card.title + card.description));
     assert.equal(card.url, "https://oa.example.test/zentao/#ref=" + REF);
+  }
+  assert.equal(new Set(cards.map((card) => card.title)).size, events.length);
+});
+
+test("共享卡片文案覆盖完整事件枚举且为纯中文固定文案", async () => {
+  const events = [
+    "task_due",
+    "task_rescheduled",
+    "design_handoff",
+    "bug_release_check",
+    "bug_accepted",
+    "task_digest",
+    "task_today",
+    "task_overdue",
+    "task_assigned",
+    "manager_rescheduled",
+  ];
+  const cards = [];
+  for (const event of events) {
+    let card = null;
+    const transport = new WecomAppTransport(
+      makeOptions(),
+      async (body) => {
+        card = body.textcard;
+        return { errcode: 0, msgid: "m-" + event };
+      },
+      () => NOW,
+    );
+    const receipt = await transport.send(makeMessage({ event }));
+    assert.equal(receipt.status, "accepted", event);
+    cards.push(card);
+    assert.match(card.title, /^[一-鿿]+$/);
+    assert.match(card.description, /^[一-鿿，。]+$/);
+    assert.ok(card.description.includes("重新登录"));
+    assert.equal(card.btntxt, "重新登录");
+    assert.ok(!/[<>]|https?:|href|src/i.test(card.title + card.description));
   }
   assert.equal(new Set(cards.map((card) => card.title)).size, events.length);
 });
@@ -504,4 +539,38 @@ test("一次 send 只投递一次，不同事件/收件人不会影响后续调�
   );
   assert.equal((await failing.send(makeMessage())).status, "failed");
   assert.equal(failedCalls, 1);
+});
+
+test("bug_accepted 卡片与最小反馈仅表述已受理，不宣称验收", async () => {
+  for (const minimalOnly of [false, true]) {
+    let card = null;
+    let text = null;
+    const transport = new WecomAppTransport(
+      makeOptions(),
+      async (body) => {
+        card = body.textcard ?? null;
+        text = body.text ?? null;
+        return { errcode: 0, msgid: "m-bug-accepted" };
+      },
+      () => NOW,
+    );
+    const receipt = await transport.send(
+      makeMessage({
+        event: "bug_accepted",
+        minimalOnly,
+        target: { kind: "bug", id: 402 },
+      }),
+    );
+    assert.equal(receipt.status, "accepted");
+    if (minimalOnly) {
+      assert.ok(text !== null);
+      assert.match(text.content, /受理/);
+      assert.ok(!text.content.includes("验收"), text.content);
+    } else {
+      assert.ok(card !== null);
+      assert.equal(card.title, "缺陷已受理");
+      assert.match(card.description, /受理/);
+      assert.ok(!card.description.includes("验收"), card.description);
+    }
+  }
 });

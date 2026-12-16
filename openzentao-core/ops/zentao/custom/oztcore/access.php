@@ -155,12 +155,12 @@ trait OztNativeAccess
         $sprints = $this->ids($this->scope('sprints'));
         $proofs = [];
         foreach ([
-            [TABLE_STORY, 'id,product,branch,parent,path,type,version,vision,deleted,openedBy,assignedTo,status,stage,category,title,linkStories,linkRequirements,lastEditedDate', "product IN ($products)"],
-            [TABLE_TASK, 'id,project,execution,story,parent,module,vision,isTpl,deleted,openedBy,assignedTo,status,mode,type,name,isParent,deadline,estStarted,estimate,consumed,`left`,storyVersion,lastEditedDate', "execution IN ($sprints)"],
+            [TABLE_STORY, 'id,product,branch,parent,path,type,version,vision,deleted,openedBy,assignedTo,status,stage,category,title,linkStories,linkRequirements,lastEditedDate,reviewedBy,reviewedDate', "product IN ($products)"],
+            [TABLE_TASK, 'id,project,execution,story,parent,module,vision,isTpl,deleted,openedBy,assignedTo,status,mode,type,name,isParent,deadline,estStarted,estimate,consumed,`left`,storyVersion,lastEditedDate,closedReason,finishedBy', "execution IN ($sprints)"],
             [TABLE_PRODUCTPLAN, 'id,product,parent,branch,deleted,status,title,`begin`,`end`', "product IN ($products)"],
             [TABLE_PLANSTORY, 'id,plan,story', "plan IN (SELECT id FROM " . TABLE_PRODUCTPLAN . " WHERE product IN ($products))"],
             [TABLE_PROJECTSTORY, 'id,project,story,product,branch', "product IN ($products)"],
-            [TABLE_BUG, 'id,product,project,execution,story,task,deleted,openedBy,assignedTo,status,resolution,resolvedBuild,severity,title', "product IN ($products)"],
+            [TABLE_BUG, 'id,product,project,execution,story,task,deleted,openedBy,assignedTo,status,resolution,resolvedBuild,severity,title,feedbackBy,resolvedBy,openedDate', "product IN ($products)"],
             [TABLE_RELEASE, 'id,project,product,branch,build,deleted,name,status,releasedDate,bugs', "product IN ($products)"],
             [TABLE_BUILD, 'id,project,product,branch,execution,deleted,name,bugs', "product IN ($products)"],
             [TABLE_TEAM, 'id,root,type,account,limited', "type='execution' AND root IN ($sprints)"],
@@ -175,6 +175,36 @@ trait OztNativeAccess
                 SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY($fields),256) ORDER BY id SEPARATOR ';'),256) digest
                 FROM $table WHERE $where GROUP BY bucket";
         }
+        $proofs[] = "SELECT 15 source, FLOOR(tt.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(tt.id,tt.task,tt.account,tt.status,tt.`order`),256) ORDER BY tt.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_TASKTEAM . " tt
+            WHERE tt.task IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints)) GROUP BY bucket";
+        $proofs[] = "SELECT 16 source, FLOOR(r.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(r.id,r.story,r.version,r.reviewer,r.result,r.reviewDate),256) ORDER BY r.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_STORYREVIEW . " r
+            WHERE r.story IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products)) GROUP BY bucket";
+        $proofs[] = "SELECT 17 source, FLOOR(a.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_ACTION . " a
+            WHERE a.objectType='task' AND a.objectID IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints))
+                AND (a.action='assigned' OR EXISTS (SELECT 1 FROM " . TABLE_HISTORY . " h WHERE h.action=a.id AND h.field='deadline'))
+            GROUP BY bucket";
+        $proofs[] = "SELECT 18 source, FLOOR(a.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_ACTION . " a
+            WHERE a.objectType='story' AND a.objectID IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products))
+                AND a.action IN ('submitreview','reviewed','reviewpassed','reviewrejected','reviewclarified','reviewreverted','recalled','recalledchange')
+            GROUP BY bucket";
+        $proofs[] = "SELECT 19 source, FLOOR(h.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(h.id,h.action,h.field,h.`old`,h.`new`),256) ORDER BY h.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_ACTION . " a JOIN " . TABLE_HISTORY . " h ON h.action=a.id AND h.field='deadline'
+            WHERE a.objectType='task'
+                AND a.objectID IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints)) GROUP BY bucket";
+        $proofs[] = "SELECT 20 source, FLOOR(h.id/1000) bucket,
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(h.id,h.action,h.field,h.`old`,h.`new`,a.objectID,a.date),256) ORDER BY h.id SEPARATOR ';'),256) digest
+            FROM " . TABLE_ACTION . " a JOIN " . TABLE_HISTORY . " h ON h.action=a.id AND h.field='version'
+            WHERE a.objectType='story'
+                AND a.objectID IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products)) GROUP BY bucket";
         $digests = $this->rows(implode(' UNION ALL ', $proofs) . ' ORDER BY source,bucket');
         foreach ($digests as $digest) {
             if (strlen((string)$digest['digest']) !== 64) $this->fail(503, 'invalid_scope_digest');

@@ -1,3 +1,4 @@
+import { activatedWorld } from "./_helper.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createWorld, demoSettings, seed, ScriptedTransport } from "./_helper.mjs";
@@ -38,7 +39,7 @@ test("并发多实例不同消息共享同一额度：发送前原子预占并�
     await new Promise((resolve) => setTimeout(resolve, 20));
     return { status: "accepted", receiptId: "receipt-" + call };
   });
-  const world = createWorld({ rows, settings, transport, now });
+  const world = await activatedWorld({ rows, settings, transport, now });
   t.after(() => world.close());
   await world.wecom.tick();
   assert.equal(Number(world.store.db.prepare("SELECT COUNT(*) AS n FROM wecom_messages WHERE status='pending'").get().n), 2);
@@ -66,7 +67,7 @@ test("回执不重复计额：一额度上限 2 时第二条仍可发送，第�
     status: "accepted",
     receiptId: "receipt-" + call,
   }));
-  const world = createWorld({ rows, settings, transport, now });
+  const world = await activatedWorld({ rows, settings, transport, now });
   t.after(() => world.close());
   await world.wecom.tick();
   world.setNow(Date.UTC(2026, 11, 16, 3, 1, 0));
@@ -88,7 +89,7 @@ test("明确失败同样占用已出站额度", async (t) => {
     return s;
   });
   const transport = new ScriptedTransport(() => ({ status: "failed", code: "api_error_42" }));
-  const world = createWorld({ rows, settings, transport, now });
+  const world = await activatedWorld({ rows, settings, transport, now });
   t.after(() => world.close());
   await world.wecom.tick();
   world.setNow(Date.UTC(2026, 11, 16, 3, 1, 0));
@@ -179,7 +180,7 @@ test("受限 opener：个人范围看不到发布/构建证据时列表隐藏且
     s.recipients[1].events = [];
     return s;
   });
-  const world = createWorld({ settings, rows: seed(), now });
+  const world = await activatedWorld({ settings, rows: seed(), now });
   t.after(() => world.close());
   await world.wecom.tick();
   assert.equal(world.transport.sent.length >= 2, true);
@@ -273,7 +274,7 @@ test("重启恢复：未开始未占额释放，已占额度或旧版无法归�
     s.recipients[1].events = [];
     return s;
   });
-  const world = createWorld({ rows, settings, now });
+  const world = await activatedWorld({ rows, settings, now });
   t.after(() => world.close());
   await world.wecom.tick();
   const pending = world.store.db.prepare("SELECT id, object_id FROM wecom_messages ORDER BY rowid").all();
@@ -399,7 +400,7 @@ test("扫描来源确认当前设置 collector 且对象不可见时取消", asy
     s.recipients[1].events = [];
     return s;
   });
-  const world = createWorld({ rows, settings, now });
+  const world = await activatedWorld({ rows, settings, now });
   t.after(() => world.close());
   await world.wecom.tick();
   assert.equal(world.transport.sent.length, 0);

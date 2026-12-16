@@ -1,3 +1,4 @@
+import { activatedWorld } from "./_helper.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createWorld, demoSettings, seed, ScriptedTransport } from "./_helper.mjs";
@@ -38,7 +39,7 @@ test("额度用尽明确停发，窗口重置后恢复", async (t) => {
   const settings = demoSettings();
   for (const recipient of settings.recipients) recipient.events = ["bug_release_check"];
   settings.limits.quota = { max: 1, windowMs: 60000 };
-  const world = createWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   const first = await world.wecom.tick();
@@ -71,7 +72,7 @@ test("额度用尽明确停发，窗口重置后恢复", async (t) => {
 test("限额多消息：超出额度的保持待发，后续窗口继续不重复", async (t) => {
   const settings = demoSettings();
   settings.limits.quota = { max: 2, windowMs: 60000 };
-  const world = createWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
   await world.reschedule(201, "2030-05-12");
   const first = await world.wecom.tick();
@@ -333,7 +334,7 @@ test("到期扫描按当前授权可见性、订阅范围与静默无关去重",
   rows.push(farTask);
   const settings = demoSettings();
   settings.recipients[0].productIds = [1];
-  const world = createWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
 
   const tick = await world.wecom.tick();
@@ -342,11 +343,11 @@ test("到期扫描按当前授权可见性、订阅范围与静默无关去重",
   const aliceDue = alice.data.items.filter((i) => i.event === "task_due");
   assert.deepEqual(aliceDue.map((i) => i.objectId), [201]);
   assert.match(aliceDue[0].body, /2026-12-18/);
-  assert.match(aliceDue[0].body, /将于 2026-12-18 到期/);
+  assert.match(aliceDue[0].title, /即将到期/);
   const bob = await world.call("list_notifications", {}, "bob");
-  const bobDue = bob.data.items.filter((i) => i.event === "task_due");
+  const bobDue = bob.data.items.filter((i) => i.event === "task_overdue");
   assert.deepEqual(bobDue.map((i) => i.objectId), [202]);
-  assert.match(bobDue[0].body, /已逾期/);
+  assert.match(bobDue[0].title, /首次逾期/);
   assert.equal(bobDue.some((i) => i.objectId === 210), false);
   assert.ok(world.transport.sent.every((m) => typeof m.recipient === "string"));
   assert.equal(world.transport.sent.some((m) => m.target.id === 210), false);
@@ -368,7 +369,7 @@ test("订阅范围按事件类型和产品限制生效", async (t) => {
   const settings = demoSettings();
   settings.recipients[0].productIds = [1];
   settings.recipients[0].events = ["task_due"];
-  const world = createWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
+  const world = await activatedWorld({ rows, settings, now: Date.UTC(2026, 11, 16, 2, 0, 0) });
   t.after(() => world.close());
   await world.wecom.tick();
   const alice = await world.call("list_notifications", {});

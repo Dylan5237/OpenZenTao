@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { randomBytes, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import {actions,objects} from "./catalog.js";
@@ -7,17 +7,14 @@ import {today, type Clock} from "./clock.js";
 import type {Context, Gateway, Principal} from "./model.js";
 
 export const secret = () => randomBytes(32).toString("base64url");
-export const hash = (value:string) => createHash("sha256").update(value).digest("hex");
-export const digest = (obj:unknown) => hash(JSON.stringify(obj));
-export const keys = () => generateKeyPairSync("ed25519",{
-  privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"},
-});
+import { accountPattern, challengeBytes, digest, hash, type Challenge } from "./signature.js";
+export { digest, hash, keys, signPreview, type Challenge } from "./signature.js";
 const grant = z.strictObject({
   productId:z.int().positive(), executionIds:z.array(z.int().positive()).optional(),
   reads:z.array(z.enum(objects)), actions:z.array(z.enum(actions)), mineOnly:z.boolean().optional(),
 });
 export const userSchema=z.strictObject({
-  account:z.string().regex(/^[a-zA-Z0-9_.@-]{1,60}$/), nativeToken:z.string().min(16).max(256),
+  account:z.string().regex(accountPattern), nativeToken:z.string().min(16).max(256),
   tokenHash:z.string().regex(/^[a-f0-9]{64}$/), expiresAt:z.int().nonnegative(),
   publicKey:z.string().min(64).max(500), grants:z.array(grant),
   purpose:z.enum(["personal","recipient","admin","collector"]),
@@ -74,16 +71,9 @@ export class Authority {
     }
   }
 }
-export type Challenge={opId:string; account:string; expiresAt:number; digest:string};
-function bytes(c:Challenge) {
-  return Buffer.from(JSON.stringify(["openzentao-core/1/confirm",c.opId,c.account,c.expiresAt,c.digest]));
-}
-export function signPreview(c:Challenge,privateKey:string) {
-  return sign(null,bytes(c),privateKey).toString("base64url");
-}
 export function checkProof(c:Challenge,proof:string,publicKey:string) {
   if(/^[A-Za-z0-9_-]{86}$/.test(proof)) {
-    try {if(verify(null,bytes(c),publicKey,Buffer.from(proof,"base64url"))) return;} catch { /* deny */ }
+    try {if(verify(null,challengeBytes(c),publicKey,Buffer.from(proof,"base64url"))) return;} catch { /* deny */ }
   }
   throw new BztError("CONFIRMATION_REQUIRED","请由本人在独立确认端核对该预览并签名",403);
 }

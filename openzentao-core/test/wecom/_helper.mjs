@@ -4,7 +4,31 @@ import { Authority, secret, signPreview } from "../../dist/core/trust.js";
 import { Synthetic, seed } from "../../dist/api/synthetic.js";
 import { issue } from "../../dist/demo.js";
 import { Application } from "../../dist/services/application.js";
-import { Wecom, SimulatedTransport, demoSettings } from "../../dist/wecom/index.js";
+import { Wecom, SimulatedTransport, demoSettings as settings } from "../../dist/wecom/index.js";
+
+// Queue mechanics use an explicit individual reminder policy. Product defaults have their own tests.
+function demoSettings(){
+  const s=settings();
+  s.schedule={defaults:{alertSoon:true,quiet:null}};
+  for(const r of s.recipients)r.events=["task_rescheduled","design_handoff","task_due","task_overdue","bug_release_check"];
+  return s;
+}
+
+// Exercise a real empty activation scan first. Discover the synthetic tasks and two separately
+// reportable feedback events only afterwards. No inserts into the queue, baselines or receipts.
+export async function activatedWorld(options={},bothReleased=true){
+  const world=createWorld(options);
+  const rows=world.gateway.data;
+  world.gateway.data=rows.filter(r=>!["task","bug"].includes(r.kind));
+  await world.wecom.tick();
+  world.advance(1000);
+  for(const bug of rows.filter(r=>r.kind==="bug")){
+    bug.openedAt=world.now();bug.feedbackBy="sample-a";
+    if(bothReleased && bug.id===402)bug.resolvedBuildId=501;
+  }
+  world.gateway.data=rows;
+  return world;
+}
 
 export { randomUUID, seed, demoSettings, SimulatedTransport };
 
@@ -43,7 +67,7 @@ export function createWorld(options = {}) {
     }
   }
   const config = { users };
-  const gateway = new Synthetic(store, users, options.rows ? structuredClone(options.rows) : seed());
+  const gateway = new Synthetic(store, users, options.rows ? structuredClone(options.rows) : seed(),time);
   const auth = new Authority(() => config, gateway, time);
 
   let settingsObject;
@@ -98,7 +122,7 @@ export function createWorld(options = {}) {
     invoke,
     confirm,
     reschedule: (taskId, deadline, account = "alice") =>
-      confirm([{ kind: "task.reschedule", taskId, deadline }], account),
+      confirm([{ kind: "task.reschedule",reason:"合成排期依赖", taskId, deadline }], account),
     handoff: (storyId, featureId, assignedTo, account = "alice") =>
       confirm([{ kind: "story.handoff", storyId, featureId, assignedTo }], account),
     close() { app.close(); },
