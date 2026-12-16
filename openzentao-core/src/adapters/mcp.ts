@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { failure, version, type Tool } from "../core/transport.js";
-import { loadCatalogTools } from "./catalog.js";
 import { createHttpClient } from "./client.js";
 import { isValidToolName, toolsToMcpTools } from "./spec.js";
 
@@ -13,6 +12,8 @@ export interface McpServerOptions {
   env?: NodeJS.ProcessEnv;
   tools?: readonly Tool[];
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
 }
 
 interface JsonRpcResponse {
@@ -48,8 +49,9 @@ function rpcError(id: string | number | null, code: number, message: string, dat
 
 /**
  * 创建 MCP 2025-11-25 JSON-RPC 请求处理器。
- * 工具清单优先通过 HTTP GET /v1/openapi.json 获取，工具调用通过 HTTP POST /v1/{name} 执行，
- * 凭据仅来自环境变量 OZT_TOKEN，MCP 工具参数不包含任何传输凭据。
+ * 工具清单严格以成功的 HTTP GET /v1/openapi.json 为准（支持显式注入 tools 供离线），
+ * 工具调用通过 HTTP POST /v1/{name} 执行，凭据仅来自环境变量 OZT_TOKEN，
+ * MCP 工具参数不包含任何传输凭据。
  */
 export function createMcpServer(options: McpServerOptions = {}) {
   const env = options.env ?? process.env;
@@ -57,30 +59,21 @@ export function createMcpServer(options: McpServerOptions = {}) {
     url: env.OZT_URL,
     token: env.OZT_TOKEN,
     fetchImpl: options.fetchImpl,
+    timeoutMs: options.timeoutMs,
+    maxResponseBytes: options.maxResponseBytes,
   });
 
   async function resolveTools(): Promise<
     | { ok: true; tools: readonly Tool[] }
     | { ok: false; code: number; message: string; data?: unknown }
   > {
-    if (options.tools) {
+    if (options.tools !== undefined) {
       return { ok: true, tools: options.tools };
     }
 
     const fetched = await client.fetchOpenApiTools();
     if (fetched.ok) {
       return { ok: true, tools: fetched.tools };
-    }
-
-    if (fetched.networkError) {
-      try {
-        const fallback = await loadCatalogTools();
-        if (fallback.length > 0) {
-          return { ok: true, tools: fallback };
-        }
-      } catch {
-        // 回退目录异常仍按远端不可达返回
-      }
     }
 
     return {

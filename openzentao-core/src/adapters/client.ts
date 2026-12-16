@@ -5,6 +5,20 @@ import { isValidToolName, toolsFromOpenApi } from "./spec.js";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
+const RETRYABLE_GET_SOCKET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+
+// A nested socket error may also accompany cancellation. Timeouts always win.
+function networkFailure(err: unknown, signal: AbortSignal): "timeout" | "socket" | "other" {
+  if (signal.aborted) return "timeout";
+  let socket = false;
+  for (let depth = 0; depth < 8 && err !== null && typeof err === "object"; depth += 1) {
+    const { name, code, cause } = err as { name?: unknown; code?: unknown; cause?: unknown };
+    if (name === "TimeoutError" || name === "AbortError") return "timeout";
+    if (typeof code === "string" && RETRYABLE_GET_SOCKET_CODES.has(code)) socket = true;
+    err = cause;
+  }
+  return socket ? "socket" : "other";
+}
 
 export interface HttpClientOptions {
   url?: string;
@@ -16,7 +30,7 @@ export interface HttpClientOptions {
 
 export type OpenApiToolsResult =
   | { ok: true; tools: Tool[] }
-  | { ok: false; reply: Reply; networkError: boolean };
+  | { ok: false; reply: Reply };
 
 function isLoopbackIpv4(hostname: string): boolean {
   const parts = hostname.split(".");
@@ -113,7 +127,7 @@ async function readBoundedResponseText(res: Response, maxBytes: number): Promise
   const contentLength = res.headers.get("content-length");
   if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
     if (Number(contentLength.trim()) > maxBytes) {
-      await res.body?.cancel();
+      await res.body?.cancel().catch(() => undefined);
       throw new Error("RESPONSE_TOO_LARGE");
     }
   }
@@ -136,7 +150,7 @@ async function readBoundedResponseText(res: Response, maxBytes: number): Promise
       if (value) {
         total += value.byteLength;
         if (total > maxBytes) {
-          await reader.cancel();
+          await reader.cancel().catch(() => undefined);
           throw new Error("RESPONSE_TOO_LARGE");
         }
         chunks.push(value);
@@ -197,6 +211,7 @@ export function createHttpClient(options: HttpClientOptions = {}) {
       return failure(400, "INVALID_INPUT", "Tool input must be a JSON object", opId);
     }
 
+    const signal = AbortSignal.timeout(timeoutMs);
     let res: Response;
     try {
       res = await fetchFn(`${baseUrl}/v1/${name}`, {
@@ -208,10 +223,10 @@ export function createHttpClient(options: HttpClientOptions = {}) {
         },
         body: JSON.stringify(input),
         redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
     } catch (err) {
-      const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+      const isTimeout = networkFailure(err, signal) === "timeout";
       return failure(
         isTimeout ? 504 : 502,
         isTimeout ? "UPSTREAM_TIMEOUT" : "UPSTREAM_UNREACHABLE",
@@ -221,7 +236,7 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     }
 
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel();
+      await res.body?.cancel().catch(() => undefined);
       return failure(502, "REDIRECT_FORBIDDEN", "HTTP redirects are not allowed", opId);
     }
 
@@ -229,6 +244,11 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     try {
       text = await readBoundedResponseText(res, maxResponseBytes);
     } catch (err) {
+      const kind = networkFailure(err, signal);
+      if (kind === "socket") return failure(502, "UPSTREAM_UNREACHABLE", "Response interrupted. Check operation status before retrying", opId);
+      if (kind === "timeout") {
+        return failure(504, "UPSTREAM_TIMEOUT", "HTTP request timed out; inspect operation status before retrying", opId);
+      }
       const code = err instanceof Error && err.message === "RESPONSE_TOO_LARGE" ? "RESPONSE_TOO_LARGE" : "INVALID_RESPONSE";
       return failure(502, code, "Failed to read upstream response body", opId);
     }
@@ -253,7 +273,6 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     if (rawUrl.trim().length === 0) {
       return {
         ok: false,
-        networkError: false,
         reply: failure(400, "MISSING_CONFIG", "OZT_URL must be configured", opId),
       };
     }
@@ -265,55 +284,46 @@ export function createHttpClient(options: HttpClientOptions = {}) {
       const message = err instanceof Error ? err.message : "Invalid OZT_URL";
       return {
         ok: false,
-        networkError: false,
         reply: failure(400, "INVALID_URL", message, opId),
       };
     }
 
-    let res: Response;
-    try {
-      res = await fetchFn(`${baseUrl}/v1/openapi.json`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch {
-      return {
-        ok: false,
-        networkError: true,
-        reply: failure(502, "UPSTREAM_UNREACHABLE", "Failed to fetch /v1/openapi.json", opId),
-      };
-    }
+    const deadline = Date.now() + timeoutMs;
+    const signal = AbortSignal.timeout(timeoutMs);
 
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel();
-      return {
-        ok: false,
-        networkError: false,
-        reply: failure(502, "REDIRECT_FORBIDDEN", "HTTP redirects are not allowed", opId),
-      };
-    }
-
-    if (!res.ok) {
-      await res.body?.cancel();
-      return {
-        ok: false,
-        networkError: false,
-        reply: failure(res.status, "OPENAPI_FETCH_FAILED", `GET /v1/openapi.json failed with status ${res.status}`, opId),
-      };
-    }
-
-    try {
-      const text = await readBoundedResponseText(res, maxResponseBytes);
-      const doc = JSON.parse(text) as unknown;
-      return { ok: true, tools: toolsFromOpenApi(doc) };
-    } catch {
-      return {
-        ok: false,
-        networkError: false,
-        reply: failure(502, "INVALID_OPENAPI", "Upstream /v1/openapi.json could not be parsed", opId),
-      };
+    for (let attempt = 0; ; attempt += 1) {
+      let res: Response | undefined;
+      try {
+        res = await fetchFn(`${baseUrl}/v1/openapi.json`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          redirect: "manual",
+          signal,
+        });
+        if (!res.ok) {
+          // A failed cleanup cannot change the HTTP status into a retryable socket error.
+          await res.body?.cancel().catch(() => undefined);
+          const reply = res.status >= 300 && res.status < 400
+            ? failure(502, "REDIRECT_FORBIDDEN", "HTTP redirects are not allowed", opId)
+            : failure(res.status, "OPENAPI_FETCH_FAILED", `GET /v1/openapi.json failed with status ${res.status}`, opId);
+          return { ok: false, reply };
+        }
+        const text = await readBoundedResponseText(res, maxResponseBytes);
+        return { ok: true, tools: toolsFromOpenApi(JSON.parse(text)) };
+      } catch (err) {
+        if (err instanceof Error && err.message === "RESPONSE_TOO_LARGE") {
+          return { ok: false, reply: failure(502, "RESPONSE_TOO_LARGE", "Upstream /v1/openapi.json exceeds maximum allowed size", opId) };
+        }
+        const kind = networkFailure(err, signal);
+        if (kind === "timeout") {
+          return { ok: false, reply: failure(504, "UPSTREAM_TIMEOUT", "GET /v1/openapi.json timed out", opId) };
+        }
+        if (attempt === 0 && kind === "socket" && Date.now() < deadline) continue;
+        if (!res || kind === "socket") {
+          return { ok: false, reply: failure(502, "UPSTREAM_UNREACHABLE", "Failed to fetch /v1/openapi.json", opId) };
+        }
+        return { ok: false, reply: failure(502, "INVALID_OPENAPI", "Upstream /v1/openapi.json could not be parsed", opId) };
+      }
     }
   }
 

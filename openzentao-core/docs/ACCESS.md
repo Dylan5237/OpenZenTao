@@ -36,7 +36,7 @@ Get-Content -Raw -Encoding utf8 -LiteralPath ./openapi.json | ConvertFrom-Json
 
 - HTTP 采用 `POST /v1/{name}`、`Authorization: Bearer <本人业务令牌>`、`Content-Type: application/json`，请求体为普通 JSON 对象。只允许本人业务参数。浏览器通过同源服务转发固定接口。健康检查为 `GET /healthz`。
 - CLI 使用 `node dist/adapters/cli.js <name> '<JSON>'`，也可传 `-` 从标准输入读取。JSON 输出须解析 `ok` 和下文业务状态。
-- MCP 在客户端注册 stdio 命令 `node`，参数为接入包内 `dist/adapters/mcp.js` 的绝对路径，按当前进程注入上述两个环境变量。协议 2025-11-25，initialize 后用 `tools/list` 和 `tools/call`。读取 `structuredContent` 或解析 `content[0].text`。
+- MCP 在客户端注册 stdio 命令 `node`，参数为接入包内 `dist/adapters/mcp.js` 的绝对路径，按当前进程注入上述两个环境变量。协议 2025-11-25，initialize 后用 `tools/list` 和 `tools/call`。读取 `structuredContent` 或解析 `content[0].text`。在线 `tools/list` 只认远端目录，连接意外中断时最多在原时限内重查一次。仍失败会返回 JSON-RPC `-32000` 和 `error.data` 中的错误，离线 `tools.json` 仅供开发参考。`tools/call` 和 CLI 的 POST 不自动重发。确认中断后先用原 `opId` 调用 `get_operation`。
 - `openapi.json` 与 `GET /v1/openapi.json` 由同一契约生成。`tools.json` 含输入与输出，`examples.json` 仅含可独立构造的合成示例。需要实际操作编号、签名和消息引用的调用不提供伪造值。当前账号限制以 `capabilities` 和具体预览为准，详见 `CAPABILITIES.md`。
 
 ## 一个可以改写的客户端
