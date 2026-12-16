@@ -28,8 +28,15 @@ const detail=z.discriminatedUnion("kind",[product,member,execution,story,task,pl
 const list=(item:z.ZodType)=>z.strictObject({items:z.array(item),page:id,limit:id,total:z.int().nonnegative(),
   hasMore:z.boolean()});
 const page=(item:z.ZodType)=>list(item).extend({pageStamp:text.regex(/^[a-f0-9]{64}$/)});
-const notice=z.looseObject({ref:text,kind:text,objectId:id,event:text,status:text,productId:id,title:text,body:text,
-  expiresAt:z.int(),linkExpiresAt:z.int(),receipt:z.looseObject({status:text}).nullable()});
+export const eventKinds = ["task_due","task_rescheduled","design_handoff","bug_release_check"] as const;
+export const eventKindSchema = z.enum(eventKinds);
+const notice=z.strictObject({
+  ref:text,kind:z.enum(["task","story","bug"]),objectId:id,event:eventKindSchema,deadline:day,
+  status:z.enum(["pending","retry","accepted","failed","unknown"]),productId:id,title:text,body:text,
+  createdAt:z.int(),expiresAt:z.int(),linkExpiresAt:z.int(),
+  receipt:z.strictObject({status:z.enum(["accepted","failed","unknown"]),code:text.nullable(),
+    receiptId:text.nullable(),at:z.int().nullable()}).nullable(),
+});
 const operation=z.strictObject({
   opId:z.uuid(),account:text,expiresAt:z.int(),digest:text,
   status:z.enum(["preview","executing","confirmed","partial","unknown","failed","not_executed"]),

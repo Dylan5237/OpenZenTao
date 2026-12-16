@@ -158,4 +158,12 @@ test("loadCatalogTools 动态加载真实 src/core/catalog.ts 并完整生成 Op
 
   const roundTripped = toolsFromOpenApi(doc);
   assert.deepEqual(roundTripped, catalogTools);
+  for(const tool of [roundTripped.find(t=>t.name==="list_notifications"),mcpTools.find(t=>t.name==="list_notifications")]){
+    const data=tool.dataSchema??tool.outputSchema.properties.data;
+    const notice=data.properties.items.items;
+    assert.deepEqual(notice.properties.event.enum,["task_due","task_rescheduled","design_handoff","bug_release_check"]);
+    assert.ok(notice.required.includes("deadline"));
+    assert.ok(notice.properties.deadline.anyOf.some(d=>d.format==="date"));
+    assert.ok(notice.properties.deadline.anyOf.some(d=>d.type==="null"));
+  }
 });

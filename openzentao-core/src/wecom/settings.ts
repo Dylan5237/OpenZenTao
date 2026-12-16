@@ -1,13 +1,8 @@
 import { z } from "zod";
+import { eventKinds, eventKindSchema } from "../core/result.js";
 
-export const eventKinds = [
-  "task_due",
-  "task_rescheduled",
-  "design_handoff",
-  "bug_release_check",
-] as const;
+export { eventKinds, eventKindSchema };
 export type EventKind = (typeof eventKinds)[number];
-export const eventKindSchema = z.enum(eventKinds);
 
 const account = z.string().regex(/^[a-zA-Z0-9_.@-]{1,60}$/);
 const externalId = z.string().regex(/^[a-zA-Z0-9_.-][a-zA-Z0-9_.@-]{0,63}$/);

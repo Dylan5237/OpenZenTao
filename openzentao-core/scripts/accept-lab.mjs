@@ -210,8 +210,10 @@ async function run(){
   const messages=await list("alice");
   const notice=messages.find(m=>m.event==="task_rescheduled"&&m.objectId===created);
   assert.ok(notice?.status==="accepted");
+  assert.equal(notice.deadline,move.deadline);
   assert.match(notice.receipt.receiptId,/^sim-card-[a-f0-9]{64}$/);
-  assert.ok(messages.some(m=>m.event==="task_due"&&m.objectId===created));
+  assert.ok(messages.some(m=>m.event==="task_due"&&m.objectId===created && m.deadline===move.deadline));
+  assert.ok(messages.filter(m=>m.kind!=="task").every(m=>m.deadline===null));
   assert.ok(messages.some(m=>m.event==="bug_release_check"&&m.objectId===releasedBugId));
   assert.ok(messages.some(m=>m.event==="bug_release_check"&&m.objectId===unreleasedFixedBugId));
   assert.ok((await list(next)).some(m=>m.event==="design_handoff"&&m.objectId===design));

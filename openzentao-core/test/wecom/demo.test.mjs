@@ -62,6 +62,7 @@ test("改期本人任务后一次 tick 可查消息，渠道受理不冒充送�
   const item = listed.data.items.find((i) => i.event === "task_rescheduled" && i.objectId === 201);
   assert.ok(item, JSON.stringify(listed.data.items));
   assert.equal(item.kind, "task");
+  assert.equal(item.deadline, "2030-05-12");
   assert.equal(item.status, "accepted");
   assert.equal(item.receipt.status, "accepted");
   assert.ok(item.receipt.receiptId);
@@ -148,6 +149,7 @@ test("设计移交 outbox 只为接收人产生消息并可打开当前详情", 
   const item = bob.data.items.find((i) => i.event === "design_handoff");
   assert.ok(item, JSON.stringify(bob.data.items));
   assert.equal(item.kind, "story");
+  assert.equal(item.deadline, null);
   assert.equal(item.objectId, 104);
   assert.equal(item.status, "accepted");
   const outbound = world.transport.sent.find((m) => m.event === "design_handoff");
@@ -175,6 +177,7 @@ test("Bug 修复发布核对复用当前查询证据，区分已解决/已核实
   assert.ok(released, JSON.stringify(listed.data.items));
   assert.ok(missing, JSON.stringify(listed.data.items));
   assert.equal(released.kind, "bug");
+  assert.equal(released.deadline, null);
   assert.equal(released.status, "accepted");
   assert.match(released.body, /已解决/);
   assert.match(released.body, /已核实正式发布 #601/);

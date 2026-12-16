@@ -678,12 +678,13 @@ export class Wecom implements Channel {
     return cfg;
   }
 
-  private itemView(row: MessageRow): Record<string, unknown> {
+  private itemView(row: MessageRow, state: EventState): Record<string, unknown> {
     return {
       ref: row.ref,
       kind: row.object_kind,
       status: row.status,
       event: row.event_kind,
+      deadline: "deadline" in state ? state.deadline : null,
       objectId: row.object_id,
       productId: row.product_id,
       title: row.title,
@@ -774,7 +775,7 @@ export class Wecom implements Channel {
         addGap(gaps, failure.gap);
         continue;
       }
-      items.push(this.itemView(row));
+      items.push(this.itemView(row,state));
       included.push(row);
     }
     const total = items.length;

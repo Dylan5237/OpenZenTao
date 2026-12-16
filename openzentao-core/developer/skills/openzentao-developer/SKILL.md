@@ -53,6 +53,6 @@ description: 通过 OpenZenTao Core 1.0 公开 HTTP API、CLI 或 stdio MCP 2025
 
 ## 6. 企微个人通知与 `#ref=` 链接跳转
 
-- 个人消息查询：`list_notifications({ page, limit })`，获取通知条目（`ref`、`kind`、`objectId`、`event`、`status`、`productId`、`title`、`body`、`expiresAt`、`linkExpiresAt`、`receipt`）；模拟渠道的受理回执不代表真实送达。
+- 用 `list_notifications({ page, limit })` 读取本人消息。按 `event`、`kind` 和 `objectId` 核对目标。到期提醒 `task_due` 与改期回执 `task_rescheduled` 的 `deadline` 可直接读取，验证日期不要解析正文。设计移交 `design_handoff` 和修复发布核对 `bug_release_check` 的 `deadline` 是 null。检查消息和深链的过期时间。渠道回执 `receipt.status` 为 accepted 只证明受理，不能证明真人收到。
 - 链接打开：`open_link({ ref })`，服务端重新核验打开人权限，成功时 `data` 直接包含当前对象详情，可从 `data.id` 读取编号。无权时返回 `403 NOT_VISIBLE`，不返回详情。
 - 浏览器工作台接收 `#ref=<不透明ref>` 时，必须立即将 `ref` 转存浏览器内存并清除 URL hash，仅在用户以本人个人令牌授权后再调用 `open_link`；禁止加载外链，禁止任何群发、广播或未授权批量投递。
