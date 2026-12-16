@@ -2,6 +2,7 @@ import type { Context, Entity } from "../core/model.js";
 import { select } from "../core/policy.js";
 import type { Store } from "../core/store.js";
 import { digest } from "../core/trust.js";
+import { deadlineAction } from "../domain/util.js";
 import { ContextView, validateEvent, type ObjectKind } from "./event-view.js";
 import { feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
 import { dayAt } from "./schedule.js";
@@ -137,6 +138,9 @@ export class Discovery {
         baselines.set(p,this.baseline("deadline:"+p,high.get(p)??0));
     }
     const reasons=this.confirmedReasons();
+    const historyGaps=new Set(this.store.db.prepare(
+      "SELECT key FROM wecom_attention WHERE code='TASK_DEADLINE_HISTORY_INCOMPLETE' AND resolved IS NULL"
+    ).all().map(r=>String(r.key)));
     for(const task of tasks){
       const base=baselines.get(task.productId);
       if(!base)continue;
@@ -144,6 +148,8 @@ export class Discovery {
         this.attention("history:"+task.id,"TASK_DEADLINE_HISTORY_INCOMPLETE");
         continue;
       }
+      if(historyGaps.size && historyGaps.delete(digest([this.instance,"history:"+task.id])))
+        this.attention("history:"+task.id);
       for(const event of task.deadlineEvents??[]){
         const own=reasons.get(task.id+":"+event.actionId);
         const core=own && own.actor===event.actor && own.to===event.to && own.from===event.from ? own : null;
@@ -226,7 +232,7 @@ export class Discovery {
 
   // A signed reason can only supplement the exact native history entry attributed on read-back.
   private confirmedReasons(){
-    const rows=this.store.db.prepare(`SELECT b.id,b.actor,b.object_id,o.record FROM outbox b JOIN operations o
+    const rows=this.store.db.prepare(`SELECT b.id,b.actor,b.object_id,b.product_id,o.record FROM outbox b JOIN operations o
       ON substr(b.id,1,36)=o.id AND b.actor=o.actor WHERE b.kind='task.reschedule' AND b.created>=?`)
       .all(this.now-this.settings.limits.messageTtlMs);
     const reasons=new Map<string,{actor:string;from:string|null;to:string;reason:string}>();
@@ -239,8 +245,16 @@ export class Discovery {
           (this.settings.channel==="wecom" || op.notificationSource!==undefined)))continue;
       const c=op.changes?.[i],step=op.steps?.[i];
       if(c?.kind!=="task.reschedule" || c.taskId!==row.object_id || !c.reason || step?.status!=="confirmed" ||
-        step.id!==c.taskId || !Number.isSafeInteger(step.actionId))continue;
-      reasons.set(c.taskId+":"+step.actionId,{actor:String(row.actor),from:op.targets?.[i]?.before?.task?.deadline,
+        step.id!==c.taskId)continue;
+      let actionId=step.actionId;
+      const probe=op.deadlineProbes?.[i];
+      if(probe){
+        const task=this.source.task(c.taskId);
+        if(!task || task.productId!==row.product_id)continue;
+        actionId=deadlineAction(task,String(row.actor),c.deadline,probe);
+      }
+      if(!Number.isSafeInteger(actionId))continue;
+      reasons.set(c.taskId+":"+actionId,{actor:String(row.actor),from:op.targets?.[i]?.before?.task?.deadline,
         to:c.deadline,reason:c.reason});
     }
     return reasons;

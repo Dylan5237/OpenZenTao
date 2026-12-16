@@ -246,7 +246,9 @@ export function plan(ctx: Context, change: Change, today: string): PlanResult {
         else if (diff < 0) warnings.push(`截止日期提前 ${-diff} 天`);
       }
       const before = {
-        task: {...taskSummary(task, { executionId: task.executionId }),latestActionId:task.deadlineEvents?.reduce((n,e)=>Math.max(n,e.actionId),0)??0},
+        task: {...taskSummary(task, { executionId: task.executionId }),
+          ...(!task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE")
+            ? {latestActionId:task.deadlineEvents?.reduce((n,e)=>Math.max(n,e.actionId),0)??0} : {})},
         execution: executionSnap(execution),
       };
       const impact = [

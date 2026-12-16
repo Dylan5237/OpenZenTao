@@ -7,6 +7,7 @@ import { allows, find, select, storyScope } from "../core/policy.js";
 import { Authority, changed, checkProof, digest, type Binding, type Challenge } from "../core/trust.js";
 import type { Store } from "../core/store.js";
 import { plan, verify } from "../domain/changes.js";
+import { deadlineAction, type DeadlineProbe } from "../domain/util.js";
 
 type Step = {kind:Change["kind"]; status:"not_executed"|"dispatching"|"confirmed"|"unknown"|"failed"; id?:number; code?:string;
   actionId?:number; commentStatus?:"accepted"|"failed"|"unknown"|"not_sent"};
@@ -15,6 +16,7 @@ type Preview = ReturnType<typeof plan>;
 type Operation = Challenge & {
   binding:string; key:string; changes:Change[]; targets:Preview[]; status:State; steps:Step[];
   dispatchedAt?:number[]; revoked?:boolean; notificationSource?:string;
+  deadlineProbes?:Record<number,DeadlineProbe>;
 };
 function bind(ctx:Context) {return digest([ctx.principal.sessionId,ctx.snapshot.revision]);}
 function objectKind(c:Change):Kind {return c.kind.startsWith("task.")?"task":"story";}
@@ -174,11 +176,13 @@ export class Operations {
     if(!verify(ctx,c,step.id,p))return false;
     if(c.kind==="task.reschedule"){
       const task=find(ctx,"task",c.taskId,p.productId), before=p.before.task;
-      const events=task.deadlineEvents?.filter(e=>e.actionId>(before?.latestActionId??0))??[];
-      const [event]=events;
-      if(!task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE") && events.length===1 && event &&
-        event.actor===r.account && event.from===before?.deadline && event.to===c.deadline)
-        step.actionId=event.actionId;
+      const dispatchedAt=r.dispatchedAt?.[i];
+      if(before?.deadline!==undefined && before.latestActionId!==undefined && dispatchedAt!==undefined){
+        const probe={from:before.deadline,after:before.latestActionId,dispatchedAt,observedAt:this.auth.time()};
+        const id=deadlineAction(task,r.account,c.deadline,probe);
+        if(id!==undefined)step.actionId=id;
+        else if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))(r.deadlineProbes??={})[i]=probe;
+      }
       step.commentStatus="not_sent";
     }
     step.status="confirmed";
@@ -233,6 +237,8 @@ export class Operations {
       const saved=this.lookup(r.account,"id",r.opId);
       if(!saved)denied();
       r.steps=saved.steps;
+      if(saved.deadlineProbes)r.deadlineProbes=saved.deadlineProbes;
+      else delete r.deadlineProbes;
       if(saved.revoked)r.revoked=true;
       for(const s of r.steps)if(s.status==="dispatching")s.status="unknown";
       r.status=settle(r.steps);

@@ -27,6 +27,26 @@ export function isTaskUnfinished(status: string): boolean {
   return MUTABLE_TASK_STATUSES.has(norm(status));
 }
 
+// Evidence for a confirmed date change. A later notification scan may verify the native
+// action, but it cannot amend the original receipt or send a delayed comment.
+export type DeadlineProbe = {
+  after:number; from:string|null; dispatchedAt:number; observedAt:number;
+};
+
+export function deadlineAction(task:Entity<"task">, actor:string, to:string, probe:DeadlineProbe):number|undefined {
+  if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE") || !task.deadlineEvents ||
+    !Number.isSafeInteger(probe.after) || probe.after<0 ||
+    !Number.isSafeInteger(probe.dispatchedAt) || !Number.isSafeInteger(probe.observedAt) ||
+    probe.observedAt<probe.dispatchedAt)return;
+  if(probe.after && !task.deadlineEvents.some(e=>e.actionId===probe.after && e.to===probe.from))return;
+  const events=task.deadlineEvents.filter(e=>e.actionId>probe.after);
+  const [event]=events;
+  // Native action times have second precision. Never pick one of several same-date matches.
+  if(events.length===1 && event && event.actor===actor && event.from===probe.from && event.to===to &&
+    event.at>=Math.floor(probe.dispatchedAt/1000)*1000 && event.at<=probe.observedAt)return event.actionId;
+  return undefined;
+}
+
 /** Current responsibility is separate from permission to reschedule a task. */
 export function responsibleAccounts(task:Entity<"task">): string[] {
   if(!isTaskUnfinished(task.status))return [];

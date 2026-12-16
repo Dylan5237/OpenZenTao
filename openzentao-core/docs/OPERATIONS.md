@@ -67,15 +67,19 @@ node ops/lab/lab.mjs seed
 node ops/lab/lab.mjs verify
 node ops/lab/fixtures.mjs scenario
 node scripts/accept-enrollment.mjs
-node scripts/accept-lab.mjs
-node scripts/accept-notifications.mjs
-node ops/lab/fixtures.mjs scale
-node ops/lab/lab.mjs verify
-node scripts/benchmark-lab.mjs
-node scripts/benchmark-lab.mjs --simulate
-node scripts/benchmark-lab.mjs --simulate --portfolio
 node ops/package/build.mjs artifacts/review-41
 node ops/package/drill.mjs artifacts/review-41
+node scripts/accept-lab.mjs
+# 用上一行 Evidence 输出中 evidence.json 的父目录替换下方路径
+node ops/package/drill.mjs artifacts/review-41 --lab-state .local/validation-XXXXXX
+node ops/lab/fixtures.mjs scale
+node ops/lab/lab.mjs verify
+node scripts/benchmark-lab.mjs --simulate
+node scripts/benchmark-lab.mjs --simulate --portfolio
+node scripts/benchmark-lab.mjs
+node scripts/accept-notifications.mjs
 ```
+
+构建目标须为尚未创建的目录。验收状态和原生库必须处在同一时间点。原生恢复演练应紧接 `accept-lab`，其间不要做其他写入。恢复扫描发现模拟投递时以 `LAB_QUEUE_NOT_QUIET` 失败，按原生动作和原有回执核对新增与重复。通知专项会新增任务、Bug 和原生改期，放在基准计时后运行。已经完成其他写入时，保留原证据，用一组新隔离操作重新形成配对的验收状态，不能用旧备份覆盖新台账。
 
 场景与规模脚本只为锁定的隔离数据库插入合成对照样本。真实写入验收另经个人原生 API，重复运行会新增合成对象。测试与计时分开运行。计时分别覆盖关闭渠道、启用模拟扫描和跨产品分组的情况，个人查询调用数与后台采集调用数分开记录。详见 `ops/lab/README.md`、`ops/lab/FIXTURES.md`。只有明确需要丢弃整个实验环境时才执行专属 `node ops/lab/lab.mjs destroy --yes`，随后单独处理包含测试凭据的私有状态目录。

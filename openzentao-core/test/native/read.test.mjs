@@ -67,3 +67,13 @@ test('未核实的原生动作与非隔离地址预先拒绝',async t=>{
   assert.deepEqual(await gateway.write(p,{kind:'task.finish'},state.snapshot,'probe'),{status:'failed',code:'UNSUPPORTED'});
   assert.equal(requests.length,0);
 });
+
+test('原生旧投影省略改期历史时标记证据缺口，区别于明确的空历史',async t=>{
+  const {state,gateway,p}=await fixture(t);
+  const [legacy,complete]=state.snapshot.rows.filter(row=>row.kind==="task");
+  delete legacy.deadlineEvents;
+  complete.deadlineEvents=[];
+  const rows=(await gateway.read(p)).rows.filter(row=>row.kind==="task");
+  assert.ok(rows[0].gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"));
+  assert.ok(!rows[1].gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"));
+});

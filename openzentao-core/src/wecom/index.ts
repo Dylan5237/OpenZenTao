@@ -9,6 +9,7 @@ import type { Context, Output } from "../core/model.js";
 import type { Store } from "../core/store.js";
 import { changed, hash, type Authority } from "../core/trust.js";
 import { query } from "../domain/query.js";
+import { deadlineAction, type DeadlineProbe } from "../domain/util.js";
 import type { Channel } from "../services/application.js";
 import { demoSettings, eventKinds, settingsSchema } from "./settings.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
@@ -795,7 +796,7 @@ export class Wecom implements Channel {
     return Number(result.changes) > 0;
   }
 
-  private outboxChange(row: OutboxRow, settings: Settings): (Change & { approvedVersion?: number; reviewActionId?:number; actionId?:number }) | "foreign" | null {
+  private outboxChange(row: OutboxRow, settings: Settings): (Change & { approvedVersion?: number; reviewActionId?:number; actionId?:number; probe?:DeadlineProbe }) | "foreign" | null {
     const dot = row.id.lastIndexOf(".");
     if (dot <= 0) return null;
     const opId = row.id.slice(0, dot);
@@ -811,10 +812,10 @@ export class Wecom implements Channel {
       return null;
     }
     if (!parsed || typeof parsed !== "object") return null;
-    const op=parsed as {revoked?:boolean;notificationSource?:string};
-    if(op.revoked)return null;
+    const op=parsed as {revoked?:boolean;notificationSource?:string;deadlineProbes?:Record<number,DeadlineProbe>};
     if(op.notificationSource!==this.instance(settings) &&
       (settings.channel==="wecom" || op.notificationSource!==undefined))return "foreign";
+    if(op.revoked)return null;
     const changes = (parsed as { changes?: unknown }).changes;
     const steps = (parsed as { steps?: unknown }).steps;
     if (!Array.isArray(changes) || !Array.isArray(steps)) return null;
@@ -830,7 +831,7 @@ export class Wecom implements Channel {
       if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) return null;
       return {...(change as Change), approvedVersion:version,reviewActionId:targets?.[index]?.before?.design?.reviewActionId};
     }
-    return {...change as Change,actionId:state.actionId};
+    return {...change as Change,actionId:state.actionId,probe:op.deadlineProbes?.[index]};
   }
 
   private consumeOutbox(
@@ -887,7 +888,18 @@ export class Wecom implements Channel {
                   };
                   let valid = false;
                   try {
-                    valid = validateEvent(this.runtimeView(runtime), eventRow, state, settings, now);
+                    const view=this.runtimeView(runtime);
+                    if(change.probe){
+                      const task=view.task(change.taskId);
+                      if(task && task.productId===row.product_id && task.assignedTo===account && task.deadline===change.deadline){
+                        state.actionId=deadlineAction(task,account,change.deadline,change.probe);
+                        if(!state.actionId){
+                          addGap(gaps,"TASK_DEADLINE_HISTORY_INCOMPLETE");
+                          defer=true;
+                        }
+                      }
+                    }
+                    valid = (!change.probe || !!state.actionId) && validateEvent(view, eventRow, state, settings, now);
                   } catch (error) {
                     const failure = classifyCheckError(error);
                     if (failure.state === "unavailable") {
@@ -902,7 +914,7 @@ export class Wecom implements Channel {
                       sessionId: runtime.sessionId,
                       externalId: cfg.externalId,
                       event: "task_rescheduled",
-                      eventKey: change.actionId?`deadline:${change.taskId}:${change.actionId}`:
+                      eventKey: state.actionId?`deadline:${change.taskId}:${state.actionId}`:
                         `outbox:${row.id}:task.reschedule:${change.taskId}:${change.deadline}`,
                       eventState: state,
                       objectKind: "task",

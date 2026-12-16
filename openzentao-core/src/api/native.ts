@@ -46,6 +46,9 @@ export class ZenTao implements Gateway {
   async read(p:Principal) {
     const result=snapshotSchema.safeParse(await this.fetchPart(p,"snapshot"));
     if(!result.success)throw new BztError("NATIVE_SCHEMA","原生投影与 22.6 契约不一致",502);
+    // A pre-upgrade extension may omit the entire field. Only [] proves an empty history.
+    for(const row of result.data.rows)if(row.kind==="task" && !row.deadlineEvents &&
+      !row.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))row.gaps.push("TASK_DEADLINE_HISTORY_INCOMPLETE");
     return result.data;
   }
   async check(p:Principal) {

@@ -505,7 +505,8 @@ async function drillNative(workDir, source, archivePath, archive) {
       const tick = await channel.tick();
       const notices = await call("list_notifications", {});
       assert.ok(notices.ok && notices.data.items.length === 0);
-      assert.ok(tick.sent === 0 && dispatched === 0 && readLedger(store.db).digest === initial.digest);
+      if (tick.sent !== 0) throw new Error("LAB_QUEUE_NOT_QUIET");
+      assert.ok(dispatched === 0 && readLedger(store.db).digest === initial.digest);
       phases.push({ phase, filesMatched: files, stateMatched: true, receiptsVerified: initial.ops.length,
         partialPreserved: true, taskMatched: true, channel: channel.status(), recipientRemainedRevoked: true,
         dispatched, sent: tick.sent });
@@ -876,7 +877,9 @@ async function main() {
     evidenceWritten = true;
     console.log(relative(PROJECT_ROOT, evidencePath).split(sep).join("/"));
   } catch (error) {
-    let message = native ? "请核对专属实验实例、已停机的验收状态、当前授权和回执一致性" :
+    let message = native && error instanceof Error && error.message === "LAB_QUEUE_NOT_QUIET"
+      ? "LAB_QUEUE_NOT_QUIET，恢复扫描产生模拟投递，请核对备份后的新增原生动作与旧消息去重记录" :
+      native ? "请核对专属实验实例、已停机的验收状态、当前授权和回执一致性" :
       error instanceof Error ? error.message : String(error);
     for (const secret of secrets) {
       if (typeof secret === "string" && secret.length >= 4) message = message.split(secret).join("[redacted]");
