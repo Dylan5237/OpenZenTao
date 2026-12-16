@@ -11,8 +11,8 @@ import { createHttpClient } from "../dist/adapters/client.js";
 import { fetchAllMyOpenStories } from "../developer/skills/my-open-stories/query-my-open-stories.mjs";
 
 const flags=new Set(process.argv.slice(2));
-const quick=flags.delete("--quick"),simulate=flags.delete("--simulate");
-assert.equal(flags.size,0,"only --quick and --simulate are supported");
+const quick=flags.delete("--quick"),simulate=flags.delete("--simulate"),portfolio=flags.delete("--portfolio");
+assert.equal(flags.size,0,"only --quick, --simulate and --portfolio are supported");
 const n=quick?2:20;
 const round=v=>Math.round(10*v)/10;
 function quantiles(values) {
@@ -54,11 +54,23 @@ async function sample(invoke,name,account){
   const start=performance.now();
   const ids=new Set(),gaps=new Set();
   let stamp,total,firstMs,pages=0,missing=0;
+  // This fixture has two visible products. Read their names once, including
+  // any empty product, and group a single cross-product stream on the client.
+  const groups=new Map();
+  if(portfolio){
+    const products=await invoke("query_products",{page:1,limit:200},account);
+    assert.ok(products.ok && !products.data.hasMore && products.data.total===2);
+    for(const p of products.data.items)groups.set(p.id,{name:p.title,items:[]});
+    assert.equal(groups.size,products.data.total);
+    for(const code of products.gaps)gaps.add(code);
+  }
   do{
-    const r=await invoke(name,input(name,++pages,stamp),account);
+    const args=input(name,++pages,stamp);
+    if(portfolio)delete args.productId;
+    const r=await invoke(name,args,account);
     if(!r.ok)throw Error(name+" "+r.error?.code);
     const {data}=r;
-    firstMs??=performance.now()-start;
+    if(!portfolio)firstMs??=performance.now()-start;
     total??=data.total;stamp??=data.pageStamp;
     assert.equal(data.pageStamp,stamp);
     assert.equal(data.total,total);
@@ -68,14 +80,24 @@ async function sample(invoke,name,account){
       const key=[row.productId,row.kind,row.id].join("/");
       assert.ok(!ids.has(key),"duplicate row");
       ids.add(key);
+      if(portfolio){
+        assert.ok(groups.has(row.productId) && row.openedBy===account && !["closed","canceled"].includes(row.status));
+        assert.ok(row.stage || row.gaps.includes("STAGE_UNKNOWN"));
+        assert.ok(row.assignedTo || row.gaps.includes("ASSIGNED_TO_UNKNOWN"));
+        groups.get(row.productId).items.push({id:row.id,stage:row.stage,assignedTo:row.assignedTo,gaps:row.gaps});
+      }
       if(row.gaps.length)missing++;
     }
+    if(portfolio)firstMs??=performance.now()-start;
     if(!data.hasMore)break;
     assert.ok(data.items.length>0 && pages<=Math.ceil(total/200));
   }while(true);
   assert.equal(ids.size,total,"incomplete client result");
   if(name==="query_tasks")assert.ok(total>=2400,"run fixtures.mjs scale first");
-  return {rows:total,pages,firstMs:round(firstMs),fullMs:round(performance.now()-start),gaps:[...gaps].sort(),rowsWithGaps:missing};
+  const counts=[...groups.values()].map(g=>g.items.length);
+  if(portfolio)assert.ok(total>=1200 && counts.reduce((a,b)=>a+b,0)===total);
+  return {rows:total,pages,firstMs:round(firstMs),fullMs:round(performance.now()-start),gaps:[...gaps].sort(),rowsWithGaps:missing,
+    ...(portfolio?{productRows:counts,productPages:1}:{})};
 }
 const coldData=[];
 for(let i=0;i<(quick?1:5);i++)coldData.push(await cold());
@@ -104,8 +126,10 @@ const report={background,mode:"isolated OSS 22.6",node:process.version,createdAt
 const save=()=>writeFileSync(dir+"/performance.json",JSON.stringify(report,null,2)+"\n");
 console.log("Evidence",dir+"/performance.json");
 console.log("cold",JSON.stringify(report.cold));
-try{
-  for(const [name,actors] of [...Object.keys(filters).map(k=>[k,["alice"]]),["query_tasks",["alice","bob"]]]){
+async function measureQueries(){
+  const cases=portfolio?[["query_stories",["alice"]]]:
+    [...Object.keys(filters).map(k=>[k,["alice"]]),["query_tasks",["alice","bob"]]];
+  for(const [name,actors] of cases){
     const raw=[];
     for(let i=0;i<n/actors.length;i++){
       const before=personalCalls();
@@ -113,12 +137,13 @@ try{
       const calls=personalCalls()-before;
       for(const s of samples)raw.push({...s,callsPerRequest:calls/actors.length});
     }
-    const r={name,samples:raw.length,concurrency:actors.length,rows:raw[0].rows,pages:raw[0].pages,
+    const r={name:portfolio?"all_products_my_open_stories":name,samples:raw.length,concurrency:actors.length,rows:raw[0].rows,pages:raw[0].pages,
       firstMs:quantiles(raw.map(s=>s.firstMs)),fullMs:quantiles(raw.map(s=>s.fullMs)),gaps:[...new Set(raw.flatMap(s=>s.gaps))],
       rowsWithGaps:raw[0].rowsWithGaps,upstream:quantiles(raw.map(s=>s.callsPerRequest)),over6s:raw.filter(s=>s.fullMs>6000).length};
     assert.ok(raw.every(s=>s.rows===r.rows && s.pages===r.pages));
     console.log(JSON.stringify(r));report.runs.push({...r,raw});save();
   }
+  if(portfolio)return;
   const raw=[];
   for(let i=0;i<n;i++){
     const before=personalCalls();
@@ -135,6 +160,9 @@ try{
     firstMs:quantiles(raw.map(s=>s.firstMs)),fullMs:quantiles(raw.map(s=>s.fullMs)),gaps:[...new Set(raw.flatMap(s=>s.gaps))],
     rowsWithGaps:raw[0].rowsWithGaps,upstream:quantiles(raw.map(s=>s.callsPerRequest)),over6s:raw.filter(s=>s.fullMs>6000).length};
   report.runs.push({...run,raw});console.log(JSON.stringify(run));
+}
+try{
+  await measureQueries();
   report.complete=true;
 }finally{
   stopped=true;clearTimeout(timer);await pending;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,17 @@ import { buildCandidate, verifyCandidate } from "../../ops/package/build.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const lab = join(root, ".local", "package-lab");
 const digest = (buf) => createHash("sha256").update(buf).digest("hex");
+
+test("原生恢复演练只接受专属隔离验收目录，其他输入在校验或解包前拒绝", () => {
+  for (const input of [".local/lab", "../.local/validation-abc123", ".local/validation-aaaaaa/..",
+    ".local/validation-aaaaaa/clients", "https://example.invalid", resolve(".local/validation-abc123")]) {
+    const result = spawnSync(process.execPath, ["ops/package/drill.mjs", "missing", "--lab-state", input],
+      { cwd: root, encoding: "utf8", windowsHide: true, timeout: 5000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /仅接受本目录的隔离验收状态/);
+    assert.ok(!result.stderr.includes(input));
+  }
+});
 
 function tempRoot(t, prefix) {
   mkdirSync(lab, { recursive: true });

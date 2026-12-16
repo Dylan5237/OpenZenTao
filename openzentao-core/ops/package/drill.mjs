@@ -428,9 +428,105 @@ function assertEvidenceSafe(evidence, forbiddenValues) {
   visit(evidence, "evidence");
 }
 
+// The lab state must come from a completed accept-lab run. Restore only into
+// new directories. Check stored receipts against the live, isolated ZenTao.
+async function drillNative(workDir, source, archivePath, archive) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getLab } = await import("../../scripts/lab-context.mjs");
+  const lab = getLab();
+  const json = (dir, file) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+  const backup = join(workDir, "snapshot");
+  for (const path of [join(PROJECT_ROOT, ".local"), source]) {
+    const stat = lstatSync(path);
+    assert.ok(stat.isDirectory() && !stat.isSymbolicLink());
+  }
+  // Use the server's own exclusion protocol while copying the complete state.
+  const leaseFile = join(source, "core.sqlite.lease");
+  assert.ok(lstatSync(leaseFile).isFile());
+  const lease = new DatabaseSync(leaseFile);
+  let stateDigest;
+  try {
+    lease.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE");
+    stateDigest = treeSummary(source).digest;
+    copyTree(source, backup);
+    assert.ok(treeSummary(source).digest === stateDigest && treeSummary(backup).digest === stateDigest);
+  } finally {
+    lease.close();
+  }
+  const evidence = json(backup, "evidence.json");
+  const conf = json(backup, "server.json");
+  assert.ok(evidence.ok && evidence.source === "isolated" && evidence.partial?.status === "partial");
+  assert.ok(conf.mode === "zentao-22.6" && conf.channel === "simulated" && conf.nativeUrl === lab.baseUrl);
+  assert.ok(conf.users.every(u => u.nativeToken && u.nativeToken === lab.accounts[u.account]?.token));
+  assert.ok(conf.users.find(u => u.account === "alice" && u.purpose === "recipient")?.grants.length === 0);
+  const personal = json(backup, "clients/alice.json").token;
+  const phases = [];
+  const readLedger = db => {
+    const rows = sql => db.prepare(sql).all();
+    const ops = rows("SELECT record FROM operations WHERE actor='alice' AND status IN ('confirmed','partial') ORDER BY id")
+      .map(r => JSON.parse(r.record));
+    const receipts = rows("SELECT * FROM wecom_receipts ORDER BY rowid");
+    const quota = rows("SELECT * FROM wecom_quota ORDER BY rowid");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox WHERE processed=0").get().n, 0);
+    return { ops, receipts: receipts.length, quota: quota.length, digest: sha256(JSON.stringify([ops, receipts, quota])) };
+  };
+  let initial;
+  for (const phase of ["reinstall", "restore"]) {
+    const root = join(workDir, phase);
+    const { files } = extractArchive(archivePath, root, archive);
+    const dir = join(root, "state");
+    copyTree(backup, dir);
+    assert.ok(treeSummary(dir).digest === stateDigest);
+    const db = new DatabaseSync(join(dir, "core.sqlite"), { readOnly: true });
+    try {
+      const before = readLedger(db);
+      initial ??= before;
+      assert.ok(initial.digest === before.digest && initial.ops.length === evidence.actions.length + 1);
+      assert.ok(initial.ops.some(op => op.status === "partial") && initial.receipts > 0 && initial.quota > 0);
+    } finally {
+      db.close();
+    }
+    assert.ok(getLab().baseUrl === conf.nativeUrl);
+    const url = pathToFileURL(join(root, archive.topLevelDir, "dist/services/runtime.js"));
+    const { openService } = await import(url.href);
+    const { app, channel, gateway, store } = openService(dir);
+    let dispatched = 0;
+    gateway.write = async () => { dispatched++; throw new Error("演练禁止原生写入"); };
+    try {
+      const call = async (name, input) => (await app.invoke(name, input, personal)).body;
+      for (const op of initial.ops) {
+        const receipt = await call("get_operation", { opId: op.opId });
+        assert.ok(receipt.ok && receipt.data.status === op.status &&
+          JSON.stringify(receipt.data.steps) === JSON.stringify(op.steps));
+      }
+      const move = initial.ops.find(op => op.changes[0].kind === "task.reschedule" && op.status === "confirmed");
+      const task = await call("get_detail", { kind: "task", id: move.steps[0].id });
+      assert.ok(task.ok && task.data.deadline === move.changes[0].deadline);
+      const tick = await channel.tick();
+      const notices = await call("list_notifications", {});
+      assert.ok(notices.ok && notices.data.items.length === 0);
+      assert.ok(tick.sent === 0 && dispatched === 0 && readLedger(store.db).digest === initial.digest);
+      phases.push({ phase, filesMatched: files, stateMatched: true, receiptsVerified: initial.ops.length,
+        partialPreserved: true, taskMatched: true, channel: channel.status(), recipientRemainedRevoked: true,
+        dispatched, sent: tick.sent });
+    } finally {
+      app.close();
+    }
+  }
+  assert.ok(treeSummary(backup).digest === stateDigest);
+  return { mode: "isolated OSS 22.6", archive: archive.sha256, stateDigest, retainedChannelReceipts: initial.receipts,
+    retainedQuota: initial.quota, scope: "same build, read-only verification, no post-backup native writes or external sends", phases };
+}
+
 async function main() {
-  if (process.argv.length !== 3) {
-    console.error("用法: node ops/package/drill.mjs <已生成候选目录>");
+  const native = process.argv.length === 5 && process.argv[3] === "--lab-state";
+  if (native && (!/^\.local\/validation-[a-zA-Z0-9]{6}$/.test(process.argv[4]) || resolve(".") !== PROJECT_ROOT)) {
+    console.error("仅接受本目录的隔离验收状态");
+    process.exitCode = 1;
+    return;
+  }
+  if (process.argv.length !== 3 && !native) {
+    console.error("用法: node ops/package/drill.mjs <已生成候选目录> [--lab-state .local/validation-XXXXXX]");
     process.exitCode = 1;
     return;
   }
@@ -453,6 +549,16 @@ async function main() {
     assert.equal(accessArchive.topLevelDir, "openzentao-access-1.0.0");
     const coreArchivePath = join(candidateAbs, CORE_ARCHIVE);
     const accessArchivePath = join(candidateAbs, ACCESS_ARCHIVE);
+
+    if (native) {
+      const result = await drillNative(workDir, resolve(process.argv[4]), coreArchivePath, coreArchive);
+      assertEvidenceSafe(result, [workDir, PROJECT_ROOT, candidateAbs]);
+      const output = join(workDir, "evidence.json");
+      writeFileSync(output, JSON.stringify(result, null, 2) + "\n", { flag: "wx" });
+      evidenceWritten = true;
+      console.log(relative(PROJECT_ROOT, output).split(sep).join("/"));
+      return;
+    }
 
     const tamperDir = join(workDir, "tampered-candidate");
     copyTree(candidateAbs, tamperDir);
@@ -770,7 +876,8 @@ async function main() {
     evidenceWritten = true;
     console.log(relative(PROJECT_ROOT, evidencePath).split(sep).join("/"));
   } catch (error) {
-    let message = error instanceof Error ? error.message : String(error);
+    let message = native ? "请核对专属实验实例、已停机的验收状态、当前授权和回执一致性" :
+      error instanceof Error ? error.message : String(error);
     for (const secret of secrets) {
       if (typeof secret === "string" && secret.length >= 4) message = message.split(secret).join("[redacted]");
     }
