@@ -164,6 +164,15 @@ class Query {
       throw this.failure ?? error;
     });
     this.assertCurrent(boundary);
+    // 自动重新认证可能发生在第一批响应之前，不能仅比较批次内的用户编号。
+    const expectedViewer = context.getStore()?.expectedViewer;
+    if (expectedViewer !== undefined && answer.viewer !== expectedViewer) {
+      this.failure = new BztError(
+        "AUTH_FAILED",
+        "禅道登录身份已变化，请重新登录。",
+      );
+      throw this.failure;
+    }
     if (
       answer.part !== part ||
       answer.account !== this.account ||
@@ -317,6 +326,7 @@ class Query {
   }
 }
 const context = new AsyncLocalStorage<{
+  expectedViewer?: number;
   queries: Map<Transport, Query>;
   pending: Array<() => void>;
   active: boolean;
@@ -349,8 +359,10 @@ export function withDatabaseQuery<T>(run: () => Promise<T>): Promise<T> {
 }
 export function withIsolatedDatabaseQuery<T>(
   run: () => Promise<T>,
+  expectedViewer?: number,
 ): Promise<T> {
   const batch = {
+    expectedViewer,
     queries: new Map<Transport, Query>(),
     pending: new Array<() => void>(),
     active: true,

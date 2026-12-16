@@ -387,7 +387,17 @@ function assembleFromParts({
       sampleActivity: (
         verify: () => void,
         recheckLocalConfig?: () => Promise<void>,
-      ) => syncMyActivity(client, store.storyIndex, verify, recheckLocalConfig),
+      ) => {
+        if (!viewer)
+          throw new BztError("AUTH_FAILED", "请先核对禅道登录身份。");
+        return syncMyActivity(
+          client,
+          store.storyIndex,
+          viewer.id,
+          verify,
+          recheckLocalConfig,
+        );
+      },
       instance: () => getInstanceWebRoute(client),
       baseUrl,
       freshTracking,

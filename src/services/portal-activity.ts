@@ -19,6 +19,7 @@ function incomplete(): never {
 export async function syncMyActivity(
   client: ZentaoReadClient,
   index: StoryReadIndex,
+  viewerId: number,
   assertCurrent?: () => void,
   recheckLocalConfig?: () => Promise<void>,
 ) {
@@ -62,7 +63,7 @@ export async function syncMyActivity(
       }
     }
     return summary;
-  });
+  }, viewerId);
   if (recheckLocalConfig) await recheckLocalConfig();
   // 原生与本机配置复核完成后，核实本站会话和权限版本并同步提交。
   assertCurrent?.();

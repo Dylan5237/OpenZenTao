@@ -66,6 +66,7 @@ export interface StoryLifecycleInput {
   readonly tasks: readonly StoryLifecycleTask[];
   readonly relatedFeatures: readonly number[];
   readonly tasksComplete: boolean;
+  readonly relationsComplete: boolean;
   readonly complete: boolean;
   readonly hasUnknownTasks: boolean;
 }
@@ -148,6 +149,15 @@ function handoffStep(input: StoryLifecycleInput): StoryLifecycleStep {
         ? `共 ${features.length} 条，见下方关联清单`
         : features.map((id) => `#${id}`).join("、");
     const stageState = stage ? stageStateLabels[stage.state] : "未建";
+    if (!input.relationsComplete)
+      return {
+        step: "handoff",
+        state: "unverified",
+        fact: features.length
+          ? `已核实的关联研发需求 ${featureList}`
+          : "尚未读到已核实的关联研发需求",
+        reason: "关联读取不完整，无法核实是否已移交",
+      };
     if (features.length) {
       if (!input.tasksComplete || input.hasUnknownTasks)
         return {
@@ -456,12 +466,17 @@ function closeStep(input: StoryLifecycleInput): StoryLifecycleStep {
       fact: "已关闭（完成证据不足）",
       reason: `关闭时${incomplete.map(({ stage }) => stageName(stage)).join("、")}阶段尚未完成`,
     };
-  if (input.category === "design" && !input.relatedFeatures.length)
+  if (
+    input.category === "design" &&
+    (!input.relationsComplete || !input.relatedFeatures.length)
+  )
     return {
       step: "close",
       state: "unverified",
       fact: "已关闭（完成证据不足）",
-      reason: "未核实关联研发需求，设计类需求移交证据不足",
+      reason: input.relationsComplete
+        ? "未核实关联研发需求，设计类需求移交证据不足"
+        : "关联读取不完整，无法核实设计需求的移交证据",
     };
   return { step: "close", state: "done", fact: "已关闭" };
 }

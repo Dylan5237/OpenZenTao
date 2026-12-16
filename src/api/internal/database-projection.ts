@@ -352,7 +352,7 @@ export async function databaseProjection(
         const refs: unknown[] = Array.isArray(row.builds) ? row.builds : [];
         if (
           previous &&
-          ["product", "date", "name", "status", "releasedDate"].some(
+          ["product", "date", "name", "status", "releasedDate", "deleted"].some(
             (field) => row[field] !== previous[field],
           )
         )

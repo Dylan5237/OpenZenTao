@@ -1,5 +1,5 @@
 import { civilDate } from "../core/calendar.ts";
-import type { BugDetail } from "../core/dto/bug.ts";
+import type { BugDetail, BugPreviewRow } from "../core/dto/bug.ts";
 import type { ReleaseDetail } from "../core/dto/release.ts";
 
 export type BugReleaseCheckStatus = "verified" | "unlinked" | "pending";
@@ -35,11 +35,19 @@ export interface BugReleaseCheckInput {
   readonly bugId: number;
   readonly productId: number;
   readonly listedStatus?: string;
+  readonly listed?: BugPreviewRow;
   readonly bugListComplete: boolean;
   readonly detail?: Pick<
     BugDetail,
-    "id" | "product" | "status" | "resolution" | "resolvedBuildId" | "deleted"
-  >;
+    | "id"
+    | "product"
+    | "status"
+    | "resolution"
+    | "resolvedBuildId"
+    | "deleted"
+    | "unverifiedDeletion"
+  > &
+    Partial<Pick<BugDetail, "feedbackBy" | "title" | "project" | "module">>;
   readonly detailFailed?: boolean;
   readonly releaseList?: ReleaseListCheckEvidence;
   readonly releaseDetails?: ReadonlyMap<number, ReleaseDetailCheckEvidence>;
@@ -57,7 +65,7 @@ export function isPositiveBuildId(value: unknown): value is number {
 export function isConfirmedFormalRelease(
   release: Pick<
     ReleaseDetail,
-    "product" | "status" | "deleted" | "releasedDate"
+    "product" | "status" | "deleted" | "releasedDate" | "unverifiedDeletion"
   >,
   productId: number,
   today: string,
@@ -65,6 +73,7 @@ export function isConfirmedFormalRelease(
   return (
     release.product === productId &&
     release.deleted === false &&
+    !release.unverifiedDeletion &&
     release.status === "normal" &&
     typeof release.releasedDate === "string" &&
     civilDate.safeParse(release.releasedDate).success &&
@@ -84,6 +93,8 @@ function sameRelease(
     detail.product !== productId ||
     listed.name !== detail.name ||
     listed.status !== detail.status ||
+    listed.unverifiedDeletion ||
+    detail.unverifiedDeletion ||
     listed.deleted !== detail.deleted ||
     (listed.releasedDate ?? null) !== (detail.releasedDate ?? null)
   )
@@ -111,10 +122,11 @@ function result(
   };
 }
 
-export function evaluateBugReleaseCheck(
-  input: BugReleaseCheckInput,
-): BugReleaseCheck {
-  const pending = (reasonCode: string) => result("pending", reasonCode);
+const pending = (reasonCode: string) => result("pending", reasonCode);
+
+export function verifiedBugBuild(
+  input: Omit<BugReleaseCheckInput, "releaseList" | "releaseDetails" | "today">,
+): number | BugReleaseCheck {
   if (!input.bugListComplete) return pending("bug_list_incomplete");
   if (input.detailFailed || !input.detail)
     return pending("bug_detail_unavailable");
@@ -122,7 +134,21 @@ export function evaluateBugReleaseCheck(
   if (detail.id !== input.bugId || detail.product !== input.productId)
     return pending("bug_detail_mismatch");
   if (detail.deleted) return pending("bug_deleted");
-  if (input.listedStatus !== undefined && detail.status !== input.listedStatus)
+  const listed = input.listed;
+  if (
+    detail.unverifiedDeletion ||
+    (input.listedStatus !== undefined &&
+      detail.status !== input.listedStatus) ||
+    (listed &&
+      (listed.deleted !== false ||
+        (listed.feedbackBy ?? "") !== (detail.feedbackBy ?? "") ||
+        (["title", "project", "module"] as const).some(
+          (field) =>
+            listed[field] !== undefined &&
+            detail[field] !== undefined &&
+            listed[field] !== detail[field],
+        )))
+  )
     return pending("bug_detail_mismatch");
   if (
     !["resolved", "closed"].includes(detail.status) ||
@@ -131,64 +157,84 @@ export function evaluateBugReleaseCheck(
     return pending("bug_not_fixed");
   if (!isPositiveBuildId(detail.resolvedBuildId))
     return pending("missing_resolved_build");
-  const buildId = detail.resolvedBuildId;
-  const releaseList = input.releaseList;
-  if (!releaseList || !releaseList.ok)
-    return pending("release_list_unavailable");
-  if (!releaseList.complete) return pending("release_list_incomplete");
-  if (releaseList.items.some((release) => release.product !== input.productId))
-    return pending("release_list_mismatch");
-  const candidates = releaseList.items.filter(
-    (release) =>
-      release.product === input.productId && release.buildIds.includes(buildId),
-  );
-  if (candidates.length === 0) {
-    // 只有完整的正式记录明确指向其他构建时才显示未关联。没有记录本身并非反证。
-    const known =
-      releaseList.items.length > 0 &&
-      releaseList.items.every(
-        (release) =>
-          isConfirmedFormalRelease(release, input.productId, input.today) &&
-          release.buildIds.length > 0 &&
-          release.buildIds.every(isPositiveBuildId),
-      );
-    if (!known) return pending("release_not_found");
-    for (const listed of releaseList.items) {
-      const evidence = input.releaseDetails?.get(listed.id);
-      if (!evidence?.ok) return pending("release_detail_unavailable");
-      if (!sameRelease(listed, evidence.detail, input.productId))
-        return pending("release_detail_mismatch");
-    }
-    return result("unlinked", "release_not_found");
-  }
-  const details = input.releaseDetails;
-  let unavailable = false;
-  let mismatch = false;
-  const formal: ReleaseDetail[] = [];
-  for (const candidate of candidates) {
-    const evidence = details?.get(candidate.id);
-    if (!evidence || !evidence.ok) {
-      unavailable = true;
-      continue;
-    }
-    if (!sameRelease(candidate, evidence.detail, input.productId)) {
-      mismatch = true;
-      continue;
-    }
-    if (isConfirmedFormalRelease(evidence.detail, input.productId, input.today))
-      formal.push(evidence.detail);
-  }
-  if (unavailable) return pending("release_detail_unavailable");
-  if (mismatch) return pending("release_detail_mismatch");
-  if (formal.length === 0) return pending("release_not_published");
-  const chosen = sortedFormal(formal)[0]!;
-  return result("verified", "release_verified", {
-    releaseId: chosen.id,
-    releaseName: chosen.name,
-    resolvedBuildId: buildId,
-  });
+  return detail.resolvedBuildId;
 }
 
-function sortedFormal(rows: readonly ReleaseDetail[]): ReleaseDetail[] {
-  return [...rows].sort((left, right) => left.id - right.id);
+// 同一批次内每个产品只核对一遍发布。任一命中条目的明细受限或冲突时，
+// 不能用另一条正常记录掩盖缺口。未命中时必须有全量、非空且一致的反证。
+export function prepareReleaseChecks({
+  productId,
+  releaseList,
+  releaseDetails,
+  today,
+}: Pick<
+  BugReleaseCheckInput,
+  "productId" | "releaseList" | "releaseDetails" | "today"
+>) {
+  const unavailable = pending("release_detail_unavailable");
+  const mismatch = pending("release_detail_mismatch");
+  const byBuild = new Map<number, BugReleaseCheck>();
+  const incomplete = (reason: string) => ({
+    hasMismatch: false,
+    forBuild: () => pending(reason),
+  });
+  if (!releaseList?.ok) return incomplete("release_list_unavailable");
+  if (!releaseList.complete) return incomplete("release_list_incomplete");
+  if (releaseList.items.some((row) => row.product !== productId))
+    return incomplete("release_list_mismatch");
+  let allFormal = releaseList.items.length > 0;
+  let firstIssue: BugReleaseCheck | undefined;
+  let hasMismatch = false;
+  for (const row of releaseList.items) {
+    const evidence = releaseDetails?.get(row.id);
+    const issue = !evidence?.ok
+      ? unavailable
+      : !sameRelease(row, evidence.detail, productId)
+        ? mismatch
+        : undefined;
+    const formal = isConfirmedFormalRelease(row, productId, today);
+    firstIssue ??= issue;
+    hasMismatch ||= issue === mismatch;
+    allFormal &&=
+      formal &&
+      row.buildIds.length > 0 &&
+      row.buildIds.every(isPositiveBuildId);
+    for (const buildId of row.buildIds) {
+      const previous = byBuild.get(buildId);
+      // 命中多条发布时，读取受限优先于明细冲突。两类缺口均由服务层记录。
+      if (
+        previous === unavailable ||
+        (previous === mismatch && issue !== unavailable)
+      )
+        continue;
+      if (issue) byBuild.set(buildId, issue);
+      else if (formal && (previous?.releaseId ?? Infinity) > row.id)
+        byBuild.set(
+          buildId,
+          result("verified", "release_verified", {
+            releaseId: row.id,
+            releaseName: row.name,
+            resolvedBuildId: buildId,
+          }),
+        );
+      else if (!previous)
+        byBuild.set(buildId, pending("release_not_published"));
+    }
+  }
+  const unmatched = allFormal
+    ? (firstIssue ?? result("unlinked", "release_not_found"))
+    : pending("release_not_found");
+  return {
+    hasMismatch,
+    forBuild: (buildId: number) => byBuild.get(buildId) ?? unmatched,
+  };
+}
+
+export function evaluateBugReleaseCheck(
+  input: BugReleaseCheckInput,
+): BugReleaseCheck {
+  const build = verifiedBugBuild(input);
+  return typeof build === "number"
+    ? prepareReleaseChecks(input).forBuild(build)
+    : build;
 }

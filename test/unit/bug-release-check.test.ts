@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { releaseDetailDto } from "../../src/core/dto/release.ts";
 import {
   evaluateBugReleaseCheck,
   isConfirmedFormalRelease,
@@ -148,6 +149,34 @@ describe("CR-026 正式发布核对", () => {
     expect(check([release({ buildIds: [4001] })]).status).toBe("unlinked");
     expect(check([release()], "active").status).toBe("pending");
   });
+
+  it.each([
+    [3001, "normal", "release_detail_unavailable"],
+    [4001, "normal", "release_detail_mismatch"],
+    [4001, "wait", "release_not_found"],
+  ] as const)(
+    "多项证据异常时保留构建 %i、发布 %s 的核对原因",
+    (resolvedBuildId, status, reasonCode) => {
+      const first = releaseDetailDto.parse({
+        ...release(),
+        build: { id: 3001 },
+      });
+      const second = { ...first, id: 502, status };
+      expect(
+        evaluateBugReleaseCheck({
+          bugId: 101,
+          productId: 42,
+          bugListComplete: true,
+          detail: { ...detail, resolvedBuildId },
+          releaseList: { ok: true, complete: true, items: [first, second] },
+          releaseDetails: new Map([
+            [first.id, { ok: true, detail: { ...first, name: "版本不一致" } }],
+          ]),
+          today,
+        }),
+      ).toMatchObject({ status: "pending", reasonCode });
+    },
+  );
 
   it("列表与详情不一致时标待核实", () => {
     expect(

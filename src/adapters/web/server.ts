@@ -26,6 +26,7 @@ interface Connection {
     mode?: PortalReadMode,
     month?: string,
   ): Promise<unknown>;
+  bindSession?(isCurrent: () => boolean): void;
   checkUpdates?(
     role: string,
     acknowledge?: string,
@@ -289,8 +290,7 @@ export async function startPortal({
           : { needsBaseUrl: state.needsBaseUrl, hasSavedLogin: false },
       );
     }
-    if (session && !session.busy && clock() - session.lastUsed >= idleMs)
-      forget();
+    if (session && clock() - session.lastUsed >= idleMs) forget();
     const busy = () =>
       failure(res, 409, "INVALID_INPUT", "当前操作正在进行，请稍后重试。");
     if (path === "/api/login") {
@@ -335,7 +335,13 @@ export async function startPortal({
         }
         forget();
         const token = randomBytes(32).toString("hex");
-        session = { connection, token, lastUsed: clock(), busy: 0 };
+        const opened = { connection, token, lastUsed: clock(), busy: 0 };
+        session = opened;
+        connection.bindSession?.(() => {
+          if (session === opened && clock() - opened.lastUsed >= idleMs)
+            forget();
+          return session === opened && !stopping;
+        });
         if (localOwner) {
           launchToken = randomBytes(32).toString("hex");
           // 已建立的会话不依赖启动器交接文件。交接失败时仍可手工登录。

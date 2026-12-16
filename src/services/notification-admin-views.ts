@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { getBugDetail, listProductBugsForPreview } from "../api/bug.ts";
-import { withDatabaseQuery } from "../api/client.ts";
+import { afterDatabaseCheck, withDatabaseQuery } from "../api/client.ts";
 import { listExecutions, listProjects } from "../api/execution.ts";
 import { getDepartments, listUsers } from "../api/org.ts";
 import { getProductModules, listProducts } from "../api/product.ts";
@@ -15,8 +16,8 @@ import type { BugLifecycleNotifyConfig } from "../core/server-config.ts";
 import type { openBugLifecycleStore } from "../core/store/bug-lifecycle-store.ts";
 import type { RecipientGrantStore } from "../core/store/recipient-grant-store.ts";
 import {
-  evaluateBugReleaseCheck,
-  isPositiveBuildId,
+  verifiedBugBuild,
+  prepareReleaseChecks,
   type BugReleaseCheck,
   type ReleaseDetailCheckEvidence,
 } from "../domain/bug-release-check.ts";
@@ -277,6 +278,14 @@ async function readNotificationBugDiagnostics(
       !deleted && enabled !== false && !isWecomOnlyPrincipalKey(account),
   );
   const currentGrants = grants.list(scope.instanceId);
+  // 反馈人匹配也依赖授权中的别名。整批数据库复核结束后再检查，避免混用撤销前后的结果。
+  afterDatabaseCheck(() => {
+    if (!isDeepStrictEqual(currentGrants, grants.list(scope.instanceId)))
+      throw new BztError(
+        "PERMISSION_DENIED",
+        "通知接收授权已变更，请重新核对。",
+      );
+  });
   const allowedGrants = new Map(
     currentGrants.map((grant) => [grant.account, grant]),
   );
@@ -489,36 +498,42 @@ async function readNotificationBugDiagnostics(
     },
   );
 
+  const builds = new Map<number, Set<number>>();
+  const checked = listed.map((item) => {
+    const { row, productId, listComplete } = item;
+    const detail = detailByBug.get(bugKey(productId, row.id));
+    const fix = verifiedBugBuild({
+      bugId: row.id,
+      productId,
+      listedStatus: row.status,
+      listed: row,
+      bugListComplete: listComplete,
+      detail: detail?.ok ? detail.detail : undefined,
+    });
+    if (typeof fix === "number") {
+      const requested = builds.get(productId) ?? new Set<number>();
+      requested.add(fix);
+      builds.set(productId, requested);
+    }
+    return { item, fix };
+  });
   const candidateProducts = new Map<number, number>();
-  const checkedBuilds = new Set<string>();
-  for (const item of listed) {
-    if (!item.listComplete) continue;
-    const detailOutcome = detailByBug.get(bugKey(item.productId, item.row.id));
-    const releaseList = releaseByProduct.get(item.productId);
-    if (!detailOutcome?.ok || !releaseList?.ok || !releaseList.complete)
-      continue;
-    const detail = detailOutcome.detail;
-    if (
-      detail.id !== item.row.id ||
-      detail.product !== item.productId ||
-      detail.deleted ||
-      detail.status !== item.row.status ||
-      !["resolved", "closed"].includes(detail.status) ||
-      detail.resolution !== "fixed" ||
-      !isPositiveBuildId(detail.resolvedBuildId)
-    )
-      continue;
-    const buildId = detail.resolvedBuildId;
-    const key = `${item.productId}:${buildId}`;
-    if (checkedBuilds.has(key)) continue;
-    checkedBuilds.add(key);
-    const matches = releaseList.items.filter((release) =>
-      release.buildIds.includes(buildId),
-    );
-    // 列表未命中也要核实明细，才能排除构建。明细来自同一 releases 批次。
-    for (const release of matches.length ? matches : releaseList.items)
-      if (release.product === item.productId)
-        candidateProducts.set(release.id, item.productId);
+  for (const [productId, requested] of builds) {
+    const list = releaseByProduct.get(productId);
+    if (!list?.ok || !list.complete) continue;
+    const matched = new Set<number>();
+    for (const row of list.items) {
+      if (row.product !== productId) continue;
+      for (const id of row.buildIds) {
+        if (!requested.has(id)) continue;
+        matched.add(id);
+        candidateProducts.set(row.id, productId);
+      }
+    }
+    // 任何一个修复构建未命中，都要核实本产品的全部发布明细才能确认未关联。
+    if (matched.size !== requested.size)
+      for (const row of list.items)
+        if (row.product === productId) candidateProducts.set(row.id, productId);
   }
   const releaseDetails = new Map<number, ReleaseDetailCheckEvidence>();
   await mapWithConcurrency(
@@ -549,33 +564,25 @@ async function readNotificationBugDiagnostics(
     unlinked: 0,
     pending: 0,
   };
-  for (const item of listed) {
-    const detailOutcome = detailByBug.get(bugKey(item.productId, item.row.id));
-    const releaseList = releaseByProduct.get(item.productId);
-    const rawCheck = evaluateBugReleaseCheck({
-      bugId: item.row.id,
-      productId: item.productId,
-      listedStatus: item.row.status,
-      bugListComplete: item.listComplete,
-      ...(detailOutcome?.ok && { detail: detailOutcome.detail }),
-      ...(detailOutcome && !detailOutcome.ok && { detailFailed: true }),
-      ...(releaseList && {
-        releaseList: {
-          ok: releaseList.ok,
-          complete: releaseList.complete,
-          items: releaseList.items,
-        },
-      }),
+  const checks = new Map<number, (buildId: number) => BugReleaseCheck>();
+  for (const productId of builds.keys()) {
+    const { forBuild, hasMismatch } = prepareReleaseChecks({
+      productId,
+      releaseList: releaseByProduct.get(productId),
       releaseDetails,
       today,
     });
+    if (hasMismatch) addReleaseGap(productId, "发布明细与列表不一致。");
+    checks.set(productId, forBuild);
+  }
+  for (const { item, fix } of checked) {
+    const rawCheck =
+      typeof fix === "number" ? checks.get(item.productId)!(fix) : fix;
     if (
       rawCheck.reasonCode === "bug_detail_mismatch" ||
       rawCheck.reasonCode === "bug_deleted"
     )
       gap(`bug:${item.row.id}`, "Bug 详情与列表不一致。");
-    if (rawCheck.reasonCode === "release_detail_mismatch")
-      addReleaseGap(item.productId, "发布明细与列表不一致。");
     let check: BugReleaseCheck = rawCheck;
     if (rawCheck.releaseName !== undefined)
       check = {

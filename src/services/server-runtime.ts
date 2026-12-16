@@ -3738,11 +3738,10 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             syncMyActivity(
               session.client,
               session.userContext.store.storyIndex,
-              () => {
-                authorization.assertCurrent();
-                verify();
-              },
+              session.viewer.id,
+              verify,
             ),
+          () => authorization.assertCurrent(),
         );
         authorization.assertCurrent();
         return result;

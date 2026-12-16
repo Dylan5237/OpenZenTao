@@ -8,6 +8,7 @@ import { queryStoriesOutputSchema } from "../../src/contracts/tools/query_storie
 import {
   getStoryProgressInputSchema,
   getStoryProgressOutputSchema,
+  legacyStoryProgress,
 } from "../../src/contracts/tools/get_story_progress.ts";
 import { scanWorkflowRisksOutputSchema } from "../../src/contracts/tools/scan_workflow_risks.ts";
 import { teamConfigSchema } from "../../src/core/config.ts";
@@ -159,6 +160,7 @@ function setup({
     plan?: string;
     deleted?: boolean;
     assignedDate?: string;
+    unverifiedRelations?: boolean;
   })[];
   failedExecution?: boolean;
   assignedStories?: (typeof story & { branch?: number })[];
@@ -657,6 +659,195 @@ it.each([{ relationStatus: 403 }, { relationProduct: 44 }])(
       data: { progress: { value: "无法判断" }, related: { features: [] } },
     });
     expect(JSON.stringify(result)).not.toContain("R07");
+  },
+);
+
+it.each([true, false])(
+  "CR-026 反馈者详情及卡片不能用职责外的关联编号证明移交，fresh=%s",
+  async (fresh) => {
+    const { service, fetch } = setup({
+      ...handedDesign,
+      fresh,
+      account: "design",
+      stories: [
+        { ...story, category: "design", status: "closed" },
+        {
+          ...story,
+          id: 95175,
+          openedBy: "other",
+          feedbackBy: "other",
+          unverifiedRelations: true,
+        },
+        { ...story, id: 92 },
+      ],
+      nativeLinks: [95175, 92],
+    });
+    const result = await service.getStoryProgress(
+      { storyId: 31, format: "card" },
+      { raisedByMe: true },
+    );
+    expect(JSON.stringify(result)).not.toContain("95175");
+    expect(
+      paths(fetch).filter((path) => path.endsWith("/stories/92")),
+    ).toHaveLength(1);
+    expect(result).toMatchObject({
+      completeness: "partial",
+      data: {
+        related: { features: [92] },
+        progress: { value: "无法判断" },
+        lifecycle: expect.arrayContaining([
+          expect.objectContaining({ step: "handoff", state: "unverified" }),
+          expect.objectContaining({ step: "close", state: "unverified" }),
+        ]),
+      },
+    });
+  },
+);
+
+it.each([
+  [true, 0, "设计中"],
+  [true, 1, "待评审"],
+  [true, 2, "待传递"],
+  [true, 3, "无法判断"],
+  [false, 3, "已移交"],
+] as const)(
+  "CR-026 反馈者的清单、统计和我的工作共用关联可见范围，raisedByMe=%s 完成阶段=%i 进展=%s",
+  async (raisedByMe, finished, value) => {
+    const design = { ...story, category: "design" };
+    const { service } = setup({
+      tasks: handedDesign.tasks.map((item, i) => ({
+        ...item,
+        status: i < finished ? "done" : "wait",
+      })),
+      account: "design",
+      fresh: true,
+      stories: [
+        design,
+        {
+          ...story,
+          id: 95178,
+          openedBy: "other",
+          feedbackBy: "other",
+          unverifiedRelations: finished === 3,
+        },
+      ],
+      myContributions: [design],
+      nativeLinks: [95178],
+    });
+    const list = await service.queryStories(
+      { role: "raised", who: "design", product: "29", category: "design" },
+      undefined,
+      { raisedByMe },
+    );
+    const work = await service.getMyWork(
+      { groups: ["raised"], markSeen: false },
+      undefined,
+      { raisedByMe },
+    );
+    const detail = await service.getStoryProgress(
+      { storyId: 31, format: "card" },
+      { raisedByMe },
+    );
+    expect(detail.data).toMatchObject({ progress: { value } });
+    expect(list.data.countsByProgress).toEqual({ [value]: 1 });
+    for (const items of [list.data.items, work.data.raised])
+      expect(items).toMatchObject([{ id: 31, progress: { value } }]);
+    if (raisedByMe) {
+      for (const result of [list, work, detail]) {
+        expect(result.completeness).toBe("partial");
+        expect(result.gaps).toContainEqual(
+          expect.objectContaining({ source: "related" }),
+        );
+        expect(JSON.stringify(result)).not.toContain("95178");
+      }
+    }
+  },
+);
+
+it.each(["design", "feature"])(
+  "CR-026 反馈者的关联用户需求不可读时保留缺口且不暴露其编号 %s",
+  async (category) => {
+    const localStore = openLocalStore({
+      dbPath: ":memory:",
+      baseUrl,
+      account: "design",
+      clock,
+    });
+    try {
+      localStore.sourceLinks.upsert({
+        origin: "local",
+        verifiedAt: null,
+        fromType: "requirement",
+        fromId: "95177",
+        toType: "story",
+        toId: "31",
+        relation: "links",
+      });
+      const { service } = setup({
+        ...handedDesign,
+        localStore,
+        stories: [{ ...story, category }],
+        myContributions: [{ ...story, category }],
+        account: "design",
+        fresh: false,
+      });
+      const visibility = { raisedByMe: true };
+      for (const result of [
+        await service.getStoryProgress({ storyId: 31 }, visibility),
+        await service.queryStories(
+          { product: "29", role: "raised", who: "design" },
+          undefined,
+          visibility,
+        ),
+        await service.getMyWork(
+          { groups: ["raised"], markSeen: false },
+          undefined,
+          visibility,
+        ),
+      ]) {
+        expect(result.completeness).toBe("partial");
+        expect(result.gaps).toContainEqual(
+          expect.objectContaining({ source: "requirement" }),
+        );
+        expect(JSON.stringify(result)).not.toContain("95177");
+      }
+    } finally {
+      localStore.close();
+    }
+  },
+);
+
+it.each(["marker", "missing", "complete"])(
+  "CR-026 部分关联已核实仍须检查整组移交与关闭证据 %s",
+  async (mode) => {
+    const { service } = setup({
+      ...handedDesign,
+      fresh: true,
+      stories: [
+        {
+          ...story,
+          category: "design",
+          status: "closed",
+          unverifiedRelations: mode === "marker",
+        },
+        { ...story, id: 92 },
+      ],
+      nativeLinks: mode === "missing" ? [92, 93] : [92],
+      detailStatus: { 93: 403 },
+    });
+    const result = await service.getStoryProgress({ storyId: 31 });
+    const state = mode === "complete" ? "done" : "unverified";
+    expect(result).toMatchObject({
+      completeness: mode === "complete" ? "complete" : "partial",
+      data: {
+        related: { features: [92] },
+        progress: { value: mode === "complete" ? "已移交" : "无法判断" },
+        lifecycle: expect.arrayContaining([
+          expect.objectContaining({ step: "handoff", state }),
+          expect.objectContaining({ step: "close", state }),
+        ]),
+      },
+    });
   },
 );
 
@@ -3132,9 +3323,17 @@ it("CR-026 阶段不明的授权任务仍可核对，取消关闭单独标明并
       },
     ],
   });
-  const { data } = getStoryProgressOutputSchema.parse(
+  const result = getStoryProgressOutputSchema.parse(
     await service.getStoryProgress({ storyId: 31 }),
   );
+  const { data } = result;
+  const legacy = legacyStoryProgress(result).data;
+  if (!("stages" in legacy)) throw new Error("旧版缺少需求详情");
+  expect(legacy).not.toHaveProperty("unclassifiedTasks");
+  expect(legacy).not.toHaveProperty("lifecycle");
+  const legacyTasks = legacy.stages.flatMap((stage) => stage.tasks);
+  expect(legacyTasks).toMatchObject([{ id: 12, status: "closed" }]);
+  expect(legacyTasks[0]).not.toHaveProperty("cancelled");
   if (!("stages" in data)) throw Error("未返回详情");
   expect(data.unclassifiedTasks).toMatchObject([
     { id: 11, name: "待核实", untrusted: true },
@@ -3220,6 +3419,33 @@ it("CR-026 已关闭但缺必需阶段证据时生命周期仍标待核实，不
     reason: "关闭时测试、验收阶段尚未完成",
   });
 });
+
+it.each(["doing", "done", "cancel"])(
+  "CR-026 研发需求下未归入适用阶段的设计叶子 %s 与关闭证据一致",
+  async (status) => {
+    const { service } = setup({
+      stories: [{ ...story, status: "closed" }],
+      bugs: [],
+      tasks: ["研发", "测试", "验收", "设计"].map((stage, index) => ({
+        ...task,
+        id: index + 11,
+        name: "【" + stage + "】查询",
+        status: index === 3 ? status : "done",
+      })),
+    });
+    const { data } = await service.getStoryProgress({ storyId: 31 });
+    if (!("lifecycle" in data)) throw Error("未返回生命周期");
+    const state = status === "cancel" ? "done" : "unverified";
+    expect(data.unclassifiedTasks).toMatchObject([{ id: 14, stage: "design" }]);
+    expect(data.progress.value).toBe(
+      status === "cancel" ? "已完成" : "已关闭·证据缺失",
+    );
+    for (const step of ["decompose", "finish", "close"])
+      expect(data.lifecycle?.find((row) => row.step === step)?.state).toBe(
+        state,
+      );
+  },
+);
 
 it("CR-026 任务列表被截断时生命周期标待核实", async () => {
   const { service, fetch } = setup({ bugs: [] });

@@ -477,6 +477,82 @@ describe("docs/04 §4.4–4.5 业务进展", () => {
 });
 
 describe("进展数据缺口", () => {
+  it.each(["doing", "done"] as const)(
+    "CR-026 共享进展计算不能忽略其他需求类型的有效阶段 %s",
+    (status) => {
+      const feature = summarizeStages(
+        [
+          ...["研发", "测试", "验收"].map((name) => ({
+            name: "【" + name + "】",
+            status: "done" as const,
+          })),
+          { name: "【设计】", status },
+        ],
+        "feature",
+      );
+      expect(featureProgress({ status: "active", ...feature }).progress).toBe(
+        "无法判断",
+      );
+      expect(featureProgress({ status: "closed", ...feature }).progress).toBe(
+        "已关闭·证据缺失",
+      );
+      expect(
+        designProgress({
+          status: "active",
+          hasRelatedFeature: true,
+          ...summarizeStages(
+            [
+              ...["设计", "评审", "传递"].map((name) => ({
+                name: "【" + name + "】",
+                status: "done" as const,
+              })),
+              { name: "【研发】", status },
+            ],
+            "design",
+          ),
+        }).progress,
+      ).toBe("无法判断");
+    },
+  );
+
+  it("CR-026 取消的未归类任务不影响已核实的进展", () => {
+    const summary = summarizeStages(
+      [
+        { name: "未标阶段", status: "cancel" },
+        { name: "【设计】已取消", status: "closed", closedReason: "cancel" },
+      ],
+      "feature",
+    );
+    expect(
+      featureProgress({
+        ...summary,
+        status: "closed",
+        stages: { ...summary.stages, ...ready },
+      }).progress,
+    ).toBe("已完成");
+  });
+
+  it("CR-026 有未归类叶子时不能确认正常关闭、可关闭或已移交", () => {
+    const evidence = { stages: ready, hasUnknownTasks: true };
+    expect(featureProgress({ ...evidence, status: "closed" }).progress).toBe(
+      "已关闭·证据缺失",
+    );
+    expect(featureProgress({ ...evidence, status: "active" }).progress).toBe(
+      "无法判断",
+    );
+    expect(
+      designProgress({
+        status: "closed",
+        hasRelatedFeature: true,
+        hasUnknownTasks: true,
+        stages: {
+          design: { status: "completed" },
+          review: { status: "completed" },
+          handoff: { status: "completed" },
+        },
+      }).progress,
+    ).toBe("无法判断");
+  });
   it("任务列表不完整时保留待核实结果，避免由缺失数据推断阶段", () => {
     expect(
       featureProgress({

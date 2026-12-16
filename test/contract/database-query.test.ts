@@ -1198,7 +1198,7 @@ function activityFixture() {
     } else throw new Error("后台探测不得拉取业务列表");
   });
   const sync = () =>
-    syncMyActivity(client, store.storyIndex, () => {
+    syncMyActivity(client, store.storyIndex, 1, () => {
       if (!state.allowed) throw new Error("权限已撤销");
     });
   return {

@@ -66,6 +66,7 @@ function input(
     tasks,
     relatedFeatures: [],
     tasksComplete: true,
+    relationsComplete: true,
     complete: true,
     hasUnknownTasks: false,
     ...overrides,
@@ -392,6 +393,17 @@ describe("故事生命周期核对", () => {
       state: "done",
       fact: "已关联研发需求 #92，传递任务已完成",
     });
+    const incomplete = steps(
+      input({
+        category: "design",
+        status: "closed",
+        stages,
+        relatedFeatures: [92],
+        relationsComplete: false,
+      }),
+    );
+    expect(incomplete.handoff).toMatchObject({ state: "unverified" });
+    expect(incomplete.close).toMatchObject({ state: "unverified" });
     expect(handed.acceptance).toMatchObject({
       state: "not_required",
       fact: "设计类需求无需验收阶段",

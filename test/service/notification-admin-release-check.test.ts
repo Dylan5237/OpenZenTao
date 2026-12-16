@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { civilDate } from "../../src/core/calendar.ts";
 import { teamConfigSchema } from "../../src/core/config.ts";
 import type { RecipientGrantStore } from "../../src/core/store/recipient-grant-store.ts";
 import {
@@ -523,6 +524,45 @@ describe("CR-026 通知管理 Bug 发布核对", () => {
       status: "pending",
     });
   });
+});
+
+it("CR-026 同产品未命中构建只核实一次全量发布证据，每条 Bug 仍分别判断", async () => {
+  const state: FakeState = {
+    bugs: [
+      ...Array.from({ length: 60 }, (_, i) =>
+        resolved(100 + i, { resolvedBuild: { id: i < 30 ? 3001 : 3002 } }),
+      ),
+      resolved(201, { status: "active", resolvedBuild: { id: 3001 } }),
+      resolved(202, { resolution: "wontfix", resolvedBuild: { id: 3001 } }),
+    ],
+    releases: Array.from({ length: 20 }, (_, i) => ({
+      id: 501 + i,
+      buildIds: [4001 + i],
+    })),
+    bugListCalls: 0,
+    bugDetailCalls: [],
+    releaseListCalls: 0,
+    releaseDetailCalls: [],
+    faults: {},
+  };
+  const dates = vi.spyOn(civilDate, "safeParse");
+  try {
+    const result = await diagnose(state);
+    expect(result.releaseSummary).toEqual({
+      total: 62,
+      verified: 0,
+      unlinked: 60,
+      pending: 2,
+    });
+    expect(state.bugDetailCalls).toHaveLength(62);
+    expect(state.releaseDetailCalls).toHaveLength(20);
+    // 只统计正式发布日期，避免把其他日期字段的校验计入性能断言。
+    expect(
+      dates.mock.calls.filter(([value]) => value === "2026-12-10").length,
+    ).toBeLessThanOrEqual(20);
+  } finally {
+    dates.mockRestore();
+  }
 });
 
 it("CR-026 每个纳管产品按完整集合核对，较早的已发布 Bug 不能被最近 50 条挤掉", async () => {

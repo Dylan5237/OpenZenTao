@@ -124,3 +124,16 @@ export type GetStoryProgressInput = z.input<typeof getStoryProgressInputSchema>;
 export type GetStoryProgressOutput = z.output<
   typeof getStoryProgressOutputSchema
 >;
+
+export function legacyStoryProgress(value: unknown): GetStoryProgressOutput {
+  // 仅修改校验生成的副本，不能影响同一份 Web 或新版 MCP 结果。
+  const result = getStoryProgressOutputSchema.parse(value);
+  const { data } = result;
+  if ("stages" in data) {
+    delete data.lifecycle;
+    delete data.unclassifiedTasks;
+    for (const stage of data.stages)
+      for (const task of stage.tasks) delete task.cancelled;
+  }
+  return result;
+}

@@ -162,6 +162,13 @@ it("M3-01 实际 stdio 客户端经集中 Server 调用 W0，保持工具 schema
     expect(result).toEqual(
       await reference.callTool({ name: work.tool, arguments: work.input }),
     );
+    const full = await client.callTool({
+      name: "get_story_progress",
+      arguments: { storyId: 101 },
+    });
+    expect(full.content).toMatchObject([
+      { type: "text", text: expect.stringContaining('"lifecycle":[') },
+    ]);
     const badRequest = { name: work.tool, arguments: { account: "bob" } };
     const bad = await client.callTool(badRequest);
     expect(bad).toMatchObject({
@@ -258,6 +265,135 @@ it("CR-018 集中安装只验证当前实例登录，不执行任何业务工具
     expect(fixture.upstream().writes()).toEqual([]);
   } finally {
     await client.close();
+  }
+});
+
+it("CR-026 集中详情仅向声明支持六阶段的 MCP 返回扩展字段", async () => {
+  const agent = browser(await fixture.start({ centralAgent: true }));
+  const upstream = fixture.upstream();
+  const iteration = {
+    id: 7,
+    project: 8,
+    name: "研发迭代",
+    type: "sprint",
+    status: "doing",
+    begin: "2026-11-01",
+    end: "2026-11-30",
+  };
+  Object.assign(upstream.instances.instanceA.story, {
+    executions: [iteration],
+  });
+  const task = {
+    id: 11,
+    name: "【研发】已取消",
+    type: "devel",
+    product: 29,
+    story: 101,
+    execution: 7,
+    parent: 0,
+    isParent: false,
+    mode: "",
+    status: "closed",
+    closedReason: "cancel",
+    estStarted: null,
+    deadline: null,
+    estimate: 1,
+    consumed: 0,
+    left: 0,
+  };
+  vi.stubGlobal("fetch", (async (url, options) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/api.php/v1/executions")
+      return Response.json({ executions: [iteration], total: 1 });
+    if (path === "/api.php/v1/executions/7/tasks")
+      return Response.json({
+        tasks: [
+          task,
+          {
+            ...task,
+            id: 12,
+            name: "【设计】补充",
+            status: "doing",
+            closedReason: "",
+          },
+        ],
+        total: 2,
+      });
+    return upstream.fetcher(url, options);
+  }) satisfies typeof fetch);
+  await agentLogin(agent);
+  const query = { tool: "get_story_progress", input: { storyId: 101 } };
+  for (const version of [undefined, "unknown", "lifecycle-v1"]) {
+    const result = await agent.send(
+      "/api/agent/call",
+      query,
+      version ? { "X-Bzt-Story-Progress": version } : {},
+    );
+    expect(result.status).toBe(200);
+    const { data } = allTools.get_story_progress.output.parse(result.body);
+    if (!("stages" in data)) throw new Error("未返回需求详情");
+    const tasks = data.stages.flatMap((s) => s.tasks);
+    expect(tasks).toMatchObject([{ id: 11, status: "closed" }]);
+    if (version === "lifecycle-v1") {
+      expect(data.lifecycle).toHaveLength(6);
+      expect(tasks[0]?.cancelled).toBe(true);
+      expect(data.unclassifiedTasks).toMatchObject([{ id: 12 }]);
+    } else {
+      expect(data).not.toHaveProperty("lifecycle");
+      expect(data).not.toHaveProperty("unclassifiedTasks");
+      expect(tasks[0]).not.toHaveProperty("cancelled");
+    }
+  }
+});
+
+it("CR-026 新版 MCP 接受忽略协商头的旧服务响应", async () => {
+  const port = await vacantPort();
+  const origin = "http://127.0.0.1:" + port;
+  await fixture.start({
+    centralAgent: true,
+    externalOrigin: origin,
+    allowInsecureHttp: true,
+    port,
+  });
+  const fakeFetch = globalThis.fetch;
+  let version: string | null = null;
+  vi.stubGlobal("fetch", ((url, options) => {
+    if (!String(url).startsWith(origin + "/")) return fakeFetch(url, options);
+    const headers = new Headers(options?.headers);
+    if (String(url).endsWith("/api/agent/call")) {
+      version = headers.get("x-bzt-story-progress");
+      // 隔离服务只返回旧契约。验证新 MCP 通过输出校验后实际交给调用方的数据。
+      headers.delete("x-bzt-story-progress");
+    }
+    return loopbackFetch(url, { ...options, headers });
+  }) satisfies typeof fetch);
+  const central = createCentralAgentClient({
+    BZT_CENTRAL_ORIGIN: origin,
+    BZT_CENTRAL_INSTANCE: "instanceA",
+    ZENTAO_BASE_URL: fixture.upstream().instances.instanceA.baseUrl,
+    ZENTAO_ACCOUNT: "alice",
+    ZENTAO_PASSWORD: password,
+  });
+  if (!central.ok) throw new Error("应允许隔离接入");
+  const mcp = createMcpServer(undefined, central);
+  const client = new Client({ name: "legacy-response", version: "1" });
+  const [sender, receiver] = InMemoryTransport.createLinkedPair();
+  try {
+    await mcp.connect(receiver);
+    await client.connect(sender);
+    const result = await client.callTool({
+      name: "get_story_progress",
+      arguments: { storyId: 101 },
+    });
+    expect(version).toBe("lifecycle-v1");
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toMatchObject([
+      { type: "text", text: expect.stringContaining('"stages":[') },
+    ]);
+    expect(JSON.stringify(result.content)).not.toContain("lifecycle");
+  } finally {
+    await client.close();
+    await mcp.close();
   }
 });
 

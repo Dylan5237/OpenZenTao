@@ -72,6 +72,7 @@ export function bugPreviewDtoFor(timezone: string) {
   return bugLifecycleDtoFor(timezone).pick({
     id: true,
     product: true,
+    project: true,
     status: true,
     title: true,
     module: true,
@@ -172,6 +173,9 @@ export function bugDetailDtoFor(timezone: string) {
           openedDate: bug.openedDate ?? null,
           lastEditedDate: bug.lastEditedDate ?? null,
           deleted: bug.deleted ?? false,
+          ...(bug.deleted === undefined && {
+            unverifiedDeletion: true as const,
+          }),
         },
         bugDetailBrand,
       );

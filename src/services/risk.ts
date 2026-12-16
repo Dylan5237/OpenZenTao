@@ -769,7 +769,7 @@ export class RiskService {
         !story.isParent &&
         !story.children?.length
       ) {
-        const stages = summarizeStages(stageTasks);
+        const stages = summarizeStages(stageTasks, "feature");
         const release = releaseStories.get(story.product) ?? [];
         release.push({
           ...story,

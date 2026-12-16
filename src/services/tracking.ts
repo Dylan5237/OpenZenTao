@@ -102,6 +102,11 @@ import {
 const trackingReadConcurrency = 8;
 const detailReadConcurrency = 16;
 
+interface StoryVisibility {
+  readonly raisedByMe?: boolean;
+  readonly requirementAssignedToMe?: boolean;
+}
+
 interface TrackingOptions {
   readonly fresh?: boolean;
   readonly assertViewer?: (
@@ -411,7 +416,7 @@ class TrackingRead {
   }
 
   constructor(
-    readonly options: TrackingOptions,
+    readonly options: TrackingOptions & StoryVisibility,
     horizon?: number,
   ) {
     const { clock, config } = options;
@@ -460,6 +465,9 @@ class TrackingRead {
   }
 
   gap(source: string, reason: string) {
+    // 职责过滤前就可能读到候选或关联对象的缺口。只保留来源类别和原因。
+    if (this.options.raisedByMe || this.options.requirementAssignedToMe)
+      source = source.split(":", 1)[0]!;
     if (
       !this.gaps.some((gap) => gap.source === source && gap.reason === reason)
     )
@@ -876,21 +884,31 @@ class TrackingRead {
     return pending;
   }
 
+  private readonly linkedStories = new Map<
+    number,
+    Promise<StoryDetail | undefined>
+  >();
+
   linkedDetail(id: number) {
     if (this.options.fresh) return this.detail(id);
-    // 本地 Agent 的常规详情可能命中缓存。关联对象单独核权，缺口不泄露目标编号。
-    return this.read("related", async () => {
-      const row = await getStoryDetail(this.options.client, id, {
-        evidenceOnly: true,
+    // 常规详情可能命中旧缓存。关联对象单独核权，仅在本次读取内复用相同证据。
+    const pending =
+      this.linkedStories.get(id) ??
+      this.read("related", async () => {
+        const row = await getStoryDetail(this.options.client, id, {
+          evidenceOnly: true,
+        });
+        if (
+          row.id !== id ||
+          row.type !== "story" ||
+          row.deleted ||
+          !(await this.products(row.product)).length
+        )
+          throw new BztError("PERMISSION_DENIED", "无法核实关联需求归属。");
+        return row;
       });
-      if (
-        row.id !== id ||
-        row.deleted ||
-        !(await this.products(row.product)).length
-      )
-        throw new BztError("PERMISSION_DENIED", "无法核实关联需求归属。");
-      return row;
-    });
+    this.linkedStories.set(id, pending);
+    return pending;
   }
 
   private readonly requirementDetails = new Map<
@@ -1579,7 +1597,13 @@ class TrackingRead {
       ...roleInput,
       story: { ...story, spec },
     });
-    return { roles, roleInput, intakes, links: links ?? [] };
+    return {
+      roles,
+      roleInput,
+      intakes,
+      links: links ?? [],
+      linksComplete: links !== undefined,
+    };
   }
 
   async feedbackStoryIds(account: string, realname: string) {
@@ -1868,6 +1892,7 @@ async function relatedStories(
       .map(({ fromId }) => fromId),
   );
   return {
+    complete: outbound !== undefined,
     requirements,
     requirement: requirements[0],
     pairs,
@@ -1882,9 +1907,8 @@ async function relatedStories(
 async function visibleRelated(
   state: TrackingRead,
   related: FullProgress["related"],
-  raisedByMe: boolean,
-  requirementAssignedToMe: boolean,
-): Promise<FullProgress["related"]> {
+): Promise<{ related: FullProgress["related"]; complete: boolean }> {
+  const { raisedByMe, requirementAssignedToMe } = state.options;
   if (raisedByMe) {
     related = {
       ...related,
@@ -1902,14 +1926,15 @@ async function visibleRelated(
       ),
     };
   }
-  if (!state.options.fresh) return related;
+  if (!state.options.fresh && !raisedByMe && !requirementAssignedToMe)
+    return { related, complete: true };
   const ids = numericIds([
     ...(related.pairs ?? []),
     ...(related.features ?? []),
     ...(related.derivesFrom ? [related.derivesFrom] : []),
   ]);
   const requirementIds = related.requirements ?? [];
-  if (!ids.length && !requirementIds.length) return related;
+  if (!ids.length && !requirementIds.length) return { related, complete: true };
   const me =
     raisedByMe || (requirementAssignedToMe && requirementIds.length)
       ? await state.me()
@@ -1918,7 +1943,7 @@ async function visibleRelated(
   const requirements: number[] = [];
   // 只处理当前详情的一层引用，按既有客户端调度请求，不把这些字段变成新的遍历入口。
   for (const id of ids) {
-    const row = await state.detail(id);
+    const row = await state.linkedDetail(id);
     if (!row) continue;
     if (
       !raisedByMe ||
@@ -1942,23 +1967,26 @@ async function visibleRelated(
     )
       requirements.push(id);
   }
-  if (
-    visible.size !== ids.length ||
-    requirements.length !== requirementIds.length
-  )
+  const complete =
+    visible.size === ids.length &&
+    requirements.length === requirementIds.length;
+  if (!complete)
     state.gap("related", "部分关联需求无法核实，仅显示已核实的关联。");
   const pairs = (related.pairs ?? []).filter((id) => visible.has(id));
   return {
-    ...related,
-    requirements,
-    requirement: requirements[0],
-    pairs,
-    pair: pairs[0],
-    features: related.features?.filter((id) => visible.has(id)),
-    derivesFrom:
-      related.derivesFrom && visible.has(related.derivesFrom)
-        ? related.derivesFrom
-        : undefined,
+    complete,
+    related: {
+      ...related,
+      requirements,
+      requirement: requirements[0],
+      pairs,
+      pair: pairs[0],
+      features: related.features?.filter((id) => visible.has(id)),
+      derivesFrom:
+        related.derivesFrom && visible.has(related.derivesFrom)
+          ? related.derivesFrom
+          : undefined,
+    },
   };
 }
 
@@ -2021,11 +2049,18 @@ async function storyEvidence(
   ]);
   const { config } = state.options;
   const stageInputs = state.stageInputs(tasks.rows);
-  const stageSummary = summarizeStages(stageInputs);
-  // 只有阶段完成时关联才影响清单进展。打开设计详情则始终提供直接跟进的入口。
+  const stageSummary = summarizeStages(
+    stageInputs,
+    story.category === "design" ? "design" : "feature",
+  );
+  // 受职责限制的入口始终核实同一层关联，即使传递尚未完成也要说明缺口。
+  const verifyRelated =
+    detailView ||
+    state.options.raisedByMe ||
+    state.options.requirementAssignedToMe;
   const needLinks =
     story.category === "design" &&
-    (detailView || stageSummary.stages.handoff?.status === "completed");
+    (verifyRelated || stageSummary.stages.handoff?.status === "completed");
   const native = needLinks
     ? await state.read("related", () =>
         nativeStoryLinks(state.options.client, story),
@@ -2051,6 +2086,43 @@ async function storyEvidence(
       : item;
   });
   const metadata = await evidenceConfig(state, story, people.roles);
+  // CR-026 详情、卡片和六阶段只采用同一职责内已核实的关联。
+  const links: FullProgress["related"] = {
+    requirement: relations.requirement,
+    requirements: relations.requirements,
+    pair: relations.pair,
+    pairs: relations.pairs,
+    features: needLinks
+      ? linkedFeatures.flatMap((row) =>
+          row?.category === "feature" ? [row.id] : [],
+        )
+      : undefined,
+    derivesFrom: relations.derivesFrom,
+    bugs: bugs.map(({ id, title, severity, status, assignedTo }) => ({
+      id,
+      title: bounded(title),
+      severity,
+      status: bounded(status),
+      story: story.id,
+      ...(assignedTo && { assignedTo: state.person(assignedTo) }),
+      url: state.url("bug", id),
+      untrusted: true,
+    })),
+  };
+  const { related, complete } = verifyRelated
+    ? await visibleRelated(state, links)
+    : { related: links, complete: true };
+  const relationsComplete =
+    complete &&
+    people.linksComplete &&
+    relations.complete &&
+    !story.unverifiedRelations &&
+    native !== undefined &&
+    linkedFeatures.every(Boolean);
+  // 已识别的阶段也可能不属于当前需求类型。保留任务明细，不能据此推定闭环。
+  const unclassifiedTasks = taskItems.filter(
+    ({ stage }) => !stage || !Object.hasOwn(metadata.required, stage),
+  );
   const releaseDate = config.releaseCalendar.find(
     ({ product, version }) =>
       product === story.product && version === state.version(story, plan),
@@ -2060,13 +2132,9 @@ async function storyEvidence(
       ? designProgress({
           ...story,
           ...stageSummary,
-          tasksComplete:
-            tasks.complete &&
-            native !== undefined &&
-            linkedFeatures.every(Boolean),
-          hasRelatedFeature: linkedFeatures.some(
-            (row) => row?.category === "feature",
-          ),
+          tasksComplete: tasks.complete,
+          relationsComplete,
+          hasRelatedFeature: Boolean(related.features?.length),
         })
       : featureProgress({
           ...story,
@@ -2182,31 +2250,9 @@ async function storyEvidence(
     handoffAt: metadata.handoffAt,
     required: metadata.required,
     nextStage,
-    related: {
-      requirement: relations.requirement,
-      requirements: relations.requirements,
-      pair: relations.pair,
-      pairs: relations.pairs,
-      features: needLinks
-        ? linkedFeatures.flatMap((row) =>
-            row?.category === "feature" ? [row.id] : [],
-          )
-        : undefined,
-      derivesFrom: relations.derivesFrom,
-      bugs: bugs.map(
-        ({ id, title, severity, status, assignedTo }) =>
-          ({
-            id,
-            title: bounded(title),
-            severity,
-            status: bounded(status),
-            story: story.id,
-            ...(assignedTo && { assignedTo: state.person(assignedTo) }),
-            url: state.url("bug", id),
-            untrusted: true,
-          }) satisfies FullProgress["related"]["bugs"][number],
-      ),
-    },
+    related,
+    relationsComplete,
+    unclassifiedTasks,
   };
 }
 
@@ -2602,7 +2648,11 @@ export class TrackingService {
     return finish();
   }
 
-  async getMyWork(raw: unknown, month?: string): Promise<GetMyWorkOutput> {
+  async getMyWork(
+    raw: unknown,
+    month?: string,
+    visibility: StoryVisibility = {},
+  ): Promise<GetMyWorkOutput> {
     const input = parseInput(getMyWorkInputSchema, raw);
     const firstPage =
       input.homeView === "tasks" || input.homeView === "priorities";
@@ -2628,7 +2678,10 @@ export class TrackingService {
       );
     if (input.homeView === "full" || groups.includes("raised"))
       preferDatabaseOverview(true);
-    const state = new TrackingRead(this.options, horizonDays);
+    const state = new TrackingRead(
+      { ...this.options, ...visibility },
+      horizonDays,
+    );
     const range = month ? monthDateRange(month) : undefined;
     const { client, store } = this.options;
     const selected = new Set(groups);
@@ -3185,10 +3238,11 @@ export class TrackingService {
   async queryStories(
     raw: unknown,
     portalMonth?: string,
+    visibility: StoryVisibility = {},
   ): Promise<QueryStoriesOutput> {
     const input = parseInput(queryStoriesInputSchema, raw);
     const { client } = this.options;
-    const state = new TrackingRead(this.options);
+    const state = new TrackingRead({ ...this.options, ...visibility });
     const {
       product,
       module,
@@ -3563,7 +3617,7 @@ export class TrackingService {
 
   async getStoryProgress(
     raw: unknown,
-    { raisedByMe = false, requirementAssignedToMe = false } = {},
+    visibility: StoryVisibility = {},
   ): Promise<GetStoryProgressOutput> {
     const input = parseInput(getStoryProgressInputSchema, raw);
     const { store } = this.options;
@@ -3574,7 +3628,8 @@ export class TrackingService {
       view = "full",
       format = "data",
     } = input;
-    const state = new TrackingRead(this.options);
+    const { raisedByMe, requirementAssignedToMe } = visibility;
+    const state = new TrackingRead({ ...this.options, ...visibility });
     const filters = { ...input, view, format };
     const finish = (data: GetStoryProgressOutput["data"]) =>
       state.finish(
@@ -3698,22 +3753,10 @@ export class TrackingService {
       selectedPlan(plans, story),
       true,
     );
-    const { item, progress, risks, stages } = evidence;
-    const related = await visibleRelated(
-      state,
-      evidence.related,
-      raisedByMe,
-      requirementAssignedToMe,
-    );
+    const { item, progress, risks, stages, related, unclassifiedTasks } =
+      evidence;
     const { roles } = people;
     const rawTasks = indexById(evidence.stageInputs);
-    // 无法归入当前需求阶段的授权任务仍是叶子统计的依据，详情保留可核对的行。
-    const groupedTasks = new Set(
-      stages.flatMap((stage) => stage.tasks.map((task) => task.id)),
-    );
-    const unclassifiedTasks = evidence.taskItems.filter(
-      (task) => !groupedTasks.has(task.id),
-    );
     const lifecycle = storyLifecycleProgress({
       category: item.category,
       status: item.status,
@@ -3750,7 +3793,8 @@ export class TrackingService {
           deleted,
         }),
       ),
-      relatedFeatures: evidence.related.features ?? [],
+      relatedFeatures: related.features ?? [],
+      relationsComplete: evidence.relationsComplete,
       tasksComplete: evidence.tasksComplete,
       complete: state.gaps.length === 0 && evidence.tasksComplete,
       hasUnknownTasks: evidence.stageSummary.hasUnknownTasks,

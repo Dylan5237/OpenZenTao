@@ -1,4 +1,8 @@
-import { withDatabaseQuery } from "../api/client.ts";
+import {
+  afterDatabaseCheck,
+  withDatabaseQuery,
+  withIsolatedDatabaseQuery,
+} from "../api/client.ts";
 import { resolve } from "node:path";
 import { z } from "zod";
 export { calendarMonth as portalMonthSchema } from "../core/calendar.ts";
@@ -190,18 +194,19 @@ export async function dispatchPortalTool(
   month?: string,
 ) {
   const tracking = fresh ? w.portalReadSources.freshTracking : w.tracking;
+  const visibility = {
+    raisedByMe: role === "FB",
+    requirementAssignedToMe: role === "DS",
+  };
   switch (tool) {
     case "get_my_work":
-      return tracking.getMyWork(raw, month);
+      return tracking.getMyWork(raw, month, visibility);
     case "get_team_work":
       return tracking.getTeamWork(raw, month);
     case "get_story_progress":
-      return tracking.getStoryProgress(raw, {
-        raisedByMe: role === "FB",
-        requirementAssignedToMe: role === "DS",
-      });
+      return tracking.getStoryProgress(raw, visibility);
     case "query_stories":
-      return tracking.queryStories(raw, month);
+      return tracking.queryStories(raw, month, visibility);
     case "get_plan_progress":
       return w.management.getPlanProgress(raw);
     case "get_monthly_dev_queue":
@@ -416,11 +421,16 @@ export async function loginPortal(
   try {
     const { cache, sampleActivity, instance, baseUrl, currentMonth } =
       w.portalReadSources;
+    let isSessionCurrent: (() => boolean) | undefined;
+    function assertSession() {
+      if (isSessionCurrent?.() === false)
+        throw new BztError("AUTH_FAILED", "本次会话已结束。");
+    }
     const snapshots = createPortalSnapshots(
       cache,
       runtime.clock,
       sampleActivity,
-      { disableReportCache: true },
+      { disableReportCache: true, assertSession },
     );
     // O-11：登录前可能已撤权或降权，上一会话留下的报表与需求缓存不能直接复用。
     try {
@@ -553,6 +563,9 @@ export async function loginPortal(
     );
     return {
       identity,
+      bindSession(isCurrent: () => boolean) {
+        isSessionCurrent = isCurrent;
+      },
       close: w.close,
       readRoles,
       readIdentity,
@@ -577,9 +590,20 @@ export async function loginPortal(
       ) {
         const invoke = () =>
           call(role, tool, input, mode, month ?? currentMonth());
-        const value = await (tool === "confirm_operation"
-          ? invoke()
-          : withDatabaseQuery(invoke));
+        const value = await (snapshotTools.has(tool)
+          ? withIsolatedDatabaseQuery(() => {
+              assertSession();
+              const acl = snapshots.aclVersion();
+              // 先于本批的任何索引写回注册，覆盖末次数据库复核期间的退出和撤权。
+              afterDatabaseCheck(() => {
+                assertSession();
+                if (acl !== snapshots.aclVersion()) denied();
+              });
+              return invoke();
+            }, w.viewer?.id)
+          : tool === "confirm_operation"
+            ? invoke()
+            : withDatabaseQuery(invoke));
         return mode === "cached" && !reportExists(value)
           ? value
           : projectLinks(value);
@@ -587,15 +611,20 @@ export async function loginPortal(
       async checkUpdates(role: string, acknowledge?: string, section?: string) {
         if (!(await readRoles()).some(({ id }) => id === role)) return denied();
         const expectedConfig = configRevision;
-        return snapshots.check(role, acknowledge, section, (verify) =>
-          sampleActivity(verify, async () => {
-            const roles = await readRoles();
-            if (
-              configRevision !== expectedConfig ||
-              !roles.some(({ id }) => id === role)
-            )
-              denied();
-          }),
+        return snapshots.check(
+          role,
+          acknowledge,
+          section,
+          (verify) =>
+            sampleActivity(verify, async () => {
+              const roles = await readRoles();
+              if (
+                configRevision !== expectedConfig ||
+                !roles.some(({ id }) => id === role)
+              )
+                denied();
+            }),
+          assertSession,
         );
       },
     };

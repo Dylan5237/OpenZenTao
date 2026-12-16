@@ -91,6 +91,7 @@ function isAccessDenial(error: unknown): boolean {
 }
 
 export interface PortalSnapshotOptions {
+  readonly assertSession?: () => void;
   readonly ttlMs?: number;
   readonly bypassTools?: ReadonlySet<string>;
   readonly disableReportCache?: boolean;
@@ -212,7 +213,11 @@ export function createPortalSnapshots(
           if (!stories.disabled) clearCache([prefix]);
         }
       } catch (error) {
-        if (isAccessDenial(error)) invalidateAfterDenial();
+        if (isAccessDenial(error)) {
+          options.assertSession?.();
+          assertCurrentAcl(aclStamp);
+          invalidateAfterDenial();
+        }
         throw error;
       }
       assertCurrentAcl(aclStamp);
@@ -286,11 +291,16 @@ export function createPortalSnapshots(
     acknowledge?: string,
     section = "workbench",
     sampleOverride?: ActivitySampler,
+    assertSession?: () => void,
   ) {
     const key = "portal-activity-v2";
     const baselineKey = "portal-activity-base-v2:" + role + ":" + section;
     const stamp = aclGeneration;
-    const verify = () => assertCurrentAcl(stamp);
+    const verify = () => {
+      assertCurrentAcl(stamp);
+      assertSession?.();
+    };
+    verify();
     const previous = cacheDisabled ? undefined : load(key, probeRow);
     if (
       !probe &&
@@ -302,7 +312,16 @@ export function createPortalSnapshots(
         try {
           revision = hash(await (sampleOverride ?? sampleActivity)(verify));
         } catch (error) {
-          if (isAccessDenial(error)) throw error;
+          if (isAccessDenial(error)) {
+            // 同账号重登会复用数据库，但有独立会话。旧拒绝也不能清除新基线。
+            verify();
+            if (
+              error instanceof BztError &&
+              error.details?.reasonCode !== "read_snapshot_changed"
+            )
+              invalidateAfterDenial();
+            throw error;
+          }
           // 网络故障只记录本轮不可用，不重复使用上一轮摘要。
         }
         verify();

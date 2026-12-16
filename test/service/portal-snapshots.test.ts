@@ -200,6 +200,121 @@ it("CR-026 撤权清除变化摘要，旧探测迟到也不能复用或覆盖新
   }
 });
 
+it.each(["PERMISSION_DENIED", "AUTH_FAILED", "conflict"] as const)(
+  "CR-026 活动探测被明确拒绝时清除所有旧基线，普通快照冲突保留比较起点 %s",
+  async (reason) => {
+    let now = 1000;
+    const store = openLocalStore({
+      baseUrl: "http://local.test",
+      account: "dev",
+      clock: () => now,
+      dbPath: ":memory:",
+    });
+    try {
+      const snapshots = createPortalSnapshots(
+        store.cache,
+        () => now,
+        async () => "first",
+      );
+      await snapshots.check("RD");
+      await snapshots.check("QA", undefined, "home");
+      now += 300001;
+      const conflict = reason === "conflict";
+      const error = conflict
+        ? new BztError("PERMISSION_DENIED", "查询已变化", {
+            reasonCode: "read_snapshot_changed",
+          })
+        : new BztError(reason, "上游拒绝");
+      await expect(
+        snapshots.check("RD", undefined, "home", async () => {
+          throw error;
+        }),
+      ).rejects.toBe(error);
+      for (const key of [
+        "portal-activity-v2",
+        "portal-activity-base-v2:RD:workbench",
+        "portal-activity-base-v2:QA:home",
+      ])
+        expect(Boolean(store.cache.get(key))).toBe(conflict);
+      expect(
+        (
+          await snapshots.check(
+            "RD",
+            undefined,
+            "workbench",
+            async () => "next",
+          )
+        ).changed,
+      ).toBe(conflict);
+    } finally {
+      store.close();
+    }
+  },
+);
+
+it("CR-026 旧授权下迟到的拒绝不能清除新会话已建立的基线", async () => {
+  const store = openLocalStore({
+    baseUrl: "http://local.test",
+    account: "dev",
+    clock,
+    dbPath: ":memory:",
+  });
+  try {
+    const delayed = Promise.withResolvers<string>();
+    const snapshots = createPortalSnapshots(
+      store.cache,
+      clock,
+      async () => "new",
+    );
+    const old = snapshots.check("RD", undefined, "home", () => delayed.promise);
+    snapshots.invalidate();
+    const current = await snapshots.check("RD");
+    delayed.reject(new BztError("PERMISSION_DENIED", "上游拒绝"));
+    await expect(old).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    const sample = vi.fn(async () => "unexpected");
+    expect(await snapshots.check("RD", undefined, "workbench", sample)).toEqual(
+      current,
+    );
+    expect(sample).not.toHaveBeenCalled();
+  } finally {
+    store.close();
+  }
+});
+
+it("CR-026 同账号重新登录后，旧连接的迟到拒绝不能删除新连接的基线", async () => {
+  const store = openLocalStore({
+    baseUrl: "http://local.test",
+    account: "dev",
+    clock,
+    dbPath: ":memory:",
+  });
+  try {
+    const delayed = Promise.withResolvers<string>();
+    let active = true;
+    const old = createPortalSnapshots(
+      store.cache,
+      clock,
+      () => delayed.promise,
+    );
+    const request = old.check("RD", undefined, "home", undefined, () => {
+      if (!active) throw new BztError("AUTH_FAILED", "原会话已结束");
+    });
+    active = false;
+    const next = createPortalSnapshots(store.cache, clock, async () => "new");
+    next.invalidate();
+    const fresh = await next.check("RD");
+    delayed.reject(new BztError("PERMISSION_DENIED", "旧连接被拒绝"));
+    await expect(request).rejects.toBeInstanceOf(BztError);
+    const sample = vi.fn(async () => "unnecessary");
+    expect(await next.check("RD", undefined, "workbench", sample)).toEqual(
+      fresh,
+    );
+    expect(sample).not.toHaveBeenCalled();
+  } finally {
+    store.close();
+  }
+});
+
 it("CR-026 探测中清理权限会阻止索引提交前的最后一次核实", async () => {
   const store = openLocalStore({
     baseUrl: "http://local.test",
