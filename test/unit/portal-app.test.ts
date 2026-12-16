@@ -1181,3 +1181,180 @@ it("CR-025 导航计数禁用旧快照后实时读取，不补发缓存或重复
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["same", "other", "narrower", "leave", "cancel", "denial"])(
+  "CR-025 仅本次首页同一授权的真实导航计数并入首个请求 · %s",
+  async (mode) => {
+    const role = {
+      id: "DM",
+      actions: ["get_my_work", "query_stories", "get_story_progress"],
+    };
+    const grant =
+      mode === "other"
+        ? { ...role, id: "DS" }
+        : mode === "narrower"
+          ? { ...role, products: [10] }
+          : role;
+    const page = new AbortController();
+    const counts = new AbortController();
+    const removed = vi.fn();
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        setAttribute: vi.fn(),
+        removeAttribute: vi.fn(),
+        remove: removed,
+      }),
+    });
+    try {
+      const ok = { statusCode: 200, body: { ok: true } };
+      const bodies: {
+        reads?: { role: string; tool: string }[];
+        role?: string;
+        tool?: string;
+      }[] = [];
+      const request = vi.fn(async (_url: string, options?: RequestInit) => {
+        if (!options?.body)
+          return json({
+            account: "demo",
+            roles: [role],
+            serverMode: true,
+            readBatch: true,
+          });
+        const body = JSON.parse(String(options.body));
+        bodies.push(body);
+        if (mode === "denial") return json({ code: "PERMISSION_DENIED" }, 403);
+        if (mode === "leave" && bodies.length === 1) page.abort();
+        return json(body.reads ? { results: [ok, ok] } : ok.body);
+      });
+      const session = createPortalSession(request);
+      await session.restore();
+      const home = {
+        ...session.scope(page.signal, role),
+        role,
+        signal: page.signal,
+      };
+      const viewContext = vi.fn(
+        (signal: AbortSignal, _: boolean, other: typeof role) => ({
+          ...session.scope(signal, other),
+          signal,
+          role: other,
+        }),
+      );
+      const nav = {
+        querySelector: (selector: string) =>
+          selector.includes('"stories"') ? { append: vi.fn() } : null,
+      };
+      if (mode === "cancel") counts.abort();
+      const read = Promise.resolve().then(() =>
+        home.call("get_my_work", { homeView: "full", markSeen: false }),
+      );
+      const badge = readNavCounts(counts.signal, {
+        sections: [{ id: "stories", role: grant }],
+        nav,
+        badges: new Map(),
+        viewContext,
+        home,
+      });
+      const [result] = await Promise.allSettled([read, badge]);
+      if (mode === "other" || mode === "narrower") {
+        expect(bodies).toHaveLength(2);
+        expect(bodies.every(({ reads }) => !reads)).toBe(true);
+        expect(bodies).toContainEqual(
+          expect.objectContaining({ role: grant.id, tool: "query_stories" }),
+        );
+        expect(viewContext).toHaveBeenCalledWith(counts.signal, false, grant);
+      } else if (mode === "cancel") {
+        expect(bodies).toEqual([
+          expect.objectContaining({ tool: "get_my_work" }),
+        ]);
+        expect(removed).not.toHaveBeenCalled();
+      } else {
+        expect(bodies[0]?.reads?.map((r) => r.tool).sort()).toEqual([
+          "get_my_work",
+          "query_stories",
+        ]);
+        expect(bodies[0]?.reads?.every((r) => r.role === "DM")).toBe(true);
+        expect(bodies[0]?.reads).toContainEqual(
+          expect.objectContaining({
+            tool: "query_stories",
+            input: {
+              type: "story",
+              category: "design",
+              progress: ["待移交"],
+              limit: 1,
+            },
+          }),
+        );
+        expect(removed).toHaveBeenCalledOnce();
+        if (mode === "leave") {
+          expect(result.status).toBe("rejected");
+          expect(bodies[1]).toMatchObject({
+            role: "DM",
+            tool: "query_stories",
+          });
+          expect(bodies).toHaveLength(2);
+        } else {
+          expect(result.status).toBe(
+            mode === "denial" ? "rejected" : "fulfilled",
+          );
+          expect(bodies).toHaveLength(1);
+          expect(viewContext).not.toHaveBeenCalled();
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["single", "batch", "denied", "write"])(
+  "CR-025 门户保留读取冲突并避免误显示为空结果 · %s",
+  async (mode) => {
+    const message =
+      "读取期间禅道数据或权限发生变化，本次结果已丢弃，请重新读取。";
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({
+          account: "demo",
+          roles: [fb],
+          serverMode: true,
+          readBatch: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        json(
+          { code: "PERMISSION_DENIED", message },
+          mode === "denied" ? 403 : 409,
+        ),
+      );
+    const session = createPortalSession(request);
+    await session.restore();
+    const scope = session.scope();
+    const queries =
+      mode === "batch"
+        ? [
+            scope.call("query_stories", {}),
+            scope.call("get_my_work", { markSeen: false }),
+          ]
+        : [
+            scope.call(
+              mode === "write" ? "confirm_operation" : "query_stories",
+              {},
+            ),
+          ];
+    const results = await Promise.allSettled(queries);
+    for (const result of results)
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: {
+          status: mode === "denied" ? 403 : 409,
+          code: ["single", "batch"].includes(mode)
+            ? "READ_SNAPSHOT_CHANGED"
+            : "PERMISSION_DENIED",
+          message,
+        },
+      });
+    expect(request).toHaveBeenCalledTimes(2);
+  },
+);

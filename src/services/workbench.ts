@@ -680,6 +680,12 @@ export function projectToolError(
         : "禅道 22.6 正文编辑尚未验证，请在禅道手工编辑。";
     }
   }
+  if (
+    code === "PERMISSION_DENIED" &&
+    error instanceof BztError &&
+    error.details?.reasonCode === "read_snapshot_changed"
+  )
+    guidance = "读取期间禅道数据或权限发生变化，本次结果已丢弃，请重新读取。";
   const diagnostic =
     code === "ZENTAO_BUSINESS_ERROR" &&
     error instanceof BztError &&

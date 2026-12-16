@@ -1100,3 +1100,39 @@ it.each(["月度排期", "计划进展", "本人风险", "反馈工作台"])(
     }
   },
 );
+
+it.each(["revision", "account", "viewer", "part", "refused", "nativeChange"])(
+  "CR-025 只有已核实同一身份的快照指纹不一致报告查询冲突 · %s",
+  async (key) => {
+    const { projectServerError } =
+      await import("../../src/services/server-runtime.ts");
+    const save = vi.fn();
+    const { client, calls } = setup((part, d) => {
+      if (part !== "check") return;
+      if (key === "refused") d.httpStatus = 403;
+      else if (key === "nativeChange") d.httpStatus = 409;
+      else {
+        d.revision = "b".repeat(64);
+        if (key !== "revision") d[key] = key === "viewer" ? 7 : "other";
+      }
+    });
+    const error = await withDatabaseQuery(async () => {
+      const value = await listProducts(client);
+      afterDatabaseCheck(save);
+      return value;
+    }).then(
+      () => {
+        throw Error("unverified delivery");
+      },
+      (reason: unknown) => reason,
+    );
+    const { statusCode, body } = projectServerError(error, {}, true);
+    expect(body.ok).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(calls).toEqual(["catalog", "check"]);
+    expect(statusCode).toBe(key === "revision" ? 409 : 403);
+    expect(body.code).toBe("PERMISSION_DENIED");
+    expect(body.message.includes("数据或权限")).toBe(key === "revision");
+    expect(JSON.stringify(body)).not.toMatch(/reader|合成产品|[ab]{64}/u);
+  },
+);

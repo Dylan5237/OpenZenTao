@@ -1080,6 +1080,16 @@ export function createPortalSession(send = fetch) {
             return result;
           } catch (error) {
             check();
+            // 只读快照失效需提示重新读取，不能被各页面当成无权或空结果。
+            if (
+              Object.hasOwn(reads, tool) &&
+              error.status === 409 &&
+              error.code === "PERMISSION_DENIED"
+            )
+              throw Object.assign(new Error(error.message), {
+                status: error.status,
+                code: "READ_SNAPSHOT_CHANGED",
+              });
             throw error;
           }
         },
@@ -1341,7 +1351,7 @@ function queryForm(tool, role, preset = {}) {
 
 export async function readNavCounts(
   signal,
-  { sections, nav, badges, viewContext },
+  { sections, nav, badges, viewContext, home },
 ) {
   const queries = [
     ["schedule", "get_monthly_dev_queue", {}],
@@ -1374,9 +1384,13 @@ export async function readNavCounts(
       !grant.actions.includes(tool)
     )
       continue;
-    const ctx = viewContext(signal, false, grant);
     const target = nav.querySelector(`[data-view="${id}"]`);
     if (!target || target.disabled) continue;
+    // 仅本次首页选中的同一份授权可以共用读取批次。相同职责名不代表相同产品范围。
+    const ctx =
+      home?.role === grant && home.current()
+        ? home
+        : viewContext(signal, false, grant);
     const slot = make("span", undefined, "sk-nav-slot");
     target.append(slot);
     const finish = beginSkeleton(slot, (doc) => skeletonBlock(doc, "chip"), {
@@ -1387,7 +1401,16 @@ export async function readNavCounts(
       // CR-025 旧快照已禁用，导航计数直接实时读取，不先发缓存请求再补发。
       await ctx.call(tool, input);
     } catch {
-      /* Unavailable counts stay blank. */
+      // 离开首页只取消页面请求。账号和月份仍有效时，导航独立补读一次。
+      if (
+        ctx === home &&
+        ctx.signal.aborted &&
+        !signal.aborted &&
+        !badges.has(id)
+      )
+        await viewContext(signal, false, grant)
+          .call(tool, input)
+          .catch(() => {});
     } finally {
       finish();
       slot.remove();
@@ -1480,7 +1503,6 @@ function mountPortal(
   let pendingReturnStory;
   let needsSectionRefresh = false;
   let badgeReads;
-  let badgeTimer;
   let currentView;
   let activity;
   let activityScope;
@@ -1506,7 +1528,6 @@ function mountPortal(
 
   function resetBadges() {
     badgeReads?.abort();
-    clearTimeout(badgeTimer);
     badges.clear();
     badgeRevisions.clear();
     for (const badge of nav.querySelectorAll(".nav-badge, .sk-nav-slot"))
@@ -1516,16 +1537,17 @@ function mountPortal(
   function loadBadges() {
     badgeReads = new AbortController();
     const signal = badgeReads.signal;
-    badgeTimer = setTimeout(
-      () =>
-        void readNavCounts(signal, {
-          sections: accountSections(session.identity),
-          nav,
-          badges,
-          viewContext,
-        }),
-      1000,
-    );
+    // runView 已排入微任务，在首个请求提交前加入同一职责的计数。
+    void readNavCounts(signal, {
+      sections: accountSections(session.identity),
+      nav,
+      badges,
+      viewContext,
+      home:
+        currentSection === "home" && session.identity?.readBatch
+          ? currentView
+          : undefined,
+    });
   }
 
   function changeMonth(value) {
@@ -2414,7 +2436,10 @@ function mountPortal(
     let syncing;
     let storyChanged;
     async function refreshAccess(error) {
-      if (scope.current() && error.status === 403) {
+      if (
+        scope.current() &&
+        (error.status === 403 || error.code === "READ_SNAPSHOT_CHANGED")
+      ) {
         try {
           if (await scope.refreshIfRevoked())
             showSession("当前职责已撤销，已刷新工作台。");
