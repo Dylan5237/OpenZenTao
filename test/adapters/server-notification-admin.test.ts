@@ -71,7 +71,9 @@ it("每条管理员路由要求会话、同源 JSON、CSRF 和当前实例管理
   for (const path of notificationAdminActions) {
     const response = await other.send(
       prefix + path,
-      ["state", "catalog", "catalog-basic", "bugs"].includes(path)
+      ["state", "state-catalog", "catalog", "catalog-basic", "bugs"].includes(
+        path,
+      )
         ? undefined
         : {},
       adminGet(other),
@@ -1643,4 +1645,41 @@ it("企微应用未配置时拒绝在线同步；已配置时同步可见目录�
   });
   expect(JSON.stringify(failed.body)).not.toContain(secret);
   expect(JSON.stringify(failed.body)).not.toContain("wecom-sync-access-token");
+});
+
+it("CR-025 通知状态和目录合读保持原字段、管理权限和请求边界", async () => {
+  const client = browser(await fixture.start({ notify: enabled }));
+  const upstream = fixture.upstream();
+  const standard = upstream.fetcher.getMockImplementation()!;
+  upstream.fetcher.mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/api.php/v1/projects")
+      return Response.json({ projects: [], total: 0 });
+    if (url.pathname === "/api.php/v1/products/29")
+      return Response.json({ id: 29, name: "离线产品" });
+    return standard(input, init);
+  });
+  taskDirectory();
+  expect((await login(client)).body).toMatchObject({
+    notificationAdmin: true,
+    stateCatalog: true,
+  });
+  const read = (name: string) =>
+    client.send(prefix + name, undefined, adminGet(client));
+  const state = await read("state");
+  const catalog = await read("catalog");
+  const both = await read("state-catalog");
+  expect(both.status).toBe(200);
+  expect(both.body).toEqual({ state: state.body, catalog: catalog.body });
+  expect(
+    (await client.send(prefix + "state-catalog", {}, adminGet(client))).status,
+  ).toBe(405);
+  expect(
+    (
+      await client.send(prefix + "state-catalog", undefined, {
+        ...adminGet(client),
+        "X-Bzt-Csrf": "bad",
+      })
+    ).status,
+  ).toBe(403);
 });

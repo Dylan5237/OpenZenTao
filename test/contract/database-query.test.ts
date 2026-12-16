@@ -1131,6 +1131,10 @@ it.each(["revision", "account", "viewer", "part", "refused", "nativeChange"])(
     expect(save).not.toHaveBeenCalled();
     expect(calls).toEqual(["catalog", "check"]);
     expect(statusCode).toBe(key === "revision" ? 409 : 403);
+    // 通知管理与个人预览经常规 HTTP 错误投影，同一指纹冲突不能误报为员工无权。
+    expect(projectServerError(error).statusCode).toBe(
+      key === "revision" ? 409 : 403,
+    );
     expect(body.code).toBe("PERMISSION_DENIED");
     expect(body.message.includes("数据或权限")).toBe(key === "revision");
     expect(JSON.stringify(body)).not.toMatch(/reader|合成产品|[ab]{64}/u);

@@ -187,16 +187,22 @@ export async function renderNotificationAdminPage(
       ? directory.canManageNotifications === true &&
         scope.canManageNotifications === true
       : true;
-    const [nextState, nextCatalog] = canManageNotifications
-      ? await Promise.all([
+    let nextState = {},
+      nextCatalog = {};
+    if (canManageNotifications) {
+      const basic = scope.basicCatalog && pageId === "notify-policy";
+      if (scope.stateCatalog && !basic) {
+        ({ state: nextState, catalog: nextCatalog } =
+          await scope.request("state-catalog"));
+        if (!nextState || !nextCatalog)
+          throw new Error("未收到完整的通知状态和目录，请重新读取。");
+      } else {
+        [nextState, nextCatalog] = await Promise.all([
           scope.request("state"),
-          scope.request(
-            scope.basicCatalog && pageId === "notify-policy"
-              ? "catalog-basic"
-              : "catalog",
-          ),
-        ])
-      : [{}, {}];
+          scope.request(basic ? "catalog-basic" : "catalog"),
+        ]);
+      }
+    }
     if (!current() || load !== loads) return;
     unifiedPeople = Boolean(directory);
     state = directory

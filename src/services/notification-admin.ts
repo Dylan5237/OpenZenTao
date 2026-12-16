@@ -72,6 +72,7 @@ import {
 
 export const notificationAdminActions = [
   "state",
+  "state-catalog",
   "catalog",
   "catalog-basic",
   "bugs",
@@ -263,6 +264,19 @@ export function createNotificationAdmin(options: {
         label: rules.get(id)?.label ?? id,
       }));
     };
+    const readCatalog = (
+      taskScope: TaskDeadlineScope,
+      cached: NotificationEvidence | undefined,
+      basic: boolean,
+    ) =>
+      notificationCatalog(scope, {
+        basic,
+        taskScope,
+        cachedInventory:
+          cached && cached.inventory.gaps.length === 0
+            ? cached.inventory
+            : undefined,
+      });
     switch (action) {
       case "catalog-basic":
       case "catalog": {
@@ -272,14 +286,7 @@ export function createNotificationAdmin(options: {
           basic ? undefined : context.evidence(false),
         ]);
         const [result, available] = await Promise.all([
-          notificationCatalog(scope, {
-            basic,
-            taskScope,
-            cachedInventory:
-              cached && cached.inventory.gaps.length === 0
-                ? cached.inventory
-                : undefined,
-          }),
+          readCatalog(taskScope, cached, basic),
           capabilities(),
         ]);
         assertAdmin();
@@ -387,6 +394,7 @@ export function createNotificationAdmin(options: {
             : "unknown_ack",
         );
       }
+      case "state-catalog":
       case "state": {
         const policy =
           settings.getPolicy(instanceId) ?? taskNotifyPolicySchema.parse({});
@@ -394,8 +402,12 @@ export function createNotificationAdmin(options: {
           context.evidence(false),
           capabilities(),
         ]);
+        const catalog =
+          action === "state-catalog"
+            ? await readCatalog(await context.catalogReader(), evidence, false)
+            : undefined;
         assertAdmin();
-        return {
+        const state = {
           instanceId,
           capabilities: available,
           canManagePeople: options.peopleAdmins.includes(account),
@@ -436,6 +448,9 @@ export function createNotificationAdmin(options: {
           outbox: hub.summary(instanceId),
           audit: grants.audit(instanceId).slice(-50).reverse(),
         };
+        return catalog
+          ? { state, catalog: { ...catalog, capabilities: available } }
+          : state;
       }
       case "recipients/wecom-sync": {
         parse(noInput, body);

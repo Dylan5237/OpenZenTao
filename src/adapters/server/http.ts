@@ -24,6 +24,7 @@ import {
 import {
   createServerRuntime,
   portalBatchTools,
+  projectHomePreview,
   projectServerError,
   type Clock,
   type ConfigEnv,
@@ -53,7 +54,10 @@ const actionForm = z.strictObject({
   month: portalMonthSchema.optional(),
 });
 
-const pageReads = z.strictObject({ reads: z.array(actionForm).min(2).max(8) });
+const pageReads = z.strictObject({
+  reads: z.array(actionForm).min(1).max(8),
+  homePreview: z.literal(true).optional(),
+});
 const emptyForm = z.strictObject({});
 
 const assets = new Map<string, readonly [string, string]>([
@@ -254,6 +258,7 @@ export async function startServer(options: StartServerOptions) {
       );
     const adminGet =
       adminAction === "state" ||
+      adminAction === "state-catalog" ||
       adminAction === "catalog" ||
       adminAction === "catalog-basic" ||
       adminAction === "bugs" ||
@@ -495,24 +500,11 @@ export async function startServer(options: StartServerOptions) {
             sessionId,
             previewView,
           );
-          if (previewView === "home") {
-            const { taskDeadline, effectivePolicy } = preview;
-            return reply(res, 200, {
-              taskDeadline: {
-                mode: taskDeadline.mode,
-                statusNote: taskDeadline.statusNote,
-                summary: taskDeadline.summary,
-                digest: taskDeadline.digest,
-                completeness: taskDeadline.completeness,
-                gaps: taskDeadline.gaps,
-              },
-              effectivePolicy: {
-                conflicted: effectivePolicy.conflicted,
-                digestRunAt: effectivePolicy.digestRunAt,
-              },
-            });
-          }
-          return reply(res, 200, preview);
+          return reply(
+            res,
+            200,
+            previewView === "home" ? projectHomePreview(preview) : preview,
+          );
         }
         return reply(res, 200, await runtime.getDeadlineCandidates(sessionId));
       } catch (error) {
@@ -620,7 +612,7 @@ export async function startServer(options: StartServerOptions) {
     try {
       const invoke = () =>
         batch
-          ? runtime.invokeReads(sessionId, batch.reads)
+          ? runtime.invokeReads(sessionId, batch.reads, batch.homePreview)
           : runtime.invokeTool(sessionId, fields!, agent ? "agent" : "portal");
       if (fields && !portalBatchTools.has(fields.tool))
         return reply(res, 200, await invoke());
