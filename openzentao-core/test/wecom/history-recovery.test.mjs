@@ -128,3 +128,66 @@ test("旧改期历史断链或预览时缺口不能用相同日期补出归属",
     assert.equal(w.transport.sent.length,mode==="stable"?1:0);
   }
 });
+
+test("预览和回读均缺历史，后续明确空历史也不能凭截止日生成新回执",async t=>{
+  const s=demoSettings();s.schedule={defaults:{quiet:null}};
+  for(const r of s.recipients)r.events=["task_rescheduled"];
+  const w=createWorld({settings:s});t.after(()=>w.close());
+  const task=w.gateway.data.find(r=>r.id===201);
+  task.gaps=[gap];
+  await w.wecom.tick();
+  const result=await w.reschedule(201,date);
+  assert.equal(result.data.steps[0].commentStatus,"not_sent");
+  task.gaps=[];task.deadlineEvents=[];
+  const tick=await w.wecom.tick();
+  assert.equal(tick.sent,0);
+  assert.ok(tick.gaps.includes(gap));
+  assert.equal((await w.wecom.tick()).sent,0);
+  assert.equal((await w.call("list_notifications",{})).data.total,0);
+});
+
+test("旧格式待投递记录缺动作编号不再发送，已受理记录才可作历史查阅",async t=>{
+  for(const accepted of [false,true]){
+    const s=demoSettings();s.schedule={defaults:{quiet:null}};s.limits.quota.max=accepted?20:0;
+    for(const r of s.recipients)r.events=["task_rescheduled"];
+    const w=createWorld({settings:s});t.after(()=>w.close());
+    await w.reschedule(201,date);await w.wecom.tick();
+    const row=w.store.db.prepare("SELECT ref FROM wecom_messages WHERE account='alice'").get();
+    w.store.db.prepare("UPDATE wecom_messages SET event_state=? WHERE ref=?")
+      .run(JSON.stringify({kind:"task_rescheduled",deadline:date}),row.ref);
+    w.gateway.data.find(r=>r.id===201).deadlineEvents=[];
+    s.limits.quota.max=20;
+    assert.equal((await w.wecom.tick()).sent,0);
+    assert.equal((await w.call("open_link",{ref:row.ref})).ok,accepted);
+  }
+});
+
+test("管理者接收投影的动作操作者或发生时间与采集不一致，停发且不展示签署原因",async t=>{
+  for(const conflict of ["actor","at"]){
+    const {w}=await interrupted(t);
+    const read=w.gateway.read.bind(w.gateway);
+    let mismatch=true;
+    w.gateway.read=async p=>{
+      const snap=await read(p);
+      if(mismatch && p.account==="bob" && p.purpose==="recipient"){
+        const event=snap.rows.find(r=>r.id===201&&r.kind==="task").deadlineEvents.at(-1);
+        if(conflict==="actor")event.actor="bob";
+        else event.at-=1000;
+      }
+      return snap;
+    };
+    await w.wecom.tick();
+    assert.deepEqual(w.transport.sent.map(m=>m.account),["alice"],conflict);
+    const list=async()=> (await w.call("list_notifications",{},"bob")).data.items;
+    assert.equal((await list()).length,0);
+    mismatch=false;
+    await w.wecom.tick();
+    const [notice]=await list();
+    assert.equal(notice.reason,"合成排期依赖");
+    assert.equal(w.transport.sent.length,2);
+    mismatch=true;
+    assert.equal((await list()).length,0);
+    assert.equal((await w.call("open_link",{ref:notice.ref},"bob")).ok,false);
+    assert.equal((await w.wecom.tick()).sent,0);
+  }
+});

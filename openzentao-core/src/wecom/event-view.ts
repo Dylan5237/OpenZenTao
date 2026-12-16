@@ -3,7 +3,7 @@ import type { Context, Entity } from "../core/model.js";
 import { select } from "../core/policy.js";
 import { query } from "../domain/query.js";
 import { currentReviews, isTaskUnfinished } from "../domain/util.js";
-import { feedbackTargets,managerMatches,riskEvent,scopeProof,verifiedRelease,type EventState } from "./facts.js";
+import { actionProof,feedbackTargets,managerMatches,riskEvent,scopeProof,verifiedRelease,type EventState } from "./facts.js";
 import { reminders,type Unit } from "./reminders.js";
 import { dayAt } from "./schedule.js";
 import type { EventKind,RecipientSettings,Settings } from "./settings.js";
@@ -11,6 +11,7 @@ import type { EventKind,RecipientSettings,Settings } from "./settings.js";
 export type ObjectKind = "task"|"story"|"bug"|"digest";
 export type EventRow = {
   event_kind: EventKind;
+  status?: string;
   object_kind: ObjectKind;
   object_id: number;
   product_id: number;
@@ -167,6 +168,7 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
     if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))
       throw new BztError("TASK_DEADLINE_HISTORY_INCOMPLETE","暂时无法核实改期历史",503);
     return !!task.deadlineEvents?.some(e=>e.actionId===state.actionId && e.from===state.previousDeadline && e.to===state.deadline &&
+      actionProof(e)===state.actionProof &&
       (state.source==="core" || (e.reason??"未填写（禅道原生修改）")===state.reason));
   }
   if (state.kind === "task_rescheduled") {
@@ -177,9 +179,8 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
     if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))
       throw new BztError("TASK_DEADLINE_HISTORY_INCOMPLETE","暂时无法核实改期历史",503);
     const last = task.deadlineEvents?.at(-1);
-    // A legacy receipt has no action id. Once new history exists the same date
-    // alone cannot prove it still represents the most recent action.
-    if (state.actionId === undefined) return !last;
+    // A first-round receipt may be inspected, but can never authorize a new delivery.
+    if (state.actionId === undefined) return row.status==="accepted" && !last;
     return last?.actionId === state.actionId && last.actor === row.account && last.to === state.deadline;
   }
   if (state.kind === "design_handoff") {

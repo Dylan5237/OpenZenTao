@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Entity } from "../core/model.js";
+import type { DeadlineEvent, Entity } from "../core/model.js";
 import { digest } from "../core/trust.js";
 import { responsibleAccounts } from "../domain/util.js";
 import { matches, resolvePolicy } from "./schedule.js";
@@ -13,7 +13,7 @@ const risk=z.strictObject({kind:z.enum(["task_today","task_due","task_overdue"])
 const summary=z.strictObject({kind:z.literal("task_digest"),day,items:z.array(z.strictObject({
   id:positive,productId:positive,deadline:day,risk:z.enum(["overdue","today","soon"])
 }))});
-const manager=z.strictObject({kind:z.literal("manager_rescheduled"),actionId:positive,scopeProof:z.string().length(64),
+const manager=z.strictObject({kind:z.literal("manager_rescheduled"),actionId:positive,scopeProof:z.string().length(64),actionProof:z.string().length(64),
   previousDeadline:day,deadline:day,reason:z.string().max(500),source:z.enum(["core","native"])});
 const feedback={proof:z.string().regex(/^[a-f0-9]{64}$/),openedAt:z.int().positive()};
 export const eventStateSchema=z.discriminatedUnion("kind",[
@@ -28,6 +28,9 @@ export function parseEventState(raw:string):EventState|null{
   try{return eventStateSchema.safeParse(JSON.parse(raw)).data??null;}catch{return null;}
 }
 export type ManagerNotice=z.infer<typeof manager>;
+export function actionProof(event:DeadlineEvent){
+  return digest([event.actionId,event.actor,event.at,event.from,event.to]);
+}
 export function scopeProof(t:Entity<"task">){
   return digest([t.productId,t.projectId,t.executionId,t.moduleId,t.parentId,t.isParent,t.assignmentId,
     t.assignedTo,responsibleAccounts(t).sort()]);

@@ -4,7 +4,7 @@ import type { Store } from "../core/store.js";
 import { digest } from "../core/trust.js";
 import { deadlineAction } from "../domain/util.js";
 import { ContextView, validateEvent, type ObjectKind } from "./event-view.js";
-import { feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
+import { actionProof, feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
 import { dayAt } from "./schedule.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
 
@@ -170,7 +170,7 @@ export class Discovery {
           const dst=this.destinations.get(cfg.account);
           let ok=false;
           try{
-            ok=!!dst && this.emit(dst,{kind:"manager_rescheduled",actionId:event.actionId,scopeProof:scope,
+            ok=!!dst && this.emit(dst,{kind:"manager_rescheduled",actionId:event.actionId,scopeProof:scope,actionProof:actionProof(event),
               previousDeadline:event.from,deadline:event.to,reason,source:core?"core":"native"},
               "task",task.id,task.productId,key,"管理范围内的任务改期",
               "任务 #"+task.id+(event.to<event.from?" 提前":" 延期")+"，从 "+event.from+" 调整至 "+event.to,event.at);

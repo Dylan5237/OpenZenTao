@@ -893,13 +893,11 @@ export class Wecom implements Channel {
                       const task=view.task(change.taskId);
                       if(task && task.productId===row.product_id && task.assignedTo===account && task.deadline===change.deadline){
                         state.actionId=deadlineAction(task,account,change.deadline,change.probe);
-                        if(!state.actionId){
-                          addGap(gaps,"TASK_DEADLINE_HISTORY_INCOMPLETE");
-                          defer=true;
-                        }
+                        if(!state.actionId)defer=true;
                       }
                     }
-                    valid = (!change.probe || !!state.actionId) && validateEvent(view, eventRow, state, settings, now);
+                    if(!state.actionId)addGap(gaps,"TASK_DEADLINE_HISTORY_INCOMPLETE");
+                    else valid = validateEvent(view, eventRow, state, settings, now);
                   } catch (error) {
                     const failure = classifyCheckError(error);
                     if (failure.state === "unavailable") {
@@ -908,14 +906,13 @@ export class Wecom implements Channel {
                     }
                     valid = false;
                   }
-                  if (valid) {
+                  if (valid && state.actionId) {
                     createdNow = this.insertMessage(settings, {
                       account,
                       sessionId: runtime.sessionId,
                       externalId: cfg.externalId,
                       event: "task_rescheduled",
-                      eventKey: state.actionId?`deadline:${change.taskId}:${state.actionId}`:
-                        `outbox:${row.id}:task.reschedule:${change.taskId}:${change.deadline}`,
+                      eventKey: `deadline:${change.taskId}:${state.actionId}`,
                       eventState: state,
                       objectKind: "task",
                       objectId: change.taskId,
