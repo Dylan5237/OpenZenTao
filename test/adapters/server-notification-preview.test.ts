@@ -458,3 +458,83 @@ it("通知预览使用 textContent 保留未知标签文字并换行显示白卡
     .map((node) => node.text.trim());
   expect(lines).toEqual(["第一行", "第二行", "<img src=x>"]);
 });
+
+it("CR-025 首页连同提醒只返回本人摘要，校验数量、职责、工具和 CSRF", async () => {
+  const client = browser(
+    await fixture.start({
+      notify: serverConfigSchema.shape.notify.parse({
+        ...activeNotification,
+        adminAccounts: ["alice"],
+      }),
+    }),
+  );
+  const work = {
+    role: "RD",
+    tool: "get_my_work",
+    input: { homeView: "full", markSeen: false },
+  };
+  const upstream = fixture.upstream();
+  const standard = upstream.fetcher.getMockImplementation()!;
+  upstream.fetcher.mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/api.php/v2/executions")
+      return Response.json({ executions: [], total: 0 });
+    return standard(input, init);
+  });
+  const batch = { reads: [work], homePreview: true };
+  expect((await client.call(batch)).status).toBe(401);
+  expect((await login(client)).body).toMatchObject({
+    homePreviewBatch: true,
+    notificationAdmin: true,
+  });
+  const home = await client.send(path + "?view=home");
+  expect(home.status).toBe(200);
+  const response = await client.call(batch);
+  expect(response.status).toBe(200);
+  expect(response.body).toMatchObject({
+    results: [{ statusCode: 200, body: { ok: true } }],
+  });
+  expect(response.body).toHaveProperty("homePreview", home.body);
+  expect(response.body).not.toHaveProperty("homePreview.personalSummary");
+  expect(response.body).not.toHaveProperty("homePreview.bugLifecycle");
+  expect((await client.call(batch, { "X-Bzt-Csrf": "bogus" })).status).toBe(
+    403,
+  );
+  for (const reads of [
+    [{ ...work, tool: "query_stories" }],
+    [{ ...work, readMode: "cached" }],
+    [{ ...work, input: { markSeen: false } }],
+    [{ ...work, input: { ...work.input, markSeen: true } }],
+    [{ ...work, input: { ...work.input, groups: ["raised"] } }],
+    Array.from({ length: 8 }, () => work),
+    [work, { ...work, role: "RM" }],
+  ])
+    expect((await client.call({ ...batch, reads })).status).toBe(400);
+  expect(
+    (await client.call({ ...batch, reads: [{ ...work, role: "missing" }] }))
+      .status,
+  ).toBe(403);
+  expect(
+    (await client.call({ ...batch, homePreview: "personal" })).status,
+  ).toBe(400);
+  expect(fixture.upstream().writes()).toEqual([]);
+});
+
+it("CR-025 关闭通知时不能在页面请求中附带提醒", async () => {
+  const client = browser(await fixture.start());
+  expect((await login(client)).body).not.toHaveProperty("homePreviewBatch");
+  expect(
+    (
+      await client.call({
+        reads: [
+          {
+            role: "RD",
+            tool: "get_my_work",
+            input: { homeView: "full", markSeen: false },
+          },
+        ],
+        homePreview: true,
+      })
+    ).status,
+  ).toBe(400);
+});

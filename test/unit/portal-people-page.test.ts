@@ -460,6 +460,29 @@ describe("M2 统一人员与授权页面", () => {
     );
   });
 
+  it("CR-025 通知管理员在同一批读取状态和完整目录，拒绝后不重试旧接口", async () => {
+    installDomStub();
+    const container = new DomNodeStub("div");
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ state: baseState(), catalog: catalogFixture })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("管理权限已撤销。"), { status: 403 }),
+      );
+    const scope = {
+      current: () => true,
+      canManageNotifications: true,
+      stateCatalog: true,
+      request,
+    };
+    await renderNotificationAdminPage(container, scope, "notify-people");
+    expect(request.mock.calls).toEqual([["state-catalog"]]);
+    expect(container.textContent).toContain("下一次会话生效");
+    await renderNotificationAdminPage(container, scope, "notify-people");
+    expect(request.mock.calls).toEqual([["state-catalog"], ["state-catalog"]]);
+    expect(container.textContent).toContain("管理权限已撤销。");
+  });
+
   it("旧 Server 的目录 404 回退到原有通知路由，授权错误则保持原结果", async () => {
     installDomStub();
     const container = new DomNodeStub("div");

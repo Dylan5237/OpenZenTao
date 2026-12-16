@@ -976,17 +976,32 @@ export function createPortalSession(send = fetch) {
       // CR-025 只合并同一个页面、职责和当前事件循环内发起的读取。翻页、刷新重新取证。
       const pending = [];
       async function flush() {
-        const items = pending.splice(0, 8);
+        const entries = pending.splice(0, 8);
         if (pending.length) globalThis.queueMicrotask(flush);
+        const items = entries.filter((item) => item.body);
+        const notices = entries.filter((item) => item.preview);
+        const homePreview =
+          notices.length > 0 &&
+          items.some(
+            ({ body }) =>
+              body.tool === "get_my_work" &&
+              body.input?.homeView === "full" &&
+              body.input.markSeen === false,
+          );
         try {
           check();
-          if (items.length === 1) {
+          if (!homePreview)
+            for (const item of notices) item.resolve(item.preview());
+          if (!items.length) return;
+          if (items.length === 1 && !homePreview) {
             items[0].resolve(await execute(items[0].body));
             return;
           }
           const response = await execute({
             reads: items.map((item) => item.body),
+            ...(homePreview && { homePreview: true }),
           });
+          check();
           if (
             !Array.isArray(response?.results) ||
             response.results.length !== items.length ||
@@ -995,6 +1010,9 @@ export function createPortalSession(send = fetch) {
             )
           )
             throw new Error("未收到完整的页面查询结果，请重新同步。");
+          if (homePreview)
+            for (const item of notices)
+              item.resolve(response.homePreview ?? undefined);
           items.forEach(({ resolve, reject }, index) => {
             const { body, statusCode } = response.results[index];
             if (statusCode === 200) resolve(body);
@@ -1008,7 +1026,7 @@ export function createPortalSession(send = fetch) {
               );
           });
         } catch (error) {
-          for (const item of items) item.reject(error);
+          for (const item of entries) item.reject(error);
         }
       }
       function sendCall(body) {
@@ -1018,13 +1036,29 @@ export function createPortalSession(send = fetch) {
           !Object.hasOwn(reads, body.tool)
         )
           return execute(body);
+        return enqueue({ body });
+      }
+      function enqueue(entry) {
         return new Promise((resolve, reject) => {
           if (!pending.length) globalThis.queueMicrotask(flush);
-          pending.push({ body, resolve, reject });
+          pending.push({ ...entry, resolve, reject });
         });
       }
       return {
         current,
+        async homePreview(preview) {
+          check();
+          if (
+            !identity?.readBatch ||
+            !identity.homePreviewBatch ||
+            !identity.notificationPreview ||
+            roleAtOpen.id === "FB"
+          )
+            return preview();
+          const result = await enqueue({ preview });
+          check();
+          return result;
+        },
         async intakeCatalog() {
           check();
           const result = await requestJson(send, "/api/intake/catalog", {
@@ -1174,6 +1208,7 @@ export function createPortalSession(send = fetch) {
         current,
         canManageNotifications,
         basicCatalog: initial?.serverMode === true,
+        stateCatalog: canManageNotifications && initial?.stateCatalog === true,
         peopleDirectory:
           people && initial?.serverMode === true
             ? () => request("/api/admin/people/directory")
@@ -2517,7 +2552,10 @@ function mountPortal(
       isCurrentMonth: month === currentMonth(),
       readNotificationPreview:
         session.identity.notificationPreview && pageView
-          ? () => session.notificationPreviewScope(signal).preview("home")
+          ? () =>
+              scope.homePreview(() =>
+                session.notificationPreviewScope(signal).preview("home"),
+              )
           : undefined,
       openNotificationPreview: session.identity.notificationPreview
         ? openNotificationPreview

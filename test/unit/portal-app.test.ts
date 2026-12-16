@@ -1358,3 +1358,76 @@ it.each(["single", "batch", "denied", "write"])(
     expect(request).toHaveBeenCalledTimes(2);
   },
 );
+
+it("CR-025 首页同批加载导航、本人提醒和完整工作，旧服务和独立预览保持原路径", async () => {
+  const role = { id: "RD", actions: ["get_my_work", "query_stories"] };
+  const preview = { taskDeadline: { summary: { total: 3 } } };
+  const work = { homeView: "full", markSeen: false };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      json({
+        account: "demo",
+        roles: [role],
+        serverMode: true,
+        notificationPreview: true,
+        readBatch: true,
+        homePreviewBatch: true,
+      }),
+    )
+    .mockResolvedValueOnce(
+      json({
+        results: [
+          { statusCode: 200, body: { ok: true, data: { total: 7 } } },
+          { statusCode: 200, body: { ok: true, data: { total: 9 } } },
+        ],
+        homePreview: preview,
+      }),
+    )
+    .mockResolvedValueOnce(
+      json({
+        results: [{ statusCode: 200, body: { ok: true } }],
+        homePreview: preview,
+      }),
+    );
+  const portal = createPortalSession(request);
+  await portal.restore();
+  const scope = portal.scope();
+  const fallback = vi.fn(async () => preview);
+  const results = await Promise.all([
+    scope.call("query_stories", { limit: 1 }),
+    scope.homePreview(fallback),
+    scope.call("get_my_work", work),
+  ]);
+  expect(results).toEqual([
+    { ok: true, data: { total: 7 } },
+    preview,
+    { ok: true, data: { total: 9 } },
+  ]);
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({
+    homePreview: true,
+    reads: [
+      { role: "RD", tool: "query_stories", input: { limit: 1 } },
+      { role: "RD", tool: "get_my_work", input: work },
+    ],
+  });
+  await expect(
+    Promise.all([scope.homePreview(fallback), scope.call("get_my_work", work)]),
+  ).resolves.toEqual([preview, { ok: true }]);
+  expect(fallback).not.toHaveBeenCalled();
+  await scope.homePreview(fallback);
+  expect(fallback).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(3);
+  const old = createPortalSession(async () =>
+    json({
+      account: "demo",
+      roles: [role],
+      serverMode: true,
+      notificationPreview: true,
+      readBatch: true,
+    }),
+  );
+  await old.restore();
+  await old.scope().homePreview(fallback);
+  expect(fallback).toHaveBeenCalledTimes(2);
+});

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
+  afterDatabaseCheck,
   createZentaoReadClient,
   exchangeZentaoSessionToken,
   revokeZentaoReadClient,
@@ -153,7 +154,9 @@ export function projectServerError(
   const body = projectToolError(error, env);
   if (
     body.code === "PLAN_STALE" ||
-    (toolCall && error instanceof BztError && error.details?.conflict === true)
+    (error instanceof BztError &&
+      error.details?.conflict === true &&
+      (toolCall || error.details.reasonCode === "read_snapshot_changed"))
   )
     return { body, statusCode: 409 };
   if (body.code === "AUTH_FAILED") return { body, statusCode: 401 };
@@ -259,6 +262,37 @@ export const portalBatchTools: ReadonlySet<string> = new Set([
   "get_monthly_dev_queue",
   "scan_workflow_risks",
 ]);
+const homeWork = z.strictObject({
+  homeView: z.literal("full"),
+  markSeen: z.literal(false),
+});
+
+// 独立读取和随首页合读都只交付个人提醒摘要，管理员也不能从这里获取管理视图。
+export function projectHomePreview({
+  taskDeadline,
+  effectivePolicy,
+}: {
+  taskDeadline: Awaited<
+    ReturnType<typeof buildNotificationPreview>
+  >["taskDeadline"];
+  effectivePolicy: { conflicted: boolean; digestRunAt: string | null };
+}) {
+  return {
+    taskDeadline: {
+      mode: taskDeadline.mode,
+      statusNote: taskDeadline.statusNote,
+      summary: taskDeadline.summary,
+      digest: taskDeadline.digest,
+      completeness: taskDeadline.completeness,
+      gaps: taskDeadline.gaps,
+    },
+    effectivePolicy: {
+      conflicted: effectivePolicy.conflicted,
+      digestRunAt: effectivePolicy.digestRunAt,
+    },
+  };
+}
+
 interface ReadItem {
   readonly role: string;
   readonly tool: string;
@@ -2273,10 +2307,17 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       throw new BztError("PERMISSION_DENIED", "当前账号无权管理通知。");
     session.busy++;
     try {
-      const { config: team } = await loadInstanceTeamConfig(session.instanceId);
-      const scope = deadlineScope(session, team);
+      const team = await loadInstanceTeamConfig(session.instanceId);
+      const scope = deadlineScope(session, team.config);
       const { instanceId } = scope;
-      const reader = async () => (await collectorScope(instanceId)) ?? scope;
+      // 合读时固定本次采集身份。状态证据不能退到管理员本人的读取范围。
+      const shared =
+        action === "state-catalog"
+          ? await collectorScope(instanceId)
+          : undefined;
+      const collectorReader = async () =>
+        action === "state-catalog" ? shared : collectorScope(instanceId);
+      const reader = async () => (await collectorReader()) ?? scope;
       const adminScanScope = (
         target: TaskDeadlineAdjustScope,
       ): TaskDeadlineAdjustScope => {
@@ -2303,7 +2344,9 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         };
       };
       const launchStore =
-        (action === "state" || action === "bugs") &&
+        (action === "state" ||
+          action === "state-catalog" ||
+          action === "bugs") &&
         existsSync(join(config.dataDir, "bug-lifecycle.db"))
           ? openBugLifecycleStore(databaseOptions)
           : undefined;
@@ -2385,9 +2428,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
               },
               evidence: async (fresh) => {
                 // 状态页仅在启用采集身份时复核其成员证据。不能退到管理员本人范围。
-                const target = fresh
-                  ? await reader()
-                  : await collectorScope(instanceId);
+                const target = fresh ? await reader() : await collectorReader();
                 if (!target) return undefined;
                 return withDatabaseQuery(() =>
                   loadNotificationEvidence(adminScanScope(target)),
@@ -2434,8 +2475,9 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             action,
             body,
           );
-        return await ([
+        const result = await ([
           "state",
+          "state-catalog",
           "catalog",
           "catalog-basic",
           "bugs",
@@ -2444,6 +2486,16 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         ].includes(action)
           ? withDatabaseQuery(runAdmin)
           : runAdmin());
+        if (action === "state-catalog") {
+          getActiveSession(sessionId, false, "portal");
+          team.assertUnchanged();
+          if (shared && !shared.isAuthorized())
+            throw new BztError(
+              "PERMISSION_DENIED",
+              "采集授权已更新，请重新读取。",
+            );
+        }
+        return result;
       } finally {
         launchStore?.close();
       }
@@ -2521,8 +2573,12 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       ...(baseEnv.BZT_WECOM_WEBHOOK?.trim() && !config.readOnly
         ? { writeNotificationEvents: teamConfig.notify.events }
         : {}),
-      ...(config.notify.enabled ? { notificationPreview: true } : {}),
-      ...(admins.includes(session.account) ? { notificationAdmin: true } : {}),
+      ...(config.notify.enabled
+        ? { notificationPreview: true, homePreviewBatch: true }
+        : {}),
+      ...(admins.includes(session.account)
+        ? { notificationAdmin: true, stateCatalog: true }
+        : {}),
       ...(deadlineAllowed(session.instanceId, session.account)
         ? { taskDeadlineAdjust: true }
         : {}),
@@ -3068,15 +3124,21 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
             managerScopes: managerRules(session.instanceId),
           }),
         );
-        if (!scope.isAuthorized())
-          throw new BztError("AUTH_FAILED", "本次会话已结束。");
-        team.assertUnchanged();
-        const grant = stores?.grants.get(session.instanceId, session.account);
-        if (previewAuthorization(grant) !== grantVersion)
-          throw new BztError(
-            "PERMISSION_DENIED",
-            "接收授权已更新，请刷新预览。",
-          );
+        const verifyPreview = () => {
+          if (!scope.isAuthorized())
+            throw new BztError("AUTH_FAILED", "本次会话已结束。");
+          team.assertUnchanged();
+          const grant = stores?.grants.get(session.instanceId, session.account);
+          if (previewAuthorization(grant) !== grantVersion)
+            throw new BztError(
+              "PERMISSION_DENIED",
+              "接收授权已更新，请刷新预览。",
+            );
+          return grant;
+        };
+        const grant = verifyPreview();
+        // 合批时数据库的最终复核仍在外层，等待期间接收人授权也可能改变。
+        if (view === "home") afterDatabaseCheck(verifyPreview);
         return {
           ...preview,
           effectivePolicy: {
@@ -3156,10 +3218,24 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
     async invokeReads(
       sessionId: string,
       reads: ReadItem[],
-    ): Promise<{ results: Array<{ statusCode: number; body: unknown }> }> {
+      homePreview = false,
+    ): Promise<{
+      results: Array<{ statusCode: number; body: unknown }>;
+      homePreview?: ReturnType<typeof projectHomePreview> | null;
+    }> {
+      const size = reads.length + Number(homePreview);
+      const homeIndex = homePreview
+        ? reads.findIndex(
+            (r) =>
+              r.tool === "get_my_work" &&
+              r.role !== "FB" &&
+              homeWork.safeParse(r.input).success,
+          )
+        : -1;
       if (
-        reads.length < 2 ||
-        reads.length > 8 ||
+        size < 2 ||
+        size > 8 ||
+        (homePreview && (!config.notify.enabled || homeIndex < 0)) ||
         reads.some(
           (r) =>
             !portalBatchTools.has(r.tool) ||
@@ -3208,10 +3284,28 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
               denial.statusCode === 401 ? "AUTH_FAILED" : "PERMISSION_DENIED",
               "本次页面查询的授权无法核实。",
             );
-          return items;
+          if (!homePreview) return { results: items };
+          // 完整工作已建立本人投影，再核对个人提醒。此处只复用同一请求内的读取。
+          let summary: ReturnType<typeof projectHomePreview> | null = null;
+          if (items[homeIndex]?.statusCode === 200) {
+            try {
+              summary = projectHomePreview(
+                await this.getNotificationPreview(sessionId, "home"),
+              );
+            } catch (error) {
+              if (
+                error instanceof BztError &&
+                (error.code === "AUTH_FAILED" ||
+                  error.code === "PERMISSION_DENIED")
+              )
+                throw error;
+              // 独立提醒服务不可用时，页面显示提醒读取失败。外层仍须通过数据库复核。
+            }
+          }
+          return { results: items, homePreview: summary };
         });
         validate();
-        return { results };
+        return results;
       } finally {
         session.busy--;
         if (session.busy === 0 && session.revoked)
