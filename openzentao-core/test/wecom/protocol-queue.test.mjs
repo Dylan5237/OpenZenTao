@@ -192,3 +192,82 @@ test("反馈受理只出站经管理员授权的产品名、编号和固定文�
   assert.match(calls.posts[0].textcard.description,/协作演示.*#772.*已受理/);
   assert.doesNotMatch(JSON.stringify(calls.posts),/隐私内容|sample-b/);
 });
+
+test("获取令牌期间撤销另一接收人，不应终止当前接收人的合规出站", async t => {
+  const {cfg, q, edit, calls, s, w} = queue(t, method => {
+    if (method === "GET") {
+      const index = cfg.users.findIndex(u => u.account === "bob" && u.purpose === "recipient");
+      assert.notEqual(index, -1);
+      cfg.users.splice(index, 1);
+    }
+    return {errcode: 0, msgid: "fixture"};
+  });
+  s.recipients[0].manages = [{kind: "product", productId: 1}];
+  s.recipients[1].manages = [];
+  await q.tick(); edit();
+  await q.tick(); await q.tick();
+  assert.deepEqual(calls.posts.map(c => c.touser), ["alice.simulated"]);
+  assert.equal(w.store.db.prepare("SELECT status FROM wecom_messages").get().status, "accepted");
+});
+
+test("同库模拟记录不占用应用额度，跨渠道重启不替他方认领中断投递", async t => {
+  const {w, q, edit, calls, s} = queue(t);
+  const mock = structuredClone(s);
+  delete mock.app;
+  mock.channel = "simulated";
+  const simulated = new Wecom(w.store, w.auth, () => mock);
+  await simulated.tick(); edit();
+  assert.equal((await simulated.tick()).accepted, 1);
+  s.limits.quota.max = 1;
+  assert.equal(q.status(), "wecom");
+  mock.limits.quota.max = 1;
+  edit(2, "2030-04-10");
+  await simulated.tick();
+  const db = w.store.db;
+  assert.equal(db.prepare("UPDATE wecom_messages SET claim_id='holder',claim_stage='sending' WHERE status='pending'").run().changes, 1);
+  assert.deepEqual(q.recoverInterrupted(), {unknown:0, released:0});
+  assert.deepEqual(simulated.recoverInterrupted(), {unknown:1, released:0});
+  assert.equal(db.prepare("SELECT transport FROM wecom_receipts WHERE status='unknown'").get().transport, "simulated");
+  await q.tick(); edit(3, "2030-04-11");
+  assert.equal((await q.tick()).accepted, 1);
+  assert.equal(calls.posts.length, 1);
+  assert.equal(q.status(), "stopped");
+});
+
+test("获取令牌后、首次出站前停用或配置不可读，恢复后重核，不耗额度和投递次数", async t => {
+  for (const blocked of ["disabled","unreadable"]) {
+    const {q, s, w, edit, calls, count} = queue(t, (method) => {
+      if (method === "GET") s.channel = blocked;
+      return {errcode:0, msgid:"fixture"};
+    });
+    await q.tick(); edit();
+    assert.equal((await q.tick()).sent, 0);
+    assert.equal(count("wecom_quota"), 0);
+    assert.equal(count("wecom_receipts"), 0);
+    const row = w.store.db.prepare("SELECT status,attempts,claim_id FROM wecom_messages").get();
+    assert.deepEqual([row.status, row.attempts, row.claim_id], ["pending",0,null]);
+    s.channel="wecom";
+    assert.equal((await q.tick()).accepted, 1);
+    assert.equal((await q.tick()).sent, 0);
+    assert.equal(calls.posts.length, 1);
+  }
+});
+
+test("其他渠道扫描不会消耗或取消模拟渠道尚未投递的确认记录和已释放的占用", async t => {
+  const {w, q, calls} = queue(t);
+  const mock = w.getSettings();
+  mock.collector = "reader";
+  mock.limits.quota.max=0;
+  await w.reschedule(201, "2030-04-04");
+  await q.tick();
+  const db=w.store.db;
+  assert.equal(db.prepare("SELECT processed FROM outbox WHERE kind='task.reschedule'").get().processed, 0);
+  await w.wecom.tick();
+  assert.equal(db.prepare("UPDATE wecom_messages SET claim_id='local',claim_stage='prepared' WHERE event_kind='task_rescheduled'").run().changes, 1);
+  assert.equal(w.wecom.recoverInterrupted().released, 1);
+  await q.tick();
+  assert.equal(db.prepare("SELECT status FROM wecom_messages WHERE event_kind='task_rescheduled'").get().status, "pending");
+  mock.limits.quota.max=20;
+  assert.equal((await w.wecom.tick()).accepted, 1);
+  assert.equal(calls.posts.length, 0);
+});

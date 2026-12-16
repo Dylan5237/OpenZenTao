@@ -157,7 +157,7 @@ function classifyCheckError(error: unknown): { state: "revoked" | "stale" | "una
     if (error.code === "SNAPSHOT_TRUNCATED") {
       return { state: "unavailable", gap: "SNAPSHOT_TRUNCATED" };
     }
-    if (["UPSTREAM_UNAVAILABLE", "TRUNCATED", "RESULT_CHANGED"].includes(error.code)) {
+    if (["UPSTREAM_UNAVAILABLE", "TRUNCATED", "RESULT_CHANGED", "TASK_DEADLINE_HISTORY_INCOMPLETE"].includes(error.code)) {
       return { state: "unavailable", gap: error.code };
     }
     return { state: "unavailable", gap: "SNAPSHOT_PARTIAL" };
@@ -274,8 +274,11 @@ export class Wecom implements Channel {
     // Legacy simulated receipts remain inspectable. Never replay them on a live channel.
     return row.source===this.instance(settings) || (!row.source && settings.channel==="simulated");
   }
-  private attemptsInWindow(now: number, windowMs: number): number {
+  private attemptsInWindow(now: number, settings: Settings): number {
+    const {windowMs} = settings.limits.quota;
     const start = Math.floor(now / windowMs) * windowMs;
+    // A token refresh reserves a second POST under the original message id plus ".refresh".
+    // Keep both reservations, but attribute them to the same source as the original message.
     const row = this.store.db.prepare(`
       SELECT COUNT(*) AS n FROM (
         SELECT message_id, attempt FROM wecom_quota WHERE at >= ?
@@ -284,8 +287,10 @@ export class Wecom implements Channel {
         WHERE r.at >= ? AND r.transport <> 'wecom-app' AND NOT EXISTS (
           SELECT 1 FROM wecom_quota q WHERE q.message_id = r.message_id AND q.attempt = r.attempt
         )
-      )
-    `).get(start, start);
+      ) AS usage
+      JOIN wecom_messages m ON m.id = replace(usage.message_id, '.refresh', '')
+      WHERE m.source = ? OR (m.source = '' AND ? = 'simulated')
+    `).get(start, start, this.instance(settings), settings.channel);
     return Number(row ? row.n : 0);
   }
 
@@ -293,10 +298,13 @@ export class Wecom implements Channel {
   recoverInterrupted(): { unknown: number; released: number } {
     let unknown = 0;
     let released = 0;
+    const settings = this.currentSettings();
+    if (!settings || settings.channel === "disabled") return {unknown, released};
     this.store.transaction(() => {
       const rows = this.store.db.prepare(
-        "SELECT * FROM wecom_messages WHERE claim_id IS NOT NULL AND claim_id <> ''",
-      ).all() as Record<string, unknown>[];
+        `SELECT * FROM wecom_messages WHERE claim_id IS NOT NULL AND claim_id <> ''
+         AND (source = ? OR (source = '' AND ? = 'simulated'))`,
+      ).all(this.instance(settings), settings.channel) as Record<string, unknown>[];
       for (const raw of rows) {
         const id = str(raw.id);
         const claimId = str(raw.claim_id);
@@ -361,7 +369,7 @@ export class Wecom implements Channel {
         return { status: "expired" } as const;
       }
       if (now < num(row.next_attempt_at)) return { status: "lost" } as const;
-      if (this.attemptsInWindow(now, settings.limits.quota.windowMs) >= settings.limits.quota.max) {
+      if (this.attemptsInWindow(now, settings) >= settings.limits.quota.max) {
         return { status: "quota" } as const;
       }
       const marked = this.store.db.prepare(
@@ -441,7 +449,7 @@ export class Wecom implements Channel {
     if(this.transport.name==="blocked")return "stopped";
     const settings = this.currentSettings();
     if (!settings || settings.channel === "disabled") return "disabled";
-    if (this.attemptsInWindow(this.auth.time(), settings.limits.quota.windowMs) >= settings.limits.quota.max) {
+    if (this.attemptsInWindow(this.auth.time(), settings) >= settings.limits.quota.max) {
       return "stopped";
     }
     return settings.channel;
@@ -707,6 +715,15 @@ export class Wecom implements Channel {
         addGap(gaps, failure.gap || "COLLECTOR_UNAVAILABLE");
       }
     }
+    // No baseline, candidate or outbox acknowledgement may cross a settings change
+    // during the asynchronous reads. The following scan and enqueue are synchronous.
+    const current = this.currentSettings();
+    if (!current || JSON.stringify(current) !== JSON.stringify(settings)) {
+      addGap(gaps, !current ? "CHANNEL_INVALID" : current.channel === "disabled" ? "CHANNEL_DISABLED" : "SETTINGS_CHANGED");
+      result.ok = false;
+      result.status = this.status();
+      return result;
+    }
     if(collectorState.ctx && !collectorState.ctx.snapshot.gaps.length){
       const collector=collectorState.ctx;
       const destinations=new Map<string,Destination>();
@@ -778,7 +795,7 @@ export class Wecom implements Channel {
     return Number(result.changes) > 0;
   }
 
-  private outboxChange(row: OutboxRow): (Change & { approvedVersion?: number; reviewActionId?:number; actionId?:number }) | null {
+  private outboxChange(row: OutboxRow, settings: Settings): (Change & { approvedVersion?: number; reviewActionId?:number; actionId?:number }) | "foreign" | null {
     const dot = row.id.lastIndexOf(".");
     if (dot <= 0) return null;
     const opId = row.id.slice(0, dot);
@@ -795,9 +812,9 @@ export class Wecom implements Channel {
     }
     if (!parsed || typeof parsed !== "object") return null;
     const op=parsed as {revoked?:boolean;notificationSource?:string};
-    const settings=this.currentSettings();
-    if(op.revoked || !settings || (op.notificationSource!==this.instance(settings) &&
-      (settings.channel==="wecom" || op.notificationSource!==undefined)))return null;
+    if(op.revoked)return null;
+    if(op.notificationSource!==this.instance(settings) &&
+      (settings.channel==="wecom" || op.notificationSource!==undefined))return "foreign";
     const changes = (parsed as { changes?: unknown }).changes;
     const steps = (parsed as { steps?: unknown }).steps;
     if (!Array.isArray(changes) || !Array.isArray(steps)) return null;
@@ -847,7 +864,8 @@ export class Wecom implements Channel {
           let defer = false;
           let createdNow = false;
           if (row.kind === "task.reschedule") {
-            const change = this.outboxChange(row);
+            const change = this.outboxChange(row, settings);
+            if (change === "foreign") return false;
             if (!change) {
               addGap(gaps, "OUTBOX_PARTIAL");
             } else if (change.kind === "task.reschedule" && change.taskId === row.object_id &&
@@ -859,7 +877,7 @@ export class Wecom implements Channel {
               const runtime = runtimes.get(account);
               if (now < expiresAt && now < linkExpiresAt && cfg && runtime) {
                 if (runtime.state === "ready" && runtime.ctx && runtime.sessionId) {
-                  const state: EventState = { kind: "task_rescheduled", deadline: change.deadline };
+                  const state: EventState = { kind: "task_rescheduled", deadline: change.deadline, actionId: change.actionId };
                   const eventRow: EventRow = {
                     event_kind: "task_rescheduled",
                     object_kind: "task",
@@ -904,7 +922,8 @@ export class Wecom implements Channel {
               addGap(gaps, "OUTBOX_PARTIAL");
             }
           } else if (row.kind === "story.handoff") {
-            const change = this.outboxChange(row);
+            const change = this.outboxChange(row, settings);
+            if (change === "foreign") return false;
             if (!change) {
               addGap(gaps, "OUTBOX_PARTIAL");
             } else if (change.kind === "story.handoff" && change.storyId === row.object_id && change.approvedVersion && change.reviewActionId &&
@@ -986,8 +1005,9 @@ export class Wecom implements Channel {
       const expiredResult = this.store.db.prepare(
         `UPDATE wecom_messages SET status = 'expired'
          WHERE status IN ('pending', 'retry') AND claim_id IS NULL
-           AND (expires_at <= ? OR link_expires_at <= ?)`,
-      ).run(now, now);
+           AND (expires_at <= ? OR link_expires_at <= ?)
+           AND (source = ? OR (source = '' AND ? = 'simulated'))`,
+      ).run(now, now, this.instance(settings), settings.channel);
       expired = Number(expiredResult.changes);
       const rows = this.store.db.prepare(
         "SELECT * FROM wecom_messages WHERE status IN ('pending', 'retry') AND claim_id IS NULL",
@@ -1000,7 +1020,7 @@ export class Wecom implements Channel {
         canceled += Number(result.changes);
       };
       for (const row of rows) {
-        if (!this.inSource(row,settings)){cancelRow(row.id);continue;}
+        if (!this.inSource(row,settings)) continue;
         if (row.expires_at <= now || row.link_expires_at <= now) continue;
         // A known loss of recipient authority is final even during a collector outage.
         const cfg = this.subscription(settings, row.account, row.event_kind, row.product_id);
@@ -1112,7 +1132,8 @@ export class Wecom implements Channel {
       }
       if (preSettings.channel === "disabled") break;
       const preCfg = this.subscription(preSettings, row.account, row.event_kind, row.product_id);
-      if (!this.inSource(row,preSettings) || !preCfg || row.external_id !== preCfg.externalId) {
+      if (!this.inSource(row,preSettings)) continue;
+      if (!preCfg || row.external_id !== preCfg.externalId) {
         const canceled = this.store.db.prepare(
           `UPDATE wecom_messages SET status = 'canceled'
            WHERE id = ? AND status IN ('pending', 'retry') AND claim_id IS NULL`,
@@ -1127,7 +1148,7 @@ export class Wecom implements Channel {
         continue;
       }
       if (preCfg.quiet && inQuiet(preCfg.quiet, preNow)) continue;
-      if (this.attemptsInWindow(preNow, preSettings.limits.quota.windowMs) >= preSettings.limits.quota.max) {
+      if (this.attemptsInWindow(preNow, preSettings) >= preSettings.limits.quota.max) {
         addGap(gaps, "QUOTA_STOPPED");
         break;
       }
@@ -1395,10 +1416,14 @@ export class Wecom implements Channel {
         posts++;
         return true;
       };
-      const sealed=JSON.stringify(settings);
+      // Another receiver's revocation must not consume this message. Re-evaluate all
+      // feedback aliases against the live configuration in validateEvent below.
+      const deliverySettings = ({recipients, ...shared}: Settings) =>
+        JSON.stringify([shared, recipients.find(r => r.account === row.account)]);
+      const sealed = deliverySettings(settings);
       const assertCurrent=()=>{
         const actual=this.currentSettings(),now=this.auth.time();
-        if(!actual || actual.channel==="disabled" || JSON.stringify(actual)!==sealed ||
+        if(!actual || actual.channel==="disabled" || deliverySettings(actual)!==sealed ||
            now>=row.link_expires_at || now>=row.expires_at)changed();
         this.auth.assertCurrent(recipientCtx.principal);
         if(freshCollector)this.auth.assertCurrent(freshCollector.principal);
@@ -1464,6 +1489,16 @@ export class Wecom implements Channel {
       }
       const attempt = row.attempts + 1;
       const at = this.auth.time();
+      if (live && !posts) {
+        const latest = this.currentSettings();
+        if (!latest || latest.channel === "disabled") {
+          // No message POST has started. Preserve the original claim's event for
+          // a later tick under its original channel and current authorization.
+          addGap(gaps, latest ? "CHANNEL_DISABLED" : "CHANNEL_INVALID");
+          releaseClaim();
+          break;
+        }
+      }
       if(live && !posts && receiptCode==="quota"){
         releaseClaim();
         if(gaps.includes("QUOTA_STOPPED"))break;

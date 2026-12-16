@@ -224,3 +224,75 @@ test("两次扫描之间改期后改派，不把历史改期按现责任人转�
   assert.ok(r.gaps.includes("MANAGER_SCOPE_CHANGED"));
   edit(23,"2030-03-19");assert.equal((await tick()).accepted,1);
 });
+
+test("采集期间停用或暂时读取不到配置，保留有效改期/移交事件，恢复后只发一次", async t => {
+  for (const channel of ["disabled", "invalid"]) {
+    const {w, settings, tick, sent} = world(t, ["task_rescheduled", "design_handoff"]);
+    await w.reschedule(201, "2030-04-03");
+    await w.handoff(104, 101, "bob");
+    const recheck = w.auth.recheck.bind(w.auth);
+    w.auth.recheck = async (...args) => {
+      await recheck(...args);
+      settings.channel = channel;
+      w.auth.recheck = recheck;
+    };
+    assert.equal((await tick()).sent, 0);
+    assert.equal(w.store.db.prepare("SELECT processed FROM outbox WHERE kind='task.reschedule'").get().processed, 0);
+    assert.equal(w.store.db.prepare("SELECT processed FROM outbox WHERE kind='story.handoff'").get().processed, 0);
+    settings.channel = "simulated";
+    assert.equal((await tick()).accepted, 2);
+    assert.equal((await tick()).sent, 0);
+    assert.deepEqual(sent.map(m => m.event).sort(), ["design_handoff","task_rescheduled"]);
+    assert.equal(w.gateway.calls, 2);
+  }
+});
+
+test("静默期间截止日改回同一天，仅最新本人回执有效，管理者保留三条独立动作", async t => {
+  const {w, settings, tick, sent} = world(t, ["task_rescheduled", "manager_rescheduled"]);
+  await tick();
+  settings.limits.quota.max = 0;
+  await w.reschedule(201, "2030-04-08");
+  await tick();
+  await w.reschedule(201, "2030-04-10");
+  await w.reschedule(201, "2030-04-08");
+  settings.limits.quota.max = 20;
+  await tick(); await tick();
+  assert.equal(sent.filter(m => m.event === "task_rescheduled").length, 1);
+  assert.equal(sent.filter(m => m.event === "manager_rescheduled").length, 3);
+});
+
+test("旧格式改期缺动作编号，不能在改回同一天后恢复旧引用或重复投递", async t => {
+  for (const accepted of [false,true]) {
+    const {w, settings, tick, sent} = world(t, ["task_rescheduled"]);
+    await tick();
+    settings.limits.quota.max = accepted ? 20 : 0;
+    await w.reschedule(201, "2030-04-08"); await tick();
+    const db=w.store.db;
+    const old=db.prepare("SELECT ref FROM wecom_messages WHERE event_kind='task_rescheduled'").get().ref;
+    db.prepare("UPDATE wecom_messages SET source='',event_state=? WHERE ref=?")
+      .run(JSON.stringify({kind:"task_rescheduled",deadline:"2030-04-08"}), old);
+    w.advance(2000);
+    await w.reschedule(201, "2030-04-10");
+    await w.reschedule(201, "2030-04-08");
+    settings.limits.quota.max=20;
+    await tick();
+    assert.equal((await w.call("open_link",{ref:old})).ok,false);
+    assert.equal(sent.length,accepted ? 2 : 1);
+  }
+});
+
+test("任务改期历史的临时缺口禁止出站，消失后原生动作与本人回执均按原编号恢复", async t => {
+  for (const prequeued of [true,false]) {
+    const {w, task, settings, sent, tick} = world(t, ["task_rescheduled","manager_rescheduled"]);
+    await tick();
+    await w.reschedule(201, "2030-04-10");
+    if (prequeued) {settings.limits.quota.max=0; await tick();}
+    settings.limits.quota.max=20;
+    task.gaps.push("TASK_DEADLINE_HISTORY_INCOMPLETE");
+    assert.equal((await tick()).sent,0);
+    task.gaps=[];
+    await tick(); await tick();
+    assert.deepEqual(sent.map(m=>m.event).sort(),["manager_rescheduled","task_rescheduled"]);
+    assert.equal(w.gateway.calls,1);
+  }
+});

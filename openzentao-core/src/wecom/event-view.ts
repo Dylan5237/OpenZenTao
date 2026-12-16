@@ -163,8 +163,9 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
   if(row.object_kind!==(state.kind==="design_handoff"?"story":"task"))return false;
   if(state.kind==="manager_rescheduled"){
     const task=view.task(row.object_id);
-    if(!task || task.productId!==row.product_id || state.scopeProof!==scopeProof(task) || !managerMatches(cfg,task,settings) ||
-      task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))return false;
+    if(!task || task.productId!==row.product_id || state.scopeProof!==scopeProof(task) || !managerMatches(cfg,task,settings))return false;
+    if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))
+      throw new BztError("TASK_DEADLINE_HISTORY_INCOMPLETE","暂时无法核实改期历史",503);
     return !!task.deadlineEvents?.some(e=>e.actionId===state.actionId && e.from===state.previousDeadline && e.to===state.deadline &&
       (state.source==="core" || (e.reason??"未填写（禅道原生修改）")===state.reason));
   }
@@ -173,7 +174,13 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
     if (!task || task.productId !== row.product_id || task.assignedTo !== row.account) return false;
     if (typeof task.status !== "string" || !isTaskUnfinished(task.status)) return false;
     if (typeof task.deadline !== "string" || task.deadline !== state.deadline) return false;
-    return true;
+    if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))
+      throw new BztError("TASK_DEADLINE_HISTORY_INCOMPLETE","暂时无法核实改期历史",503);
+    const last = task.deadlineEvents?.at(-1);
+    // A legacy receipt has no action id. Once new history exists the same date
+    // alone cannot prove it still represents the most recent action.
+    if (state.actionId === undefined) return !last;
+    return last?.actionId === state.actionId && last.actor === row.account && last.to === state.deadline;
   }
   if (state.kind === "design_handoff") {
     const story = view.story(row.object_id);
