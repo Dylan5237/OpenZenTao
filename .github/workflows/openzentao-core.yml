@@ -1,0 +1,51 @@
+name: OpenZenTao Core CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "openzentao-core/**"
+      - ".github/workflows/openzentao-core.yml"
+  push:
+    branches: [feat/openzentao-core-1.0]
+    paths:
+      - "openzentao-core/**"
+      - ".github/workflows/openzentao-core.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["24.11.0", "24.x"]
+    defaults:
+      run:
+        working-directory: openzentao-core
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: 安装锁定依赖
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 构建
+        run: npm run build
+      - name: 契约一致性
+        run: node --test test/contract/parity.test.mjs test/contract/query.test.mjs test/adapters/spec.test.mjs
+      - name: 全量测试与覆盖率
+        run: npm run coverage
+      - name: 双包两次构建逐字节比对
+        run: node ops/package/ci-verify.mjs .local/ci-worker/package
+      - name: 全新目录解包离线安装烟测
+        run: node ops/package/drill.mjs .local/ci-worker/package/first
