@@ -1,0 +1,1650 @@
+{
+  "background": {
+    "mode": "disabled",
+    "rounds": 0,
+    "errors": 0,
+    "upstream": 0
+  },
+  "mode": "isolated OSS 22.6",
+  "node": "v24.11.0",
+  "createdAt": "2026-12-16T14:58:52.109Z",
+  "quick": false,
+  "limit": 200,
+  "cold": {
+    "samples": 5,
+    "healthMs": {
+      "p50": 244.1,
+      "p95": 246.5,
+      "max": 246.5
+    },
+    "firstPageMs": {
+      "p50": 702.6,
+      "p95": 728.6,
+      "max": 728.6
+    },
+    "raw": [
+      {
+        "healthMs": 244.1,
+        "first": 720.6
+      },
+      {
+        "healthMs": 240.4,
+        "first": 728.6
+      },
+      {
+        "healthMs": 246.5,
+        "first": 631
+      },
+      {
+        "healthMs": 242.3,
+        "first": 702.6
+      },
+      {
+        "healthMs": 245.9,
+        "first": 664.8
+      }
+    ]
+  },
+  "runs": [
+    {
+      "name": "query_stories",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1207,
+      "pages": 7,
+      "firstMs": {
+        "p50": 428.6,
+        "p95": 612.8,
+        "max": 708.6
+      },
+      "fullMs": {
+        "p50": 1260.2,
+        "p95": 1766,
+        "max": 1776.9
+      },
+      "gaps": [
+        "ASSIGNED_TO_UNKNOWN",
+        "REVIEW_UNVERIFIED",
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 124,
+      "upstream": {
+        "p50": 8,
+        "p95": 8,
+        "max": 8
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 612.8,
+          "fullMs": 1766,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 359.4,
+          "fullMs": 1169.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 452.5,
+          "fullMs": 1263.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 518.9,
+          "fullMs": 1466.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 355.1,
+          "fullMs": 1156.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 358,
+          "fullMs": 1103.4,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 708.6,
+          "fullMs": 1674.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 352.6,
+          "fullMs": 1260.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 405,
+          "fullMs": 1329.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 578.1,
+          "fullMs": 1560.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 402.4,
+          "fullMs": 1256.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 428.6,
+          "fullMs": 1776.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 471.9,
+          "fullMs": 1256.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 355.1,
+          "fullMs": 1124.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 443.3,
+          "fullMs": 1577.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 372,
+          "fullMs": 1185.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 438.8,
+          "fullMs": 1253.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 466.6,
+          "fullMs": 1610.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 456.7,
+          "fullMs": 1240.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 420.5,
+          "fullMs": 1349.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        }
+      ]
+    },
+    {
+      "name": "query_tasks",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 2406,
+      "pages": 13,
+      "firstMs": {
+        "p50": 390.7,
+        "p95": 512.9,
+        "max": 575
+      },
+      "fullMs": {
+        "p50": 2329.8,
+        "p95": 2632.5,
+        "max": 2843.5
+      },
+      "gaps": [
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 120,
+      "upstream": {
+        "p50": 14,
+        "p95": 14,
+        "max": 14
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 495.9,
+          "fullMs": 2485,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 357,
+          "fullMs": 1897.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 505.9,
+          "fullMs": 2632.5,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 365.7,
+          "fullMs": 2216.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 381.8,
+          "fullMs": 2206,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 396.4,
+          "fullMs": 2391.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 362.6,
+          "fullMs": 2350.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 390.7,
+          "fullMs": 2046.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 354.5,
+          "fullMs": 2375.3,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 512.9,
+          "fullMs": 2843.5,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 454.7,
+          "fullMs": 2167.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 366.2,
+          "fullMs": 2501.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 478.8,
+          "fullMs": 2255.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 373,
+          "fullMs": 2286.8,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 575,
+          "fullMs": 2329.8,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 343.7,
+          "fullMs": 2488.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 452.6,
+          "fullMs": 2009.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 512.3,
+          "fullMs": 2449.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 357.7,
+          "fullMs": 2112.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 433.5,
+          "fullMs": 2554.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        }
+      ]
+    },
+    {
+      "name": "my_work",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1805,
+      "pages": 10,
+      "firstMs": {
+        "p50": 412.9,
+        "p95": 572.3,
+        "max": 607
+      },
+      "fullMs": {
+        "p50": 1821.4,
+        "p95": 2142.6,
+        "max": 2184.4
+      },
+      "gaps": [
+        "REVIEW_UNVERIFIED",
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 121,
+      "upstream": {
+        "p50": 11,
+        "p95": 11,
+        "max": 11
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 366.8,
+          "fullMs": 1613.4,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 504.6,
+          "fullMs": 2184.4,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 572.3,
+          "fullMs": 2043.2,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 522.9,
+          "fullMs": 1820.1,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 387.3,
+          "fullMs": 1766.9,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 534.9,
+          "fullMs": 1944.1,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 366.1,
+          "fullMs": 1536.8,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 446.5,
+          "fullMs": 2142.6,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 372.4,
+          "fullMs": 1563.4,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 402.2,
+          "fullMs": 1917,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 468,
+          "fullMs": 1716.9,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 370.1,
+          "fullMs": 1887.3,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 512.7,
+          "fullMs": 1808.8,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 423.9,
+          "fullMs": 1894.9,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 412.9,
+          "fullMs": 1786.7,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 378.3,
+          "fullMs": 1821.4,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 607,
+          "fullMs": 1962,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 371.9,
+          "fullMs": 1530,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 398.4,
+          "fullMs": 2139.2,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        },
+        {
+          "rows": 1805,
+          "pages": 10,
+          "firstMs": 458.5,
+          "fullMs": 1938.3,
+          "gaps": [
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 121,
+          "callsPerRequest": 11
+        }
+      ]
+    },
+    {
+      "name": "query_plans",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1,
+      "pages": 1,
+      "firstMs": {
+        "p50": 388.1,
+        "p95": 565.6,
+        "max": 598.3
+      },
+      "fullMs": {
+        "p50": 388.1,
+        "p95": 565.6,
+        "max": 598.3
+      },
+      "gaps": [
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 1,
+      "upstream": {
+        "p50": 2,
+        "p95": 2,
+        "max": 2
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 380.3,
+          "fullMs": 380.4,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 515.1,
+          "fullMs": 515.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 503.9,
+          "fullMs": 504.4,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 399.4,
+          "fullMs": 399.4,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 373.5,
+          "fullMs": 373.5,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 345.7,
+          "fullMs": 345.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 388.1,
+          "fullMs": 388.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 352.5,
+          "fullMs": 352.5,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 385,
+          "fullMs": 385,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 375.2,
+          "fullMs": 375.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 385.1,
+          "fullMs": 385.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 562.1,
+          "fullMs": 562.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 467.2,
+          "fullMs": 467.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 540,
+          "fullMs": 540.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 565.6,
+          "fullMs": 565.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 443.6,
+          "fullMs": 443.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 380.1,
+          "fullMs": 380.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 383.5,
+          "fullMs": 383.5,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 417,
+          "fullMs": 417,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        },
+        {
+          "rows": 1,
+          "pages": 1,
+          "firstMs": 598.3,
+          "fullMs": 598.3,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 1,
+          "callsPerRequest": 2
+        }
+      ]
+    },
+    {
+      "name": "query_tasks",
+      "samples": 20,
+      "concurrency": 2,
+      "rows": 2406,
+      "pages": 13,
+      "firstMs": {
+        "p50": 459.7,
+        "p95": 556.5,
+        "max": 584.3
+      },
+      "fullMs": {
+        "p50": 2166.7,
+        "p95": 2526.4,
+        "max": 2530.6
+      },
+      "gaps": [
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 120,
+      "upstream": {
+        "p50": 14,
+        "p95": 14,
+        "max": 14
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 556.5,
+          "fullMs": 2295.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 584.3,
+          "fullMs": 2294.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 375.8,
+          "fullMs": 2166.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 361.9,
+          "fullMs": 2166.7,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 432.7,
+          "fullMs": 1949.8,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 431.8,
+          "fullMs": 1949.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 477.8,
+          "fullMs": 2254.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 459.7,
+          "fullMs": 2254.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 424.2,
+          "fullMs": 1961.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 438.3,
+          "fullMs": 1961.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 423,
+          "fullMs": 2216.1,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 421.3,
+          "fullMs": 2216,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 483.5,
+          "fullMs": 2530.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 482.7,
+          "fullMs": 2526.4,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 492.6,
+          "fullMs": 2234.6,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 491.4,
+          "fullMs": 2234.4,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 464.7,
+          "fullMs": 2082.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 463.8,
+          "fullMs": 2081.8,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 499.8,
+          "fullMs": 2144.2,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        },
+        {
+          "rows": 2406,
+          "pages": 13,
+          "firstMs": 459,
+          "fullMs": 2143.9,
+          "gaps": [
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 120,
+          "callsPerRequest": 14
+        }
+      ]
+    },
+    {
+      "name": "skill_my_open_stories",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1207,
+      "pages": 7,
+      "firstMs": {
+        "p50": 1342.8,
+        "p95": 1649.8,
+        "max": 1676.7
+      },
+      "fullMs": {
+        "p50": 1342.8,
+        "p95": 1649.8,
+        "max": 1676.7
+      },
+      "gaps": [
+        "ASSIGNED_TO_UNKNOWN",
+        "REVIEW_UNVERIFIED",
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 124,
+      "upstream": {
+        "p50": 8,
+        "p95": 8,
+        "max": 8
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1676.7,
+          "fullMs": 1676.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1649.8,
+          "fullMs": 1649.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1178.4,
+          "fullMs": 1178.4,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1341.1,
+          "fullMs": 1341.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1506.8,
+          "fullMs": 1506.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1379.5,
+          "fullMs": 1379.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1342.8,
+          "fullMs": 1342.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1298.6,
+          "fullMs": 1298.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1141.1,
+          "fullMs": 1141.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1559.6,
+          "fullMs": 1559.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1604.7,
+          "fullMs": 1604.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1195.6,
+          "fullMs": 1195.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1508.1,
+          "fullMs": 1508.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1321.3,
+          "fullMs": 1321.3,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1078.2,
+          "fullMs": 1078.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1429.5,
+          "fullMs": 1429.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1256.1,
+          "fullMs": 1256.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1166.5,
+          "fullMs": 1166.5,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1541.8,
+          "fullMs": 1541.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1377.7,
+          "fullMs": 1377.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "callsPerRequest": 8
+        }
+      ]
+    }
+  ],
+  "complete": true
+}

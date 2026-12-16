@@ -1,0 +1,75 @@
+{
+  "head": "76d53750f985d5961b38d2692bc3fa034ff28290",
+  "source": "GitHub Actions / OpenZenTao Core CI, job logs on this head from push or PR",
+  "coverageColumns": [
+    "line",
+    "branch",
+    "function"
+  ],
+  "jobs": [
+    {
+      "name": "Core (ubuntu-latest, Node 24.11.0)",
+      "status": "success",
+      "url": "https://github.com/Dylan5237/OpenZenTao/actions/runs/49824366376/job/153515175905",
+      "tests": 395,
+      "passed": 395,
+      "failed": 0,
+      "skipped": 0,
+      "coverage": [
+        91.82,
+        89.32,
+        95.81
+      ],
+      "access": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "core": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e"
+    },
+    {
+      "name": "Core (ubuntu-latest, Node 24.x)",
+      "status": "success",
+      "url": "https://github.com/Dylan5237/OpenZenTao/actions/runs/49824366376/job/153515176522",
+      "tests": 395,
+      "passed": 395,
+      "failed": 0,
+      "skipped": 0,
+      "coverage": [
+        91.82,
+        89.34,
+        95.81
+      ],
+      "access": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "core": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e"
+    },
+    {
+      "name": "Core (windows-latest, Node 24.11.0)",
+      "status": "success",
+      "url": "https://github.com/Dylan5237/OpenZenTao/actions/runs/49824366376/job/153515176675",
+      "tests": 395,
+      "passed": 395,
+      "failed": 0,
+      "skipped": 0,
+      "coverage": [
+        91.82,
+        89.32,
+        95.81
+      ],
+      "access": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "core": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e"
+    },
+    {
+      "name": "Core (windows-latest, Node 24.x)",
+      "status": "success",
+      "url": "https://github.com/Dylan5237/OpenZenTao/actions/runs/49824366376/job/153515176624",
+      "tests": 395,
+      "passed": 395,
+      "failed": 0,
+      "skipped": 0,
+      "coverage": [
+        91.82,
+        89.32,
+        95.81
+      ],
+      "access": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "core": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e"
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "head": "76d53750f985d5961b38d2692bc3fa034ff28290",
+  "core": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e",
+  "access": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+  "source": "Separate agent, only the unpacked access kit, a synthetic account and the independent consumer. No signing key, no human visual assessment.",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v24.11.0",
+  "desktop": {
+    "ok": true,
+    "products": [
+      {
+        "productOrdinal": 1,
+        "pages": 1,
+        "rows": 2,
+        "rowsWithGaps": 1,
+        "completeness": "partial",
+        "ms": 196
+      },
+      {
+        "productOrdinal": 2,
+        "pages": 1,
+        "rows": 1,
+        "rowsWithGaps": 0,
+        "completeness": "complete",
+        "ms": 167
+      }
+    ],
+    "catalogMs": 306,
+    "desktopColumns": 7,
+    "elapsedMs": 671
+  },
+  "checks": {
+    "directory": {
+      "protocol": "2025-11-25",
+      "toolCount": 18,
+      "schemasMatchPackage": true
+    },
+    "identity": {
+      "currentlyValid": true,
+      "mode": "synthetic",
+      "version": "1.0.0",
+      "products": 2
+    },
+    "pm": {
+      "productReports": [
+        {
+          "ordinal": 1,
+          "rows": 2,
+          "pagesAtLimitOne": 2,
+          "completeness": "partial",
+          "rowsWithGaps": 1
+        },
+        {
+          "ordinal": 2,
+          "rows": 1,
+          "pagesAtLimitOne": 1,
+          "completeness": "complete",
+          "rowsWithGaps": 0
+        }
+      ],
+      "emptyQuery": true,
+      "transports": [
+        "HTTP",
+        "CLI",
+        "stdio MCP"
+      ],
+      "independentOperationIdsIgnoredInComparison": true,
+      "customSkillMatchesRows": true
+    },
+    "validPreview": {
+      "httpStatus": 200,
+      "errorCode": null,
+      "status": "preview",
+      "duplicateMatches": 1,
+      "warnings": 3,
+      "samePreviewThroughThreeTransports": true
+    },
+    "deniedPreview": {
+      "httpStatus": 422,
+      "errorCode": "UNSUPPORTED",
+      "change": "task.finish"
+    },
+    "previewBoundary": {
+      "confirmationRequests": 0,
+      "businessWriteRequests": 0,
+      "sampledStoryReadMatchesBefore": true
+    },
+    "live": {
+      "ok": true
+    },
+    "outage": {
+      "jsonRpcError": -32000,
+      "detailCode": "OPENAPI_FETCH_FAILED",
+      "returnedTools": false,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/v1/openapi.json"
+        }
+      ],
+      "usedOnlyLoopback": true
+    },
+    "directoryOutage": {
+      "ok": true
+    }
+  }
+}

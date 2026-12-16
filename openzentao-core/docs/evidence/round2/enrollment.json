@@ -1,0 +1,10 @@
+{
+  "runtime": "ZenTao OSS 22.6",
+  "source": "isolated",
+  "results": [
+    "native identity mismatch and inaccessible product rejected",
+    "read-only grant allowed stories, refused tasks and writes",
+    "rotation invalidated the first token and page continuation",
+    "live revocation isolated to the selected personal identity"
+  ]
+}

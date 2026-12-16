@@ -1,0 +1,155 @@
+{
+  "runtime": "ZenTao OSS 22.6",
+  "source": "isolated",
+  "channel": "simulated",
+  "sample": "bf705168-1",
+  "actions": [
+    {
+      "steps": [
+        {
+          "kind": "task.create",
+          "status": "confirmed",
+          "id": 3
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "task.reschedule",
+          "status": "confirmed",
+          "id": 3,
+          "actionId": 40,
+          "commentStatus": "accepted"
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "task.create",
+          "status": "confirmed",
+          "id": 4
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "task.create",
+          "status": "confirmed",
+          "id": 5
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "task.create",
+          "status": "confirmed",
+          "id": 6
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "task.relink",
+          "status": "confirmed",
+          "id": 6
+        },
+        {
+          "kind": "task.assign",
+          "status": "confirmed",
+          "id": 5
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "story.create",
+          "status": "confirmed",
+          "id": 9
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "story.edit",
+          "status": "confirmed",
+          "id": 9
+        }
+      ],
+      "status": "confirmed"
+    },
+    {
+      "steps": [
+        {
+          "kind": "story.assign",
+          "status": "confirmed",
+          "id": 9
+        }
+      ],
+      "status": "confirmed"
+    }
+  ],
+  "checks": [
+    "account and native product ACL differences",
+    "personal query HTTP CLI MCP parity and domain lists",
+    "unlinked, user requirement, design, closed, wrong actor, forged confirmation and revoked request refused",
+    "same-session cached continuation refused after data change with exactly one live check",
+    "live scope and snapshot agree, native task creation invalidates earlier object digest",
+    "native deadline and separate actor comment action linked by exact deadline action ID",
+    "native create, repeated click, readback, reschedule and cross-client receipt",
+    "native child, template, batch relink and assignment",
+    "native partial batch preserves assignment, refuses old owner reschedule and does not repeat",
+    "personal native story draft, change and assign; finished design task with title hint cannot authorize handoff",
+    "resolved bug and verified release drill-down vs missing publication evidence",
+    "simulated due, self receipt, manager route, historical bug exclusion, no unverified handoff, reopen, replay and revocation"
+  ],
+  "cachedContinuation": {
+    "reads": 0,
+    "checks": 1,
+    "code": "RESULT_CHANGED",
+    "returnedRows": 0
+  },
+  "partial": {
+    "steps": [
+      {
+        "kind": "task.assign",
+        "status": "confirmed",
+        "id": 6
+      },
+      {
+        "kind": "task.reschedule",
+        "status": "not_executed",
+        "code": "NOT_TASK_OWNER"
+      }
+    ],
+    "status": "partial",
+    "dispatches": 1,
+    "replayedWithoutWrite": true
+  },
+  "channelEvidence": {
+    "events": [
+      "manager_rescheduled",
+      "task_due",
+      "task_rescheduled"
+    ],
+    "card": "offline-textcard",
+    "accepted": 3,
+    "replayed": 0,
+    "delivered": "unverified"
+  },
+  "audit": 142,
+  "ok": true
+}

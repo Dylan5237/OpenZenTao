@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "result": "passed",
+  "candidate": {
+    "verified": true,
+    "archiveNames": [
+      "openzentao-access-1.0.0.tar.gz",
+      "openzentao-core-1.0.0.tar.gz"
+    ],
+    "archiveSha256": {
+      "openzentao-access-1.0.0.tar.gz": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "openzentao-core-1.0.0.tar.gz": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e"
+    }
+  },
+  "extraction": {
+    "offlineVerified": true,
+    "coreFiles": 274,
+    "accessFiles": 26,
+    "reinstallMatchesCandidate": true
+  },
+  "startup": {
+    "loopbackOnly": true,
+    "mode": "synthetic",
+    "channel": "simulated"
+  },
+  "healthz": {
+    "ok": true,
+    "status": "ok",
+    "version": "1.0.0"
+  },
+  "accessKit": {
+    "mcpCatalogMatches": true,
+    "cliMcpQueryMatch": true,
+    "skillPages": 2,
+    "unknownOwnerPreserved": true
+  },
+  "cli": {
+    "whoami": true,
+    "queryProducts": true
+  },
+  "client": {
+    "whoami": true,
+    "queryProducts": true
+  },
+  "preview": {
+    "digestVerified": true,
+    "signed": true,
+    "status": "confirmed",
+    "confirmed": true
+  },
+  "task": {
+    "id": 204,
+    "storyId": 101,
+    "executionId": 11,
+    "deadline": "2030-03-15",
+    "detailDigest": "d131bf45381ac5a1235a482740bab520f35094363eb3a4118ade1980ab3bf4d0",
+    "detailVerified": true
+  },
+  "operation": {
+    "status": "confirmed",
+    "digest": "ea9804d41547c647a6cb207b5b89b6e4b98b7a384e88a2e79d7240e717e963b7",
+    "steps": [
+      {
+        "kind": "task.create",
+        "status": "confirmed",
+        "id": 204
+      }
+    ],
+    "opIdOmitted": true
+  },
+  "idempotency": {
+    "duplicateConfirmStatus": "confirmed",
+    "duplicateConfirmNoWrite": true,
+    "taskTotalStable": true,
+    "getDetailConsistent": true
+  },
+  "backup": {
+    "verified": true,
+    "appDigest": "925540be3d99497d705b41f9787fcf754105df5bbbe323fd35217713c8120f85",
+    "appFiles": 274,
+    "appBytes": 2175072,
+    "stateDigest": "cb903be78bd12d1fd8113f1b9d01aa2ef26711931e970fc3da16c3c94d7a775f",
+    "stateFiles": 8,
+    "stateBytes": 138361
+  },
+  "upgrade": {
+    "reinstalled": true,
+    "stateReused": true,
+    "operationUnchanged": true,
+    "channelSimulated": true,
+    "gracefulExit": true
+  },
+  "tamper": {
+    "archiveTamperedRejected": true
+  },
+  "restore": {
+    "restoredToAnotherDirectory": true,
+    "snapshotVerified": true,
+    "taskVerified": true,
+    "operationUnchanged": true,
+    "channelSimulated": true,
+    "gracefulExit": true
+  }
+}
