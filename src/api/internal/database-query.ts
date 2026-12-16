@@ -162,12 +162,20 @@ class Query {
     if (
       answer.part !== part ||
       answer.account !== this.account ||
-      (this.viewer !== undefined && this.viewer !== answer.viewer) ||
-      (this.revision !== undefined && this.revision !== answer.revision)
+      (this.viewer !== undefined && this.viewer !== answer.viewer)
     ) {
       this.failure = new BztError(
         "PERMISSION_DENIED",
         "查询期间禅道身份或授权范围发生变化，请刷新。",
+      );
+      throw this.failure;
+    }
+    if (this.revision !== undefined && this.revision !== answer.revision) {
+      // 相同身份下新增一个可见 Bug 也会改变指纹。拒绝本批所有数据，不能据此断定员工被撤权。
+      this.failure = new BztError(
+        "PERMISSION_DENIED",
+        "读取期间禅道数据或权限发生变化，本次结果已丢弃，请重新读取。",
+        { conflict: true, reasonCode: "read_snapshot_changed" },
       );
       throw this.failure;
     }
