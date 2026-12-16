@@ -55,7 +55,7 @@ node dist/main.js notify-status --state ../ozt-state
 - UTC+8 周一至周五为工作日，用 `holidays`、`workdays` 传不重叠的 ISO 日期数组指定节假日和补班。默认 `workdaysOnly=true`、`digestAt="09:00"`、`sendEmpty=false`、`soonWorkdays=3`。跨产品按人汇总已逾期、今日到期、临期。旧 `limits.dueWithinDays` 仅为读取首轮配置保留，不再决定阈值。
 - 默认 `alertToday`、`alertOverdue`、`alertAssigned` 开启，`alertSoon`、`repeatOverdue`、`includeParents` 关闭。相应事件还要有单独订阅。持续逾期默认仅纳入汇总，同日已受理汇总覆盖的相同风险不再单发。单人、并行及串行按在办责任叶子计算。父任务可按范围开启提醒，不能据此获得改期权。
 - 静默默认 20:00（含）至次日 08:30（不含）。个人 `quiet` 覆盖策略静默，策略可置 `quiet:null`。静默结束后复核事件与授权。新订阅不等于授权，接收身份不依赖个人保持工作台登录。
-- `task_rescheduled` 是本人经 Core 确认的改期回执，管理者为 `manager_rescheduled`，同一动作同一收件人只发一次。原生直接改期读取 action 和 deadline history，提前、延期均通知管理者，不生成 Core 本人操作回执。无同动作可核实备注显示「未填写（禅道原生修改）」。只修改日期而不记原生历史的路径无法可靠补采，缺口不编造。单任务超过 100 条历史或变更链断裂时保守停发并提示核对。
+- `task_rescheduled` 是本人经 Core 确认的改期回执，管理者为 `manager_rescheduled`，同一动作同一收件人只发一次。经 Core 改期的本人同时命中管理范围并订阅两类事件时，优先保留 `task_rescheduled`。本人仅订阅管理提醒时按管理范围处理。原生直接改期读取 action 和 deadline history，提前、延期均通知管理者，不生成 Core 本人操作回执。无同动作可核实备注显示「未填写（禅道原生修改）」。只修改日期而不记原生历史的路径无法可靠补采，缺口不编造。单任务超过 100 条历史或变更链断裂时保守停发并提示核对。
 - 新增 Bug 用原生 `feedbackBy`，按英文逗号分隔逐人精确匹配。管理员先核验人员、别名、外部标识和产品，再以 `feedback.verifiedAliases` 及授权到期毫秒 `validUntil` 登记。重名、缺失、疑似截断等不猜测；不从标题、录入人、负责人或解决人推导。无禅道账号者可单列独立身份及 `minimalOnly:true`，只允许本人反馈、显式产品、最小文本，无详情链接或原生会话。
 - `bug_accepted` 只表示新增问题受理。已解决、修复构建、正式发布、渠道受理、本人实收和验收分开记录。模拟 `bug_release_check` 需可见的修复构建和同产品同项目的有效正式发布。真实发布反馈停发。设计移交仅合成演练，原生写入拒绝。
 

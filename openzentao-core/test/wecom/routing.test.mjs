@@ -100,6 +100,19 @@ test("首次采集前已签名改期仍需通知，本人同时命中管理范�
   assert.equal((await tick()).accepted,2);
   assert.equal((await list("bob")).find(r=>r.deadline==="2030-03-02").direction,"earlier");
 });
+test("改期本人只订阅管理提醒时仍按管理范围命中，重叠范围只产生一条管理提醒",async t=>{
+  const {w,a,tick,sent,list}=world(t,["manager_rescheduled"]);
+  a.manages=[{kind:"product",productId:1},{kind:"people",accounts:["alice"]}];
+  await tick();
+  await w.reschedule(201,"2030-03-12");
+  await tick();
+  assert.deepEqual(sent.filter(m=>m.account==="alice").map(m=>m.event),["manager_rescheduled"]);
+  const rows=await list("alice");
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].direction,"later");
+  assert.equal(rows[0].reason,"合成排期依赖");
+  assert.equal((await tick()).sent,0);
+});
 test("同一轮原生提前与延期，重叠范围去重、全命中、缺原因不臆测、后续改派不改投",async t=>{
   const {w,a,b,tick,edit,list,task}=world(t,["manager_rescheduled"]);
   a.manages=[{kind:"people",accounts:["alice"]},{kind:"execution",executionId:11}];
