@@ -30,7 +30,7 @@ description: 通过 OpenZenTao Core 1.0 公开 HTTP API、CLI 或 stdio MCP 2025
 3. **错误语义**：
    - `UNAUTHORIZED`（401）：个人令牌无效或缺失；
    - `FORBIDDEN`（403）：无权访问该产品或操作；
-   - `NOT_VISIBLE`（404）：对象不存在或对当前账号不可见（不泄露存在性）；
+   - `403 NOT_VISIBLE` 统一表示对象不存在或当前账号不可见。不要据此推断对象是否存在。
    - `RESULT_CHANGED`（409）：翻页期间列表快照变化，须丢弃本轮数据从第 1 页重查；
    - 失败响应必须展示 `error.code`、`error.message` 和 `opId`，严禁把错误状态伪装为无数据。
 
@@ -54,5 +54,5 @@ description: 通过 OpenZenTao Core 1.0 公开 HTTP API、CLI 或 stdio MCP 2025
 ## 6. 企微个人通知与 `#ref=` 链接跳转
 
 - 个人消息查询：`list_notifications({ page, limit })`，获取通知条目（`ref`、`kind`、`objectId`、`event`、`status`、`productId`、`title`、`body`、`expiresAt`、`linkExpiresAt`、`receipt`）；模拟渠道的受理回执不代表真实送达。
-- 链接打开：`open_link({ ref })`，由服务端以打开人当前个人令牌重新鉴权后直接返回详情 `detail`（无权对象返回 `NOT_VISIBLE`）。
+- 链接打开：`open_link({ ref })`，服务端重新核验打开人权限，成功时 `data` 直接包含当前对象详情，可从 `data.id` 读取编号。无权时返回 `403 NOT_VISIBLE`，不返回详情。
 - 浏览器工作台接收 `#ref=<不透明ref>` 时，必须立即将 `ref` 转存浏览器内存并清除 URL hash，仅在用户以本人个人令牌授权后再调用 `open_link`；禁止加载外链，禁止任何群发、广播或未授权批量投递。

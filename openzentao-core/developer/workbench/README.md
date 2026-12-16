@@ -18,4 +18,4 @@ node developer/workbench/server.mjs --port 4173
 
 1. 在工作台输入服务地址（例如 `http://127.0.0.1:7819`）并存入本人业务令牌（授权后自动核验 `whoami`），点击“检查健康与能力”，确认仅展示只读工具、写入工具已被屏蔽。
 2. 在左栏“本人提出且未关闭的需求”点击“拉取产品”或输入 `productId`，点击“查询第 1 批”与“加载下一批”，核对 `pageStamp` 锁定、`stage` / `assignedTo` 为 `null` 时显示“待核实”、`STAGE_UNKNOWN` / `ASSIGNED_TO_UNKNOWN` 缺口与错误状态（含 `error.code`、`error.message`、`opId`），以及 `RESULT_CHANGED` 时丢弃旧数据重查。
-3. 在右栏“企微个人通知与 `#ref` 鉴权跳转”点击“拉取个人通知”，点击条目“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取详情，更换无权限账号令牌后返回 `404 NOT_VISIBLE`。
+3. 在右栏“企微个人通知与 `#ref` 鉴权跳转”点击“拉取个人通知”，点击条目“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取当前详情。成功时从 `data.id` 核对编号，换用无权限账号时返回 `403 NOT_VISIBLE`，不展示上一个账号的内容。

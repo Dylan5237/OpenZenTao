@@ -334,7 +334,7 @@ export function createFakeBackend() {
           body: makeEnvelope(true, opId, {
             completeness: "complete",
             gaps: [],
-            data: { ref, kind: "story", item: SYNTHETIC_STORIES[0] },
+            data: { ...SYNTHETIC_STORIES[0], kind: "story" },
           }),
         };
       }
@@ -344,12 +344,12 @@ export function createFakeBackend() {
           body: makeEnvelope(true, opId, {
             completeness: "complete",
             gaps: [],
-            data: { ref, kind: "story", item: SYNTHETIC_STORIES[6] },
+            data: { ...SYNTHETIC_STORIES[6], kind: "story" },
           }),
         };
       }
       return {
-        status: 404,
+        status: 403,
         body: makeEnvelope(false, opId, {
           completeness: "partial",
           gaps: ["NOT_VISIBLE"],

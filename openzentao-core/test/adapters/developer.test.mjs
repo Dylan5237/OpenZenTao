@@ -254,7 +254,7 @@ test("最小验收工作台支持凭据仅内存、CSRF 保护、query_stories �
     body: JSON.stringify({ baseUrl: apiServer.url, name: "open_link", input: { ref: firstRef } }),
   });
   assert.equal(openAlice.status, 200);
-  assert.equal((await openAlice.json()).data.item.id, 101);
+  assert.equal((await openAlice.json()).data.id, 101);
 
   const openBob = await fetch(`${wb.url}/workbench/invoke`, {
     method: "POST",
@@ -265,7 +265,7 @@ test("最小验收工作台支持凭据仅内存、CSRF 保护、query_stories �
     },
     body: JSON.stringify({ baseUrl: apiServer.url, name: "open_link", input: { ref: firstRef } }),
   });
-  assert.equal(openBob.status, 404);
+  assert.equal(openBob.status, 403);
   assert.equal((await openBob.json()).error?.code, "NOT_VISIBLE");
 
   const badUrlWb = await fetch(`${wb.url}/workbench/invoke`, {
@@ -307,6 +307,8 @@ test("developer 交付文档完整且符合安全约束与最新契约", () => {
     combined.push(content);
   }
   const allDocs = combined.join("\n");
+  assert.doesNotMatch(allDocs,/404.{0,8}NOT_VISIBLE|NOT_VISIBLE.{0,8}404/u);
+  for(const i of [1,3])assert.match(combined[i],/403 NOT_VISIBLE/u);
   for (const term of [
     "pageStamp",
     "RESULT_CHANGED",
@@ -1004,7 +1006,7 @@ test("工作台控制器端到端：分批 pageStamp、RESULT_CHANGED 丢弃重�
         };
       }
       return {
-        status: 404,
+        status: 403,
         body: {
           ok: false,
           opId: `op_open_denied_${actor}`,
@@ -1058,7 +1060,7 @@ test("工作台控制器端到端：分批 pageStamp、RESULT_CHANGED 丢弃重�
   assert.equal(extractRefFromHash("#ref=https://evil.example/x").valid, false);
   assert.equal(isValidOpaqueRef(MOCK_REF_ALICE), true);
 
-  // 3) 重新捕获有效 #ref，先用 Bob 凭据授权 -> 自动调用 open_link 返回 404 NOT_VISIBLE
+  // 3) 重新捕获有效 #ref，先用 Bob 凭据授权 -> 自动调用 open_link 返回 403 NOT_VISIBLE
   currentHash = `#ref=${MOCK_REF_ALICE}`;
   await controller.captureHashRef();
   assert.equal(controller.getState().pendingLink.status, "awaiting_auth");
@@ -1067,7 +1069,7 @@ test("工作台控制器端到端：分批 pageStamp、RESULT_CHANGED 丢弃重�
   st = controller.getState();
   assert.equal(st.auth.account, "bob");
   assert.equal(st.openLink.status, "error");
-  assert.equal(st.openLink.httpStatus, 404);
+  assert.equal(st.openLink.httpStatus, 403);
   assert.equal(st.openLink.error?.code, "NOT_VISIBLE");
   assert.equal(st.openLink.error?.opId, "op_open_denied_bob");
   assert.equal(st.pendingLink.hasPendingRef, false);
