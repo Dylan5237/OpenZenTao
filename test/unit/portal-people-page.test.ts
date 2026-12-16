@@ -460,6 +460,37 @@ describe("M2 统一人员与授权页面", () => {
     );
   });
 
+  it.each([
+    ["notify-bugs", true, "state-directory"],
+    ["notify-records", true, "state-directory"],
+    ["notify-scopes", true, "state-catalog"],
+    ["notify-bugs", false, "state-catalog"],
+  ] as const)(
+    "CR-026 %s 目录能力 %s 正确选择 %s，权限拒绝不重试",
+    async (page, stateDirectory, route) => {
+      installDomStub();
+      const container = new DomNodeStub("div");
+      const request = vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error("管理权限已撤销。"), { status: 403 }),
+        );
+      await renderNotificationAdminPage(
+        container,
+        {
+          current: () => true,
+          canManageNotifications: true,
+          stateCatalog: true,
+          stateDirectory,
+          request,
+        },
+        page,
+      );
+      expect(request.mock.calls).toEqual([[route]]);
+      expect(container.textContent).toContain("管理权限已撤销。");
+    },
+  );
+
   it("CR-025 通知管理员在同一批读取状态和完整目录，拒绝后不重试旧接口", async () => {
     installDomStub();
     const container = new DomNodeStub("div");

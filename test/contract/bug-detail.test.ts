@@ -95,3 +95,44 @@ it("详情缺省字段使用稳定空值", async () => {
     deleted: false,
   });
 });
+
+it("详情构建 ID 兼容数字与数字字符串，只认正整数", async () => {
+  for (const id of [3001, "3001"]) {
+    const { client } = mockReadFixture("bug-detail", {
+      path: bugPath,
+      transform: (body) => ({
+        ...z.looseObject({}).parse(body),
+        resolvedBuild: { id, title: "版本标签" },
+      }),
+    });
+    await expect(getBugDetail(client, 7001)).resolves.toMatchObject({
+      resolvedBuildId: 3001,
+      resolvedBuildTitle: "版本标签",
+    });
+  }
+  for (const id of ["build-alpha", "03001", 0, -1, 1.5]) {
+    const { client } = mockReadFixture("bug-detail", {
+      path: bugPath,
+      transform: (body) => ({
+        ...z.looseObject({}).parse(body),
+        resolvedBuild: { id, title: "构建名称不能当编号" },
+      }),
+    });
+    await expect(getBugDetail(client, 7001)).resolves.toMatchObject({
+      resolvedBuildId: null,
+    });
+  }
+});
+
+it("详情直接给出正数字构建时也投影为构建 ID", async () => {
+  const { client } = mockReadFixture("bug-detail", {
+    path: bugPath,
+    transform: (body) => ({
+      ...z.looseObject({}).parse(body),
+      resolvedBuild: 3001,
+    }),
+  });
+  await expect(getBugDetail(client, 7001)).resolves.toMatchObject({
+    resolvedBuildId: 3001,
+  });
+});

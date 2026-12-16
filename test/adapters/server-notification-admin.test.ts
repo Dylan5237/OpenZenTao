@@ -71,9 +71,14 @@ it("每条管理员路由要求会话、同源 JSON、CSRF 和当前实例管理
   for (const path of notificationAdminActions) {
     const response = await other.send(
       prefix + path,
-      ["state", "state-catalog", "catalog", "catalog-basic", "bugs"].includes(
-        path,
-      )
+      [
+        "state",
+        "state-catalog",
+        "state-directory",
+        "catalog",
+        "catalog-basic",
+        "bugs",
+      ].includes(path)
         ? undefined
         : {},
       adminGet(other),
@@ -1659,10 +1664,11 @@ it("CR-025 通知状态和目录合读保持原字段、管理权限和请求边
       return Response.json({ id: 29, name: "离线产品" });
     return standard(input, init);
   });
-  taskDirectory();
+  const tasks = taskDirectory();
   expect((await login(client)).body).toMatchObject({
     notificationAdmin: true,
     stateCatalog: true,
+    stateDirectory: true,
   });
   const read = (name: string) =>
     client.send(prefix + name, undefined, adminGet(client));
@@ -1671,6 +1677,31 @@ it("CR-025 通知状态和目录合读保持原字段、管理权限和请求边
   const both = await read("state-catalog");
   expect(both.status).toBe(200);
   expect(both.body).toEqual({ state: state.body, catalog: catalog.body });
+  expect(tasks.paths.some((path) => path.includes("/tasks"))).toBe(true);
+  tasks.paths.length = 0;
+  const directory = await read("state-directory");
+  expect(directory.status).toBe(200);
+  expect(directory.body).toEqual({
+    state: state.body,
+    catalog: {
+      ...(catalog.body as object),
+      taskSamplesIncluded: false,
+      sampleTasks: [],
+    },
+  });
+  expect(tasks.paths.some((path) => path.includes("/task"))).toBe(false);
+  expect(
+    (await client.send(prefix + "state-directory", {}, adminGet(client)))
+      .status,
+  ).toBe(405);
+  expect(
+    (
+      await client.send(prefix + "state-directory", undefined, {
+        ...adminGet(client),
+        "X-Bzt-Csrf": "bad",
+      })
+    ).status,
+  ).toBe(403);
   expect(
     (await client.send(prefix + "state-catalog", {}, adminGet(client))).status,
   ).toBe(405);

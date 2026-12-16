@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 const QUERY_PARTS = new Set([
   "overview",
   "progress",
+  "activity",
   "check",
   "catalog",
   "directory",
@@ -260,6 +261,7 @@ export function respondDatabase({
 
   let part;
   let product;
+  let blocks;
   let collectionProducts;
   let collectionProjects;
   if (collect) {
@@ -275,6 +277,19 @@ export function respondDatabase({
     collectionProjects = parseCollectionIds(matched[3]);
     if (!collectionProducts || !collectionProjects)
       return fail(400, "invalid_scope");
+  } else if (
+    typeof rawQuery === "string" &&
+    rawQuery.startsWith("part=hints&blocks=")
+  ) {
+    const matched =
+      /^part=hints&blocks=([1-9][0-9]{0,6}(?:\.[1-9][0-9]{0,6}){0,127})$/u.exec(
+        rawQuery,
+      );
+    if (!matched) return fail(400, "invalid_request");
+    blocks = matched[1].split(".").map(Number);
+    if (blocks.some((n, i) => n > 8388608 || (i > 0 && n <= blocks[i - 1])))
+      return fail(400, "invalid_request");
+    part = "hints";
   } else {
     if (typeof rawQuery !== "string" || rawQuery.length > 64)
       return fail(400, "invalid_request");
@@ -470,8 +485,41 @@ export function respondDatabase({
     };
   };
 
+  const digest = (value) => createHash("sha256").update(value).digest("hex");
+  const hintRows = () =>
+    inScopeStories()
+      .filter((row) => row.type === "story")
+      .map((row) => ({
+        id: row.id,
+        product: row.product,
+        design: row.category === "design",
+        stamp: digest(JSON.stringify(row)),
+      }))
+      .sort((a, b) => a.id - b.id);
   const payloads = {
     check: () => ({}),
+    activity: () => {
+      const manifest = new Map();
+      for (const row of hintRows()) {
+        const block = Math.ceil(row.id / 512);
+        if (!manifest.has(block)) manifest.set(block, []);
+        manifest
+          .get(block)
+          .push([row.id, row.product, Number(row.design), row.stamp].join(":"));
+      }
+      return {
+        activity: [{ digest: revision }],
+        blocks: [...manifest].map(([block, rows]) => ({
+          block,
+          digest: digest(rows.join("|")),
+        })),
+      };
+    },
+    hints: () => ({
+      hints: hintRows().filter((row) =>
+        blocks.includes(Math.ceil(row.id / 512)),
+      ),
+    }),
     catalog: () => {
       const scopedExecutions = visibleExecutions.filter((row) =>
         projectSet.has(row.project),

@@ -192,8 +192,12 @@ export async function renderNotificationAdminPage(
     if (canManageNotifications) {
       const basic = scope.basicCatalog && pageId === "notify-policy";
       if (scope.stateCatalog && !basic) {
-        ({ state: nextState, catalog: nextCatalog } =
-          await scope.request("state-catalog"));
+        const directoryOnly =
+          scope.stateDirectory &&
+          (pageId === "notify-bugs" || pageId === "notify-records");
+        ({ state: nextState, catalog: nextCatalog } = await scope.request(
+          directoryOnly ? "state-directory" : "state-catalog",
+        ));
         if (!nextState || !nextCatalog)
           throw new Error("未收到完整的通知状态和目录，请重新读取。");
       } else {

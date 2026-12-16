@@ -127,12 +127,17 @@ class Query {
     part: Part | Group,
     boundary: Boundary,
     product?: number,
+    blocks?: string,
   ) {
     this.assertCurrent(boundary);
     const answer = await this.transport(
       {
         pathTemplate: "/api.php/v2/my/bztquery",
-        query: { part, ...(product !== undefined && { product }) },
+        query: {
+          part,
+          ...(product !== undefined && { product }),
+          ...(blocks !== undefined && { blocks }),
+        },
         ...boundary,
         schemaFields: [
           "version",
@@ -183,9 +188,14 @@ class Query {
     this.revision = answer.revision;
     return answer.payload;
   }
-  private async load(part: Part, boundary: Boundary, product?: number) {
+  private async load(
+    part: Part,
+    boundary: Boundary,
+    product?: number,
+    blocks?: string,
+  ) {
     const payload = databasePayload[part].safeParse(
-      await this.request(part, boundary, product),
+      await this.request(part, boundary, product, blocks),
     );
     if (!payload.success) mismatch();
     return new Projection(payload.data);
@@ -265,12 +275,19 @@ class Query {
         this.storyProducts.add(product);
         if (this.storyProducts.size > 1) product = undefined;
       }
-      const key = (group ?? "") + "." + kind + "." + (product ?? "");
+      const blocks =
+        kind === "hints" ? String(request.query?.blocks ?? "") : undefined;
+      if (
+        blocks !== undefined &&
+        !/^[1-9][0-9]{0,6}(?:\.[1-9][0-9]{0,6}){0,127}$/u.test(blocks)
+      )
+        mismatch();
+      const key = (group ?? "") + "." + kind + "." + (blocks ?? product ?? "");
       let pending = this.data.get(key);
       if (!pending) {
         pending = group
           ? this.loadMember(group, kind, boundary)
-          : this.load(kind, boundary, product);
+          : this.load(kind, boundary, product, blocks);
         this.data.set(key, pending);
       }
       return pending;

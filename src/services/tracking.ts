@@ -76,7 +76,12 @@ import { designProgress, featureProgress } from "../domain/progress.ts";
 import { resolveStoryRoles } from "../domain/roles.ts";
 import { detectStage, summarizeStages, type Stage } from "../domain/stage.ts";
 import { parseStoryRoleTag } from "../domain/story-html-spec.ts";
-import { summarizeLeafWork, taskTimeStatus } from "../domain/task.ts";
+import { storyLifecycleProgress } from "../domain/story-lifecycle-progress.ts";
+import {
+  isCancelledTask,
+  summarizeLeafWork,
+  taskTimeStatus,
+} from "../domain/task.ts";
 import {
   evaluateRules,
   rules,
@@ -2039,9 +2044,12 @@ async function storyEvidence(
       : [];
   const bugs = [...indexById(bugPage?.byStory.get(story.id) ?? []).values()];
   const stageIndex = indexById(stageInputs);
-  const taskItems = tasks.rows.map((task) =>
-    state.taskItem(task, task.assignedTo, stageIndex),
-  );
+  const taskItems = tasks.rows.map((task) => {
+    const item = state.taskItem(task, task.assignedTo, stageIndex);
+    return detailView && isCancelledTask(task)
+      ? { ...item, cancelled: true as const }
+      : item;
+  });
   const metadata = await evidenceConfig(state, story, people.roles);
   const releaseDate = config.releaseCalendar.find(
     ({ product, version }) =>
@@ -2168,6 +2176,7 @@ async function storyEvidence(
     risks,
     stages,
     taskItems,
+    stageInputs,
     stageSummary,
     tasksComplete: tasks.complete,
     handoffAt: metadata.handoffAt,
@@ -3697,6 +3706,55 @@ export class TrackingService {
       requirementAssignedToMe,
     );
     const { roles } = people;
+    const rawTasks = indexById(evidence.stageInputs);
+    // 无法归入当前需求阶段的授权任务仍是叶子统计的依据，详情保留可核对的行。
+    const groupedTasks = new Set(
+      stages.flatMap((stage) => stage.tasks.map((task) => task.id)),
+    );
+    const unclassifiedTasks = evidence.taskItems.filter(
+      (task) => !groupedTasks.has(task.id),
+    );
+    const lifecycle = storyLifecycleProgress({
+      category: item.category,
+      status: item.status,
+      closedReason: story.closedReason,
+      raisedBy: bounded(roles.proposer ?? ""),
+      feedbackBy: item.feedbackBy ?? "",
+      receiver: bounded(
+        item.receiver?.realname || item.receiver?.account || "",
+      ),
+      handoffRecorded: evidence.handoffAt != null,
+      stages: evidence.stages.map(
+        ({ stage, required, state: value, tasks }) => ({
+          stage,
+          required,
+          state: value,
+          tasks: tasks.map((task) => {
+            const raw = rawTasks.get(task.id);
+            return {
+              id: task.id,
+              isParent: task.isParent,
+              status: task.status,
+              closedReason: raw?.closedReason,
+              deleted: raw?.deleted,
+            };
+          }),
+        }),
+      ),
+      tasks: evidence.stageInputs.map(
+        ({ id, isParent, status, closedReason, deleted }) => ({
+          id,
+          isParent,
+          status,
+          closedReason,
+          deleted,
+        }),
+      ),
+      relatedFeatures: evidence.related.features ?? [],
+      tasksComplete: evidence.tasksComplete,
+      complete: state.gaps.length === 0 && evidence.tasksComplete,
+      hasUnknownTasks: evidence.stageSummary.hasUnknownTasks,
+    });
     let card: string | undefined;
     if (format === "card") {
       const businessProgress =
@@ -3740,6 +3798,8 @@ export class TrackingService {
       story: item,
       progress,
       stages,
+      ...(unclassifiedTasks.length && { unclassifiedTasks }),
+      lifecycle,
       related,
       risks,
       card,

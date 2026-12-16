@@ -1,6 +1,6 @@
+import { databasePayload } from "../core/dto/database.ts";
 import {
   myContributeQuery,
-  myPageDtoFor,
   myWorkQuery,
   toMyContributePage,
   toMyWorkPage,
@@ -14,37 +14,31 @@ import type { ZentaoReadClient } from "./client.ts";
 import { readMyPage } from "./internal/my-response.ts";
 import { getReadClient } from "./internal/read-client.ts";
 
-/** One page per mode. This is a change hint, not a full work report. */
-export async function sampleMyActivity(client: ZentaoReadClient) {
-  const { http, timezone } = getReadClient(client);
-  return Promise.all(
-    (["task", "story"] as const).map(async (mode) => {
-      const page = await http.read(
-        {
-          pathTemplate: "/api.php/v2/my/work",
-          query: { mode, browseType: "assignedTo", pageID: 1, recPerPage: 8 },
-          schemaFields: ["tasks", "stories", "pager", "todoCount"],
-        },
-        myPageDtoFor(mode, timezone),
-      );
-      return {
-        mode,
-        total: page.total,
-        counts: page.todoCount,
-        items: page.items
-          .slice(0, 8)
-          .sort((a, b) => a.id - b.id)
-          .map((item) => [
-            item.id,
-            item.status,
-            item.assignedTo,
-            item.assignedDate,
-            "lastEditedDate" in item ? item.lastEditedDate : undefined,
-            "deadline" in item ? item.deadline : undefined,
-          ]),
-      };
-    }),
+// CR-026 个人更新探测只取摘要，只有变更编号段才传检索所需的字段。
+export function sampleMyActivity(client: ZentaoReadClient) {
+  return getReadClient(client).http.read(
+    {
+      pathTemplate: "/api.php/v2/my/bztquery",
+      query: { part: "activity" },
+      schemaFields: ["activity", "blocks"],
+    },
+    databasePayload.activity,
   );
+}
+
+export async function readStoryHints(
+  client: ZentaoReadClient,
+  blocks: readonly number[],
+) {
+  const { hints } = await getReadClient(client).http.read(
+    {
+      pathTemplate: "/api.php/v2/my/bztquery",
+      query: { part: "hints", blocks: blocks.join(".") },
+      schemaFields: ["hints"],
+    },
+    databasePayload.hints,
+  );
+  return hints;
 }
 
 export async function listMyWork(

@@ -2047,4 +2047,119 @@ describe("CR-002 WEB-03 原型需求工作流", () => {
     expect(storiesRoot.textContent).toContain("只读查看");
     expect(() => button(storiesRoot, "生成三段任务")).toThrow();
   });
+
+  it("CR-026 已读但未分阶段的任务仍在详情可查，取消关闭不计为完成", async () => {
+    const call = vi.fn<Call>().mockResolvedValue(
+      result({
+        ...designDetail,
+        story: { ...story, status: "active", category: "feature" },
+        stages: [
+          {
+            stage: "dev",
+            required: true,
+            state: "cancelled",
+            tasks: [
+              {
+                id: 53,
+                name: "已撤销的实现",
+                status: "closed",
+                cancelled: true,
+              },
+            ],
+          },
+        ],
+        unclassifiedTasks: [
+          { id: 51, name: "需要确认阶段", status: "wait" },
+          { id: 52, name: "待归类父任务", status: "done", isParent: true },
+        ],
+        lifecycle: [
+          { step: "finish", state: "unverified", fact: "叶子任务完成 0/1" },
+        ],
+      }),
+    );
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, context(call, ["get_story_progress"]), 72);
+    for (const expected of [
+      "已完成 0 / 1 项任务",
+      "需要确认阶段",
+      "待归类父任务",
+      "阶段待核实",
+      "取消关闭",
+    ])
+      expect(root.textContent).toContain(expected);
+    expect(root.textContent).not.toContain("尚未读到任务");
+    expect(root.textContent).not.toContain("100%");
+  });
+
+  it("CR-026 需求详情展示生命周期事实与待核实原因，并保留现有操作和跳转", async () => {
+    const lifecycle = [
+      {
+        step: "raised",
+        state: "done",
+        fact: "提出人 design；反馈者 同事3；禅道状态 激活",
+      },
+      {
+        step: "handoff",
+        state: "pending",
+        fact: "已关联研发需求 #88；传递任务进行中",
+        reason: "传递任务尚未完成，移交尚不完整",
+      },
+      {
+        step: "decompose",
+        state: "done",
+        fact: "已建 3 项叶子任务，必需阶段齐全（设计、评审、传递）",
+      },
+      {
+        step: "finish",
+        state: "pending",
+        fact: "叶子任务完成 1/2，已取消 1 项不计入",
+        reason: "尚有 1 项叶子任务未完成",
+      },
+      {
+        step: "acceptance",
+        state: "not_required",
+        fact: "设计类需求无需验收阶段",
+      },
+      {
+        step: "close",
+        state: "unverified",
+        fact: "已关闭（完成证据不足）",
+        reason: "关闭时仍有必需阶段未完成：传递",
+      },
+    ];
+    const call = vi
+      .fn<Call>()
+      .mockResolvedValue(result({ ...designDetail, lifecycle }));
+    const ctx = context(call, ["get_story_progress", "handoff_story"]);
+    const root = new ElementStub("main");
+    await renderStoryDrawer(root, ctx, 72);
+    expect(root.textContent).toContain("生命周期核对");
+    for (const label of [
+      "提报",
+      "移交或接收",
+      "拆解",
+      "实际完工",
+      "验收",
+      "关闭",
+      "已核实",
+      "未完成",
+      "无需",
+      "待核实",
+    ])
+      expect(root.textContent).toContain(label);
+    expect(root.textContent).toContain("提出人 design");
+    expect(root.textContent).toContain("传递任务尚未完成，移交尚不完整");
+    expect(root.textContent).toContain("已取消 1 项不计入");
+    expect(root.textContent).toContain("设计类需求无需验收阶段");
+    expect(root.textContent).toContain("关闭时仍有必需阶段未完成：传递");
+    expect(button(root, "准备移交研发")).toBeTruthy();
+    expect(
+      root
+        .find(
+          (node) =>
+            node.tagName === "a" && node.textContent === "在禅道查看原需求",
+        )
+        .attributes.get("href"),
+    ).toBe(designDetail.story.url);
+  });
 });

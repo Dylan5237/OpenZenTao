@@ -89,21 +89,43 @@ const bugDetailBrand: unique symbol = Symbol("BugDetail");
 const resolvedBuildValue = z.union([
   z.literal(""),
   z.null(),
-  z.object({ id: z.string(), title: z.string().optional() }),
+  z.number(),
+  z.object({
+    id: z.union([z.number(), z.string()]),
+    title: z.string().optional(),
+  }),
 ]);
+
+function positiveBuildId(value: number | string): number | null {
+  if (typeof value === "number")
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  const id = value.trim();
+  if (!/^[1-9]\d*$/u.test(id)) return null;
+  const parsed = Number(id);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 function projectResolvedBuild(value: z.output<typeof resolvedBuildValue>): {
   resolvedBuildId: number | "trunk" | null;
   resolvedBuildTitle: string | null;
 } {
   // 列表端点会把 resolvedBuild 改写成构建名称，只有详情端点给出可关联的构建 ID。
+  // 禅道原生响应可能给数字，数据库投影给数字字符串；构建名、trunk 和非正整数都不是构建 ID。
   if (value === "" || value === null)
     return { resolvedBuildId: null, resolvedBuildTitle: null };
+  if (typeof value === "number")
+    return {
+      resolvedBuildId: positiveBuildId(value),
+      resolvedBuildTitle: null,
+    };
   const title = value.title?.trim() ?? "";
-  const id = value.id.trim();
+  const rawId = value.id;
+  const resolvedBuildId =
+    typeof rawId === "string" && rawId.trim() === "trunk"
+      ? "trunk"
+      : positiveBuildId(rawId);
   return {
-    resolvedBuildId:
-      id === "trunk" ? "trunk" : /^[1-9]\d*$/u.test(id) ? Number(id) : null,
+    resolvedBuildId,
     resolvedBuildTitle: title === "" ? null : title,
   };
 }

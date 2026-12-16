@@ -247,6 +247,52 @@ describe("WEB-03 门户查询结果", () => {
     );
   });
 
+  it("CR-026 需求详情同时展示生命周期事实、待核实原因与无需阶段", () => {
+    const root = render("get_story_progress", {
+      story,
+      progress: { ...story.progress, basis: "按需求状态判断" },
+      stages: [],
+      people: {},
+      related: { bugs: [] },
+      risks: [],
+      unclassifiedTasks: [
+        { id: 95, name: "待核实工作", status: "closed", cancelled: true },
+      ],
+      lifecycle: [
+        {
+          step: "raised",
+          state: "done",
+          fact: "提出人 design；反馈者 同事3",
+        },
+        {
+          step: "acceptance",
+          state: "unverified",
+          fact: "验收任务已完成（1/1）",
+          reason: "反馈人确认记录未核实，验收任务完成不能代替反馈人确认",
+        },
+        {
+          step: "close",
+          state: "unverified",
+          fact: "已关闭（完成证据不足）",
+          reason: "关闭时仍有必需阶段未完成：验收",
+        },
+      ],
+    });
+    shows(
+      root,
+      "生命周期核对",
+      "待核实工作",
+      "取消关闭",
+      "提报",
+      "验收",
+      "关闭",
+      "提出人 design",
+      "待核实",
+      "反馈人确认记录未核实",
+      "关闭时仍有必需阶段未完成：验收",
+    );
+  });
+
   it("以计划分组和独立分母显示需求交付率与任务完成率", () => {
     const counts = {
       completed: 1,

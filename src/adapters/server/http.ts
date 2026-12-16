@@ -259,6 +259,7 @@ export async function startServer(options: StartServerOptions) {
     const adminGet =
       adminAction === "state" ||
       adminAction === "state-catalog" ||
+      adminAction === "state-directory" ||
       adminAction === "catalog" ||
       adminAction === "catalog-basic" ||
       adminAction === "bugs" ||

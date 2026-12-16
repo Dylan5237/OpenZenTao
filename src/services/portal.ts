@@ -586,7 +586,17 @@ export async function loginPortal(
       },
       async checkUpdates(role: string, acknowledge?: string, section?: string) {
         if (!(await readRoles()).some(({ id }) => id === role)) return denied();
-        return snapshots.check(role, acknowledge, section);
+        const expectedConfig = configRevision;
+        return snapshots.check(role, acknowledge, section, (verify) =>
+          sampleActivity(verify, async () => {
+            const roles = await readRoles();
+            if (
+              configRevision !== expectedConfig ||
+              !roles.some(({ id }) => id === role)
+            )
+              denied();
+          }),
+        );
       },
     };
   } catch (error) {

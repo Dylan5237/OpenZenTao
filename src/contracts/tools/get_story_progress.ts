@@ -35,6 +35,22 @@ const bugItem = z.strictObject({
   url: z.url(),
   untrusted: z.literal(true),
 });
+const lifecycleStep = z.strictObject({
+  step: z.enum([
+    "raised",
+    "handoff",
+    "decompose",
+    "finish",
+    "acceptance",
+    "close",
+  ]),
+  state: z.enum(["done", "pending", "unverified", "not_required", "cancelled"]),
+  fact: z.string().max(1000),
+  reason: z.string().max(1000).optional(),
+});
+const progressTask = taskItemSchema.extend({
+  cancelled: z.literal(true).optional(),
+});
 const full = z.strictObject({
   story: storyItemSchema,
   progress: z.strictObject({
@@ -54,10 +70,12 @@ const full = z.strictObject({
         "waived",
         "cancelled",
       ]),
-      tasks: z.array(taskItemSchema),
+      tasks: z.array(progressTask),
       evidence: z.array(z.string()),
     }),
   ),
+  unclassifiedTasks: z.array(progressTask).optional(),
+  lifecycle: z.array(lifecycleStep).length(6).optional(),
   people: z.strictObject({
     feedbackBy: z.string().optional(),
     raisedBy: z.string(),

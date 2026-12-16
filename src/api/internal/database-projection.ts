@@ -92,6 +92,18 @@ export async function databaseProjection(
     return data.by(key, column, id());
   }
   switch (path) {
+    case "/api.php/v2/my/bztquery": {
+      if (query.part === "activity") {
+        const change = await part("activity");
+        return {
+          activity: change.rows("activity"),
+          blocks: change.rows("blocks"),
+        };
+      }
+      if (query.part === "hints")
+        return { hints: (await part("hints")).rows("hints") };
+      return mismatch();
+    }
     case "/api.php/v1/products":
       return paged("products", (await catalog()).rows("products"));
     case "/api.php/v1/projects":

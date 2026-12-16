@@ -27,6 +27,7 @@ export class DeadlineElement extends EventTarget {
     this.children = children.map((child) => this.toNode(child));
   }
   setAttribute() {}
+  removeAttribute() {}
   toggleAttribute() {}
   remove() {}
   get text(): string {

@@ -160,3 +160,71 @@ it("CR-025 未配置主管团队不撤回同页授权，真实的对象丢失仍
     expect(snapshots.aclVersion()).toBe(stamp);
   }
 });
+
+it("CR-026 撤权清除变化摘要，旧探测迟到也不能复用或覆盖新一轮", async () => {
+  const store = openLocalStore({
+    baseUrl: "http://local.test",
+    account: "dev",
+    clock,
+    dbPath: ":memory:",
+  });
+  try {
+    const snapshots = createPortalSnapshots(
+      store.cache,
+      clock,
+      async () => "first",
+    );
+    const previous = await snapshots.check("RD");
+    snapshots.invalidate();
+    const delayed = Promise.withResolvers<string>();
+    const old = snapshots.check("RD", undefined, "home", () => delayed.promise);
+    snapshots.invalidate();
+    const fresh = Promise.withResolvers<string>();
+    const sample = vi.fn(() => fresh.promise);
+    const next = snapshots.check("RD", undefined, "home", sample);
+    const rejection = expect(old).rejects.toMatchObject({
+      code: "PERMISSION_DENIED",
+    });
+    delayed.resolve("stale");
+    await rejection;
+    const same = snapshots.check("QA", undefined, "home", sample);
+    fresh.resolve("current");
+    const result = await next;
+    expect(result).toMatchObject({ available: true, changed: false });
+    expect(result.revision).not.toBe(previous.revision);
+    expect(await same).toEqual(result);
+    expect(await snapshots.check("RD", undefined, "home")).toEqual(result);
+    expect(sample).toHaveBeenCalledTimes(1);
+  } finally {
+    store.close();
+  }
+});
+
+it("CR-026 探测中清理权限会阻止索引提交前的最后一次核实", async () => {
+  const store = openLocalStore({
+    baseUrl: "http://local.test",
+    account: "dev",
+    clock,
+    dbPath: ":memory:",
+  });
+  try {
+    const snapshots = createPortalSnapshots(store.cache, clock, async () => []);
+    const commit = vi.fn();
+    const read = snapshots.check(
+      "RD",
+      undefined,
+      "home",
+      async (verify: () => void) => {
+        await Promise.resolve();
+        verify();
+        commit();
+        return [];
+      },
+    );
+    snapshots.invalidate();
+    await expect(read).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(commit).not.toHaveBeenCalled();
+  } finally {
+    store.close();
+  }
+});

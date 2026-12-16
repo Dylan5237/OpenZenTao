@@ -3114,3 +3114,133 @@ it("CR-025 本人没有配置主管团队时按配置缺失提示，不误作对
     details: { reasonCode: "no_managed_team" },
   });
 });
+
+it("CR-026 阶段不明的授权任务仍可核对，取消关闭单独标明并保留原状态", async () => {
+  const { service } = setup({
+    account: "design",
+    stories: [story],
+    bugs: [],
+    currentExecution: { ...execution, name: "迭代" },
+    tasks: [
+      { ...task, id: 11, type: "misc", name: "待核实", status: "doing" },
+      {
+        ...task,
+        id: 12,
+        name: "【研发】关闭",
+        status: "closed",
+        closedReason: "cancel",
+      },
+    ],
+  });
+  const { data } = getStoryProgressOutputSchema.parse(
+    await service.getStoryProgress({ storyId: 31 }),
+  );
+  if (!("stages" in data)) throw Error("未返回详情");
+  expect(data.unclassifiedTasks).toMatchObject([
+    { id: 11, name: "待核实", untrusted: true },
+  ]);
+  expect(data.stages.flatMap((s) => s.tasks)).toMatchObject([
+    { id: 12, status: "closed", cancelled: true },
+  ]);
+  expect(data.lifecycle?.find((s) => s.step === "finish")).toMatchObject({
+    state: "unverified",
+    fact: expect.stringContaining("0/1"),
+  });
+});
+
+it("CR-026 详情生命周期分别核对提报、移交、拆解、实际完工、验收与关闭", async () => {
+  const { service } = setup({
+    stories: [{ ...story, assignedDate: "2026-11-24 10:00:00" }],
+    bugs: [],
+    tasks: [
+      {
+        ...task,
+        id: 10,
+        name: "【研发】父任务",
+        isParent: true,
+        parent: 0,
+        status: "done",
+      },
+      { ...task, id: 11, name: "【研发】查询", parent: 10, status: "done" },
+      { ...task, id: 12, name: "【测试】查询", status: "done" },
+      { ...task, id: 13, name: "【验收】查询", status: "done" },
+    ],
+  });
+  const result = getStoryProgressOutputSchema.parse(
+    await service.getStoryProgress({ storyId: 31 }),
+  );
+  const lifecycle =
+    "lifecycle" in result.data ? result.data.lifecycle : undefined;
+  if (!lifecycle) throw new Error("未返回生命周期核对");
+  const byStep = Object.fromEntries(lifecycle.map((step) => [step.step, step]));
+  expect(byStep.raised).toMatchObject({
+    state: "done",
+    fact: expect.stringContaining("提出人 design"),
+  });
+  expect(byStep.handoff).toMatchObject({
+    state: "done",
+    fact: expect.stringContaining("接收研发主管"),
+  });
+  expect(byStep.decompose).toMatchObject({
+    state: "done",
+    fact: expect.stringContaining("已建 3 项叶子任务"),
+  });
+  expect(byStep.finish).toMatchObject({
+    state: "done",
+    fact: "叶子任务完成 3/3",
+  });
+  expect(byStep.acceptance).toMatchObject({
+    state: "unverified",
+    fact: "验收任务已完成（1/1）",
+    reason: expect.stringContaining("不能代替反馈人确认"),
+  });
+  expect(byStep.close).toMatchObject({ state: "pending" });
+});
+
+it("CR-026 已关闭但缺必需阶段证据时生命周期仍标待核实，不把关闭当验收", async () => {
+  const { service } = setup({
+    stories: [{ ...story, status: "closed" }],
+    bugs: [],
+    tasks: [{ ...task, id: 11, name: "【研发】查询", status: "done" }],
+  });
+  const result = await service.getStoryProgress({ storyId: 31 });
+  const lifecycle =
+    "lifecycle" in result.data ? result.data.lifecycle : undefined;
+  if (!lifecycle) throw new Error("未返回生命周期核对");
+  const byStep = Object.fromEntries(lifecycle.map((step) => [step.step, step]));
+  expect(byStep.finish).toMatchObject({
+    state: "pending",
+    reason: expect.stringContaining("仍有必需阶段"),
+    fact: "叶子任务完成 1/1",
+  });
+  expect(byStep.acceptance).toMatchObject({ state: "pending" });
+  expect(byStep.close).toMatchObject({
+    state: "unverified",
+    fact: "已关闭（完成证据不足）",
+    reason: "关闭时测试、验收阶段尚未完成",
+  });
+});
+
+it("CR-026 任务列表被截断时生命周期标待核实", async () => {
+  const { service, fetch } = setup({ bugs: [] });
+  const previous = fetch.getMockImplementation()!;
+  fetch.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/executions/7/tasks"))
+      return Response.json({
+        tasks: [{ ...task, status: "done" }],
+        total: 1,
+        scopeIncomplete: true,
+      });
+    return previous(input, init);
+  });
+  const result = await service.getStoryProgress({ storyId: 31 });
+  const lifecycle =
+    "lifecycle" in result.data ? result.data.lifecycle : undefined;
+  if (!lifecycle) throw new Error("未返回生命周期核对");
+  const byStep = Object.fromEntries(lifecycle.map((step) => [step.step, step]));
+  expect(byStep.finish).toMatchObject({
+    state: "unverified",
+    reason: "任务读取不完整，实际完工待核实",
+  });
+  expect(byStep.acceptance).toMatchObject({ state: "unverified" });
+});

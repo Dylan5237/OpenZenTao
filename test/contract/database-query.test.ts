@@ -1140,3 +1140,172 @@ it.each(["revision", "account", "viewer", "part", "refused", "nativeChange"])(
     expect(JSON.stringify(body)).not.toMatch(/reader|合成产品|[ab]{64}/u);
   },
 );
+
+import { createHash } from "node:crypto";
+import { syncMyActivity } from "../../src/services/portal-activity.ts";
+
+function activityFixture() {
+  let now = 100;
+  const store = openLocalStore({
+    baseUrl: "https://fixture.example",
+    account: "reader",
+    clock: () => now,
+    dbPath: ":memory:",
+  });
+  const row = (id: number, product = 29, design = false) => ({
+    product,
+    id,
+    design,
+    stamp: "b".repeat(64),
+  });
+  const state = {
+    hints: [row(1, 29, true), row(2), row(513, 30)],
+    marker: "a".repeat(64),
+    conflict: false,
+    corrupt: false,
+    allowed: true,
+    onCheck: () => {},
+  };
+  const { client, calls, requests } = setup((kind, envelope) => {
+    if (kind === "activity") {
+      const manifest = new Map<number, string[]>();
+      for (const h of state.hints) {
+        const n = Math.ceil(h.id / 512);
+        const bucket = manifest.get(n) ?? [];
+        bucket.push([h.id, h.product, Number(h.design), h.stamp].join(":"));
+        manifest.set(n, bucket);
+      }
+      envelope.payload = {
+        activity: [{ digest: state.marker }],
+        blocks: [...manifest].map(([block, lines]) => ({
+          block,
+          digest: createHash("sha256").update(lines.join("|")).digest("hex"),
+        })),
+      };
+    } else if (kind === "hints") {
+      const blocks = requests
+        .at(-1)
+        ?.searchParams.get("blocks")
+        ?.split(".")
+        .map(Number);
+      const hints = state.hints.filter((h) =>
+        blocks?.includes(Math.ceil(h.id / 512)),
+      );
+      envelope.payload = { hints: state.corrupt ? hints.slice(1) : hints };
+    } else if (kind === "check") {
+      if (state.conflict) envelope.revision = "f".repeat(64);
+      state.onCheck();
+    } else throw new Error("后台探测不得拉取业务列表");
+  });
+  const sync = () =>
+    syncMyActivity(client, store.storyIndex, () => {
+      if (!state.allowed) throw new Error("权限已撤销");
+    });
+  return {
+    state,
+    store,
+    sync,
+    calls,
+    requests,
+    row,
+    expire: () => {
+      now += 86400001;
+    },
+  };
+}
+
+it("CR-026 后台首轮、无变更、跨段迁移、整段删除和过期重建只拉变化提示", async () => {
+  const { state, store, sync, calls, requests, row, expire } =
+    activityFixture();
+  try {
+    const marker = await sync();
+    expect(calls.splice(0)).toEqual(["activity", "hints", "check"]);
+    expect(requests[1]?.searchParams.get("blocks")).toBe("1.2");
+    expect([...store.storyIndex.candidates(29, "design")]).toEqual([1]);
+    expect(await sync()).toEqual(marker);
+    expect(calls.splice(0)).toEqual(["activity", "check"]);
+    state.hints = [row(2, 30, true), row(3), row(513, 30)];
+    expect(await sync()).not.toEqual(marker);
+    expect(requests.at(-2)?.searchParams.get("blocks")).toBe("1");
+    expect([...store.storyIndex.candidates(29)]).toEqual([3]);
+    expect([...store.storyIndex.candidates(30, "design")]).toEqual([2]);
+    state.hints = [row(513, 30)];
+    calls.length = 0;
+    await sync();
+    expect(calls.splice(0)).toEqual(["activity", "check"]);
+    expect(store.storyIndex.candidates(29).size).toBe(0);
+    expect([...store.storyIndex.candidates(30)]).toEqual([513]);
+    expire();
+    await sync();
+    expect(calls).toEqual(["activity", "hints", "check"]);
+    expect([...store.storyIndex.candidates(30)]).toEqual([513]);
+  } finally {
+    store.close();
+  }
+});
+it("CR-026 数据变动、遗漏行与权限撤销均不得提交半批提示，恢复后重新获取", async () => {
+  const { state, store, sync, calls, row } = activityFixture();
+  try {
+    await sync();
+    state.hints = [row(4)];
+    state.conflict = true;
+    await expect(sync()).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    state.conflict = false;
+    state.corrupt = true;
+    await expect(sync()).rejects.toMatchObject({
+      code: "ZENTAO_SCHEMA_MISMATCH",
+    });
+    state.corrupt = false;
+    state.onCheck = () => {
+      state.allowed = false;
+    };
+    await expect(sync()).rejects.toThrow("权限已撤销");
+    expect([...store.storyIndex.candidates(29)].sort()).toEqual([1, 2]);
+    expect([...store.storyIndex.candidates(30)]).toEqual([513]);
+    state.onCheck = () => {};
+    state.allowed = true;
+    calls.length = 0;
+    await sync();
+    expect(calls).toEqual(["activity", "hints", "check"]);
+    expect([...store.storyIndex.candidates(29)]).toEqual([4]);
+    expect(store.storyIndex.candidates(30).size).toBe(0);
+  } finally {
+    store.close();
+  }
+});
+it("CR-026 索引不可用只返回变化摘要，不阻断前台或拉取逐条数据", async () => {
+  const { state, store, sync, calls } = activityFixture();
+  try {
+    store.storyIndex.close();
+    const first = await sync();
+    state.marker = "c".repeat(64);
+    expect(await sync()).not.toEqual(first);
+    expect(calls).toEqual(["activity", "check", "activity", "check"]);
+  } finally {
+    store.close();
+  }
+});
+
+it("CR-026 迟到的增量同步不覆盖先提交的索引，下一轮恢复一致", async () => {
+  const { state, store, sync, row } = activityFixture();
+  try {
+    await sync();
+    state.hints = [row(4)];
+    state.onCheck = () => {
+      const version = store.storyIndex.checkpoint()!.version;
+      store.storyIndex.applyChanges(
+        version,
+        new Map([[1, { digest: "e".repeat(64), rows: [row(8)] }]]),
+      );
+    };
+    await sync();
+    expect([...store.storyIndex.candidates(29)]).toEqual([8]);
+    expect([...store.storyIndex.candidates(30)]).toEqual([513]);
+    state.onCheck = () => {};
+    await sync();
+    expect([...store.storyIndex.candidates(29)]).toEqual([4]);
+    expect(store.storyIndex.candidates(30).size).toBe(0);
+  } finally {
+    store.close();
+  }
+});

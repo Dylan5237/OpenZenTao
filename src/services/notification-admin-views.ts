@@ -1,14 +1,25 @@
-import { listProductBugsForPreview } from "../api/bug.ts";
+import { getBugDetail, listProductBugsForPreview } from "../api/bug.ts";
+import { withDatabaseQuery } from "../api/client.ts";
 import { listExecutions, listProjects } from "../api/execution.ts";
 import { getDepartments, listUsers } from "../api/org.ts";
 import { getProductModules, listProducts } from "../api/product.ts";
+import { getReleaseDetail, listProductReleases } from "../api/release.ts";
+import { formatLocalDate } from "../core/calendar.ts";
+import type { BugDetail, BugPreviewRow } from "../core/dto/bug.ts";
 import type { DepartmentNode } from "../core/dto/org.ts";
+import type { ReleaseDetail } from "../core/dto/release.ts";
 import { BztError } from "../core/errors.ts";
 import { sanitizeNotificationInlineText } from "../core/notification-privacy.ts";
 import { isWecomOnlyPrincipalKey } from "../core/principal.ts";
 import type { BugLifecycleNotifyConfig } from "../core/server-config.ts";
 import type { openBugLifecycleStore } from "../core/store/bug-lifecycle-store.ts";
 import type { RecipientGrantStore } from "../core/store/recipient-grant-store.ts";
+import {
+  evaluateBugReleaseCheck,
+  isPositiveBuildId,
+  type BugReleaseCheck,
+  type ReleaseDetailCheckEvidence,
+} from "../domain/bug-release-check.ts";
 import {
   extractHistoricalFeedbackHint,
   resolveBugFeedbackReporters,
@@ -18,6 +29,7 @@ import {
   scanTaskInventory,
   type TaskDeadlineScope,
 } from "./task-deadline-notify.ts";
+import { mapWithConcurrency } from "./read-concurrency.ts";
 import { externalFeedbackPrincipals } from "./recipient-authorization.ts";
 
 type BugStore = ReturnType<typeof openBugLifecycleStore>;
@@ -70,6 +82,7 @@ export async function notificationCatalog(
   options?: {
     readonly taskScope?: TaskDeadlineScope;
     readonly basic?: boolean;
+    readonly skipTaskSamples?: boolean;
     readonly cachedInventory?: Awaited<ReturnType<typeof scanTaskInventory>>;
   },
 ) {
@@ -95,7 +108,7 @@ export async function notificationCatalog(
     read("executions", "无法读取禅道执行目录。", () =>
       listExecutions(directoryScope.client, boundary(directoryScope)),
     ),
-    options?.basic
+    options?.basic || options?.skipTaskSamples
       ? undefined
       : options?.cachedInventory !== undefined
         ? Promise.resolve(options.cachedInventory)
@@ -193,6 +206,7 @@ export async function notificationCatalog(
       }),
     ),
     ...(options?.basic && { basic: true }),
+    ...(options?.skipTaskSamples && { taskSamplesIncluded: false }),
     sampleTasks: (inventory?.tasks ?? [])
       .slice(0, 200)
       .map(({ id, name, product, module, project, execution, assignedTo }) => ({
@@ -210,7 +224,41 @@ export async function notificationCatalog(
   };
 }
 
-export async function notificationBugDiagnostics(
+const releaseCheckConcurrency = 4;
+
+export function notificationBugDiagnostics(
+  scope: TaskDeadlineScope,
+  config: BugLifecycleNotifyConfig,
+  launches: BugLaunches,
+  grants: RecipientGrantStore,
+  delivery: (productId: number, bugId: number) => ReporterNotifications,
+  preLaunchExcluded: (scopeKey: string, bugId: number) => boolean | undefined,
+) {
+  // CR-026 整次核对共用一个数据库投影批次，多 ID 不逐条发外部查询。
+  return withDatabaseQuery(() =>
+    readNotificationBugDiagnostics(
+      scope,
+      config,
+      launches,
+      grants,
+      delivery,
+      preLaunchExcluded,
+    ),
+  );
+}
+
+interface ListedBug {
+  readonly productId: number;
+  readonly row: BugPreviewRow;
+  readonly entry: Record<string, unknown>;
+  readonly listComplete: boolean;
+}
+
+type BugDetailOutcome =
+  | { readonly ok: true; readonly detail: BugDetail }
+  | { readonly ok: false; readonly reasonCode?: string };
+
+async function readNotificationBugDiagnostics(
   scope: TaskDeadlineScope,
   config: BugLifecycleNotifyConfig,
   launches: BugLaunches,
@@ -244,7 +292,9 @@ export async function notificationBugDiagnostics(
         scope.env,
       ) ?? `产品 #${id}`,
   }));
-  const bugs = [];
+  const bugs: Record<string, unknown>[] = [];
+  const listed: ListedBug[] = [];
+
   for (const { id: productId, name: productName } of products) {
     const rows = await read(`bugs:${productId}`, "无法读取该产品的 Bug。", () =>
       listProductBugsForPreview(scope.client, productId, boundary(scope)),
@@ -254,7 +304,10 @@ export async function notificationBugDiagnostics(
         gap(`bugs:${productId}`, "Bug 归属与请求产品不一致。");
       continue;
     }
-    if (rows.truncated) gap(`bugs:${productId}`, "Bug 列表达到分页上限。");
+    if (rows.truncated)
+      gap(`bugs:${productId}`, "Bug 列表达到分页上限或有未能核实的关联。");
+    const listComplete = !rows.truncated && !rows.productMismatch;
+
     const scopeKey = [
       scope.instanceId,
       "product",
@@ -264,8 +317,7 @@ export async function notificationBugDiagnostics(
     const launch = launches.find((row) => row.scopeKey === scopeKey);
     for (const bug of rows.items
       .filter(({ deleted }) => !deleted)
-      .sort((a, b) => b.id - a.id)
-      .slice(0, 50)) {
+      .sort((a, b) => b.id - a.id)) {
       const { resolved, unresolved } = resolveBugFeedbackReporters(
         bug.feedbackBy,
         directory,
@@ -322,7 +374,7 @@ export async function notificationBugDiagnostics(
           !sanitizeNotificationInlineText(value, 100, scope.env),
       });
       const hint = extractHistoricalFeedbackHint(bug.title ?? "", directory);
-      bugs.push({
+      const entry: Record<string, unknown> = {
         bugId: bug.id,
         productId,
         productName,
@@ -348,9 +400,197 @@ export async function notificationBugDiagnostics(
           preLaunchExcluded(scopeKey, bug.id) ??
           (launch?.maxHistoricalBugId != null &&
             bug.id <= launch.maxHistoricalBugId),
+      };
+      bugs.push(entry);
+      listed.push({
+        productId,
+        row: bug,
+        entry,
+        listComplete,
       });
     }
   }
+
+  const today = formatLocalDate(scope.clock(), scope.timezone);
+  const releaseReadBoundary = boundary(scope);
+  const releaseByProduct = new Map<
+    number,
+    {
+      readonly ok: boolean;
+      readonly complete: boolean;
+      readonly items: readonly ReleaseDetail[];
+    }
+  >();
+  const releaseGapKeys = new Set<string>();
+  const addReleaseGap = (
+    productId: number,
+    reason: string,
+    error?: unknown,
+  ) => {
+    const key = `${productId}:${reason}`;
+    if (releaseGapKeys.has(key)) return;
+    releaseGapKeys.add(key);
+    gap(`releases:${productId}`, reason, error);
+  };
+  const productsWithCompleteList = [
+    ...new Set(
+      listed.filter((item) => item.listComplete).map((item) => item.productId),
+    ),
+  ];
+  await mapWithConcurrency(
+    productsWithCompleteList,
+    releaseCheckConcurrency,
+    async (productId) => {
+      try {
+        const result = await listProductReleases(
+          scope.client,
+          productId,
+          releaseReadBoundary,
+        );
+        if (result.truncated)
+          addReleaseGap(productId, "发布列表达到分页上限或范围不完整。");
+        releaseByProduct.set(productId, {
+          ok: true,
+          complete: !result.truncated,
+          items: result.items,
+        });
+      } catch (error) {
+        addReleaseGap(productId, "无法读取该产品的发布。", error);
+        releaseByProduct.set(productId, {
+          ok: false,
+          complete: false,
+          items: [],
+        });
+      }
+    },
+  );
+
+  const bugKey = (productId: number, bugId: number) => `${productId}:${bugId}`;
+  const detailByBug = new Map<string, BugDetailOutcome>();
+  await mapWithConcurrency(
+    listed.filter(({ listComplete }) => listComplete),
+    releaseCheckConcurrency,
+    async ({ productId, row }) => {
+      try {
+        const detail = await getBugDetail(
+          scope.client,
+          row.id,
+          releaseReadBoundary,
+        );
+        detailByBug.set(bugKey(productId, row.id), { ok: true, detail });
+      } catch (error) {
+        detailByBug.set(bugKey(productId, row.id), {
+          ok: false,
+          reasonCode:
+            error instanceof BztError ? error.code : "read_unavailable",
+        });
+        gap(`bug:${row.id}`, "无法读取 Bug 详情。", error);
+      }
+    },
+  );
+
+  const candidateProducts = new Map<number, number>();
+  const checkedBuilds = new Set<string>();
+  for (const item of listed) {
+    if (!item.listComplete) continue;
+    const detailOutcome = detailByBug.get(bugKey(item.productId, item.row.id));
+    const releaseList = releaseByProduct.get(item.productId);
+    if (!detailOutcome?.ok || !releaseList?.ok || !releaseList.complete)
+      continue;
+    const detail = detailOutcome.detail;
+    if (
+      detail.id !== item.row.id ||
+      detail.product !== item.productId ||
+      detail.deleted ||
+      detail.status !== item.row.status ||
+      !["resolved", "closed"].includes(detail.status) ||
+      detail.resolution !== "fixed" ||
+      !isPositiveBuildId(detail.resolvedBuildId)
+    )
+      continue;
+    const buildId = detail.resolvedBuildId;
+    const key = `${item.productId}:${buildId}`;
+    if (checkedBuilds.has(key)) continue;
+    checkedBuilds.add(key);
+    const matches = releaseList.items.filter((release) =>
+      release.buildIds.includes(buildId),
+    );
+    // 列表未命中也要核实明细，才能排除构建。明细来自同一 releases 批次。
+    for (const release of matches.length ? matches : releaseList.items)
+      if (release.product === item.productId)
+        candidateProducts.set(release.id, item.productId);
+  }
+  const releaseDetails = new Map<number, ReleaseDetailCheckEvidence>();
+  await mapWithConcurrency(
+    [...candidateProducts.entries()],
+    releaseCheckConcurrency,
+    async ([releaseId, productId]) => {
+      try {
+        const detail = await getReleaseDetail(
+          scope.client,
+          releaseId,
+          releaseReadBoundary,
+        );
+        releaseDetails.set(releaseId, { ok: true, detail });
+      } catch (error) {
+        releaseDetails.set(releaseId, {
+          ok: false,
+          reasonCode:
+            error instanceof BztError ? error.code : "read_unavailable",
+        });
+        addReleaseGap(productId, "无法读取发布详情。", error);
+      }
+    },
+  );
+
+  const releaseSummary = {
+    total: bugs.length,
+    verified: 0,
+    unlinked: 0,
+    pending: 0,
+  };
+  for (const item of listed) {
+    const detailOutcome = detailByBug.get(bugKey(item.productId, item.row.id));
+    const releaseList = releaseByProduct.get(item.productId);
+    const rawCheck = evaluateBugReleaseCheck({
+      bugId: item.row.id,
+      productId: item.productId,
+      listedStatus: item.row.status,
+      bugListComplete: item.listComplete,
+      ...(detailOutcome?.ok && { detail: detailOutcome.detail }),
+      ...(detailOutcome && !detailOutcome.ok && { detailFailed: true }),
+      ...(releaseList && {
+        releaseList: {
+          ok: releaseList.ok,
+          complete: releaseList.complete,
+          items: releaseList.items,
+        },
+      }),
+      releaseDetails,
+      today,
+    });
+    if (
+      rawCheck.reasonCode === "bug_detail_mismatch" ||
+      rawCheck.reasonCode === "bug_deleted"
+    )
+      gap(`bug:${item.row.id}`, "Bug 详情与列表不一致。");
+    if (rawCheck.reasonCode === "release_detail_mismatch")
+      addReleaseGap(item.productId, "发布明细与列表不一致。");
+    let check: BugReleaseCheck = rawCheck;
+    if (rawCheck.releaseName !== undefined)
+      check = {
+        ...rawCheck,
+        releaseName:
+          sanitizeNotificationInlineText(
+            rawCheck.releaseName,
+            100,
+            scope.env,
+          ) ?? null,
+      };
+    item.entry.releaseCheck = check;
+    releaseSummary[check.status]++;
+  }
+
   return {
     mode: config.mode,
     products,
@@ -361,6 +601,7 @@ export async function notificationBugDiagnostics(
       permanentlySilentCount: row.historicalCount,
     })),
     bugs,
+    releaseSummary,
     gaps,
     completeness: gaps.length ? "partial" : "complete",
   };
