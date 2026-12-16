@@ -1,0 +1,81 @@
+import type { Kind } from "../core/catalog.js";
+import type { Context, Entity } from "../core/model.js";
+import { select } from "../core/policy.js";
+
+const CLOSED_STATUSES = new Set([
+  "closed", "cancel", "cancelled", "已关闭", "取消",
+]);
+const DONE_STATUSES = new Set([
+  "done", "closed", "finished", "completed", "已完成", "已关闭",
+]);
+const MUTABLE_TASK_STATUSES = new Set(["wait", "doing", "pause", "changed"]);
+const USABLE_EXECUTION_STATUSES = new Set(["wait", "doing", "active"]);
+
+export function norm(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isClosedStatus(status: string): boolean {
+  return CLOSED_STATUSES.has(norm(status));
+}
+
+export function isTaskDoneStatus(status: string): boolean {
+  return DONE_STATUSES.has(norm(status));
+}
+
+export function isTaskUnfinished(status: string): boolean {
+  return MUTABLE_TASK_STATUSES.has(norm(status));
+}
+
+export function isUsableExecution(status: string): boolean {
+  return USABLE_EXECUTION_STATUSES.has(norm(status));
+}
+
+export function isOfficialReleaseStatus(status: string): boolean {
+  return norm(status) === "normal";
+}
+
+export function isReviewType(type: string): boolean {
+  const value = norm(type);
+  return value === "review" || value === "评审" || value === "设计评审";
+}
+
+export function isReviewCompleted(status: string): boolean {
+  return ["done", "finished", "completed", "已完成"].includes(norm(status));
+}
+
+/** A closed task or a review for a previous version cannot authorize a design handoff. */
+export function currentReviews(ctx: Context, design: Entity<"story">): Entity<"task">[] {
+  if (!design.storyVersion) return [];
+  const linked = new Set((visibleRowsOrNull(ctx, "execution") ?? [])
+    .filter(e => e.productId === design.productId && design.executionIds.includes(e.id) && e.storyIds.includes(design.id))
+    .map(e => e.id));
+  return (visibleRowsOrNull(ctx, "task") ?? []).filter(t =>
+    t.productId === design.productId && t.storyId === design.id && t.storyVersion === design.storyVersion &&
+    linked.has(t.executionId) && isReviewType(t.type) && isReviewCompleted(t.status));
+}
+
+export function visibleRowsOrNull<K extends Kind>(ctx: Context, kind: K): Entity<K>[] | null {
+  if (ctx.snapshot.unavailable.includes(kind)) return null;
+  if (!ctx.principal.grants.some((g) => g.reads.includes(kind))) return null;
+  return select(ctx, kind);
+}
+
+export function leafTasks(tasks: readonly Entity<"task">[]): Entity<"task">[] {
+  const parentIds = new Set<number>();
+  for (const task of tasks) {
+    if (task.parentId !== null) parentIds.add(task.parentId);
+  }
+  return tasks.filter((task) => task.isParent !== true && !parentIds.has(task.id));
+}
+
+export function addUnique(list: string[], value: string): void {
+  if (!list.includes(value)) list.push(value);
+}
+
+export function mergeGaps(base: readonly string[], extra: readonly string[] = []): string[] {
+  const out: string[] = [];
+  for (const gap of base) addUnique(out, gap);
+  for (const gap of extra) addUnique(out, gap);
+  return out;
+}

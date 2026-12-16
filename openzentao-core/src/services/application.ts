@@ -1,0 +1,141 @@
+import { randomUUID } from "node:crypto";
+import { schemas, tools, unsupported, actions, type Action, type Input, type Kind, type Method } from "../core/catalog.js";
+import { BztError } from "../core/errors.js";
+import { today } from "../core/clock.js";
+import type { Context, Output, Snapshot } from "../core/model.js";
+import { failure, version, type Invoke } from "../core/transport.js";
+import type { Store } from "../core/store.js";
+import { digest, type Authority } from "../core/trust.js";
+import { resultSchemas } from "../core/result.js";
+import { Operations } from "./operations.js";
+import { allows } from "../core/policy.js";
+import { query } from "../domain/query.js";
+
+export interface Channel {
+  status():string;
+  list(ctx:Context,input:Input<"list_notifications">):Promise<Output>;
+  open(ctx:Context,ref:string):Promise<Output>;
+}
+const readKinds:Partial<Record<Method,Kind>> = {
+  query_products:"product",query_members:"member",query_executions:"execution",query_stories:"story",query_tasks:"task",
+  query_plans:"plan",query_bugs:"bug",query_releases:"release",query_builds:"build",
+};
+const actionKinds:Record<Action,Kind[]>={
+  "task.create":["execution","story"],"task.relink":["task","execution","story"],"task.reschedule":["task"],
+  "task.assign":["task"],"story.create":["product"],"story.edit":["story"],"story.assign":["story"],"story.handoff":["story"],
+};
+
+function canRead(ctx:Context,kind:Kind) {
+  return !ctx.snapshot.unavailable.includes(kind) && ctx.principal.grants.some(g=>
+    g.reads.includes(kind) && ctx.snapshot.nativeProducts.includes(g.productId));
+}
+function canAct(ctx:Context,action:Action) {
+  const has=(kind:Kind,productId:number)=>canRead(ctx,kind) && ctx.snapshot.rows.some(row=>
+    row.kind===kind && row.productId===productId && allows(ctx.principal,row,action)
+    && (row.kind!=="story" || (action==="story.handoff"?row.category==="design":row.type==="story")));
+  return ctx.snapshot.nativeProducts.some(id=>actionKinds[action].every(k=>has(k,id)));
+}
+
+export class Application {
+  readonly operations: Operations;
+  // Only a requested continuation can reuse rows. A live native check always precedes delivery.
+  private readonly pages=new Map<string,{snapshot:Snapshot; session:string; day:string; until:number}>();
+  constructor(readonly store:Store,readonly auth:Authority,readonly channel?:Channel) {
+    this.operations=new Operations(store,auth);
+    this.operations.recover();
+  }
+  invoke:Invoke=async (name,raw,token)=>{
+    let opId:string=randomUUID();
+    let actor="anonymous";
+    let cursor:string|undefined;
+    const known=Object.hasOwn(schemas,name);
+    const method=known ? name as Method : "unsupported";
+    try {
+      const binding=this.auth.bind(token), p=binding.principal;
+      actor=p.account;
+      if(!known || method==="unsupported")
+        throw new BztError("UNSUPPORTED","此操作没有开放",422);
+      if(method==="preview_operation" && raw && typeof raw==="object" && "changes" in raw && Array.isArray(raw.changes)) {
+        for(const change of raw.changes) {
+          if(typeof change?.kind==="string" && Object.hasOwn(unsupported,change.kind))
+            throw new BztError("UNSUPPORTED",unsupported[change.kind]!,422);
+        }
+      }
+      const parsed=schemas[method].safeParse(raw);
+      if(!parsed.success)throw new BztError("INVALID_INPUT","输入不符合该动作的严格契约",400);
+      const input=parsed.data;
+      if("opId" in input)opId=input.opId;
+      if(method!=="list_notifications" && "page" in input && (input.page??1)>1 &&
+         (!("pageStamp" in input) || !input.pageStamp))
+        throw new BztError("PAGE_STAMP_REQUIRED","从第二页起须携带第一页返回的 pageStamp",400);
+      const now=this.auth.time();
+      for(const [key,value] of this.pages)if(value.until<=now)this.pages.delete(key);
+      cursor="pageStamp" in input?input.pageStamp:undefined;
+      const reuse=cursor?this.pages.get(cursor):undefined;
+      const ctx:Context=reuse && reuse.session===p.sessionId && reuse.day===today(now)
+        ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
+      let output:Output;
+      switch(method) {
+        case "whoami":output={data:{account:actor,expiresAt:p.expiresAt,mode:this.auth.gateway.mode}};break;
+        case "capabilities":output={data:{version,mode:this.auth.gateway.mode,
+          channel:this.channel?.status()??"disabled",tools:tools.map(({name,access})=>{
+            const kind=readKinds[name as Method];
+            const blocked=kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
+              ? !this.channel || this.channel.status()==="disabled"
+              : name==="my_work" && !canRead(ctx,"task") && !canRead(ctx,"story") && !canRead(ctx,"bug");
+            return {name,access:blocked?"restricted":access};
+          }),
+          actions:actions.map(kind=>({kind,access:!this.auth.gateway.verified.includes(kind)?"unsupported":
+            canAct(ctx,kind)?"confirmation_required":"restricted"})),
+          unsupported,confirmation:"独立个人签名，最长 5 分钟，执行前复核对象和授权"}};break;
+        case "preview_operation":output=await this.operations.preview(ctx,input as Input<"preview_operation">);break;
+        case "confirm_operation":{
+          const args=input as Input<"confirm_operation">;
+          opId=args.opId;
+          output=await this.operations.confirm(ctx,binding,args);break;
+        }
+        case "get_operation":output=await this.operations.get(ctx,(input as Input<"get_operation">).opId);break;
+        case "list_notifications":
+          output=this.channel?await this.channel.list(ctx,input as Input<"list_notifications">):
+            {data:{items:[],page:1,limit:50,total:0,hasMore:false},gaps:["CHANNEL_DISABLED"]};break;
+        case "open_link":
+          if(!this.channel)throw new BztError("CHANNEL_DISABLED","未启用企微渠道",409);
+          output=await this.channel.open(ctx,(input as Input<"open_link">).ref);break;
+        default:{
+          output=query(ctx,method,input);
+          if(method!=="get_detail"){
+            const {page,limit,pageStamp,...where}=input as Input<"query_stories">;
+            const stamp=digest([p.sessionId,ctx.asOfDay,ctx.snapshot.revision,ctx.snapshot.visibility,method,limit??50,where,
+              ctx.snapshot.rows.map(r=>r.revision)]);
+            if(pageStamp && pageStamp!==stamp)
+              throw new BztError("RESULT_CHANGED","数据或权限已变化，请从第一页重查");
+            output.data={...output.data as object,pageStamp:stamp};
+          }
+        }
+      }
+      if(!["preview_operation","confirm_operation","get_operation"].includes(method))await this.auth.recheck(ctx,!!cursor);
+      this.auth.assertCurrent(p);
+      output.assertDelivery?.();
+      if(!resultSchemas[method].safeParse(output.data).success)
+        throw new BztError("OUTPUT_SCHEMA","业务结果不符合契约，已停止返回",502);
+      opId=output.opId??opId;
+      const gaps=[...new Set(output.gaps??[])];
+      this.store.audit(this.auth.time(),actor,method,opId,gaps.length?"partial":"ok");
+      if(output.data && typeof output.data==="object" && "pageStamp" in output.data && typeof output.data.pageStamp==="string") {
+        const stamp=output.data.pageStamp;
+        if("hasMore" in output.data && output.data.hasMore && !this.pages.has(stamp)) {
+          if(this.pages.size>=4)this.pages.delete(this.pages.keys().next().value!);
+          this.pages.set(stamp,{snapshot:ctx.snapshot,session:p.sessionId,day:ctx.asOfDay!,until:Math.min(p.expiresAt,now+60000)});
+        } else if(!("hasMore" in output.data && output.data.hasMore))this.pages.delete(stamp);
+      }
+      return {status:200,body:{ok:true,opId,untrusted:true,completeness:gaps.length?"partial":"complete",gaps,data:output.data}};
+    } catch(e) {
+      if(cursor)this.pages.delete(cursor);
+      const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
+      try { this.store.audit(this.auth.time(),actor,method,opId,error.code); }
+      catch {return failure(503,"STORE_UNAVAILABLE","无法保存审计，请按操作编号核实",opId);}
+      return failure(error.status,error.code,error.message,opId);
+    }
+  };
+  close(){this.pages.clear();this.store.close();}
+}

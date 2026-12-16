@@ -1,0 +1,56 @@
+import { BztError, expired, unavailable } from "../core/errors.js";
+import { identitySchema, snapshotSchema, type Gateway, type NativeResult, type Principal, type Snapshot } from "../core/model.js";
+import { changed } from "../core/trust.js";
+import type { Action, Change } from "../core/catalog.js";
+
+import { clock, today, type Clock } from "../core/clock.js";
+import { labUrl, nativeWrite } from "./write.js";
+export { labUrl };
+export class ZenTao implements Gateway {
+  readonly mode="zentao-22.6";
+  readonly verified:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign","story.handoff"];
+  readonly base:string;
+  calls=0;
+  constructor(url:string,private readonly time:Clock=clock) {this.base=labUrl(url);}
+  private async fetchPart(p:Principal,part:"check"|"snapshot"):Promise<unknown> {
+    this.calls++;
+    try {
+      const response=await fetch(this.base+"/api.php/v2/my/oztcore?part="+part,{
+        headers:{Token:p.nativeToken,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(5800),
+      });
+      if(response.status===401)expired();
+      if(response.status===403 || response.status===409)changed();
+      if(!response.body || (!response.ok && response.status!==503))unavailable();
+      const chunks:Buffer[]=[];
+      let length=0;
+      for await (const chunk of response.body) {
+        length+=chunk.length;
+        if(length>33554432)throw new BztError("TRUNCATED","原生结果超过投影上限",503);
+        chunks.push(Buffer.from(chunk));
+      }
+      const data:unknown=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if(!response.ok){
+        if(data && typeof data==="object" && "gaps" in data && Array.isArray(data.gaps) &&
+          data.gaps.some(g=>g==="row_budget_or_warning" || g==="response_budget"))
+          throw new BztError("TRUNCATED","原生批量读取超过限制，已丢弃整批结果",503);
+        unavailable();
+      }
+      return data;
+    } catch(e) {if(e instanceof BztError)throw e;return unavailable();}
+  }
+  async read(p:Principal) {
+    const result=snapshotSchema.safeParse(await this.fetchPart(p,"snapshot"));
+    if(!result.success)throw new BztError("NATIVE_SCHEMA","原生投影与 22.6 契约不一致",502);
+    return result.data;
+  }
+  async check(p:Principal) {
+    const result=identitySchema.safeParse(await this.fetchPart(p,"check"));
+    if(!result.success)unavailable();
+    return result.data;
+  }
+  async write(p:Principal,c:Change,before:Snapshot,key:string):Promise<NativeResult> {
+    if(!this.verified.includes(c.kind))return {status:"failed",code:"UNSUPPORTED"};
+    this.calls++;
+    return nativeWrite(this.base,p,c,before,key,today(this.time()));
+  }
+}

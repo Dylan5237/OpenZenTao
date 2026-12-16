@@ -1,0 +1,31 @@
+{
+  "name": "openzentao-core",
+  "version": "1.0.0",
+  "description": "OpenZenTao Core 1.0 · 同一个人授权、业务服务和企微应用",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test --test-concurrency=1 \"test/**/*.test.mjs\"",
+    "coverage": "npm run build && node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=\"dist/**/*.js\" --test-coverage-lines=80 \"test/**/*.test.mjs\"",
+    "test:lab": "npm run build && node scripts/accept-enrollment.mjs && node scripts/accept-lab.mjs",
+    "bench:lab": "npm run build && node scripts/benchmark-lab.mjs",
+    "access": "npm run build && node scripts/make-access.mjs",
+    "bundle": "npm run build && node ops/package/build.mjs",
+    "drill": "node ops/package/drill.mjs",
+    "start": "node dist/main.js",
+    "cli": "node dist/adapters/cli.js",
+    "mcp": "node dist/adapters/mcp.js"
+  },
+  "dependencies": {
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.0",
+    "typescript": "5.9.3"
+  }
+}

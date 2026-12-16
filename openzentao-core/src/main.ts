@@ -1,0 +1,69 @@
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { createHttpServer } from "./adapters/http.js";
+import { provision } from "./config.js";
+import { enroll, issueKey, revoke } from "./enrollment.js";
+import { openService } from "./services/runtime.js";
+
+const {values,positionals}=parseArgs({allowPositionals:true,options:{
+  state:{type:"string",default:".local/demo"}, port:{type:"string",default:"7819"},
+  lab:{type:"string"},simulate:{type:"boolean",default:false},
+  input:{type:"string"},out:{type:"string"},account:{type:"string"},purpose:{type:"string"},
+}});
+const dir=resolve(values.state);
+async function start() {
+  if(positionals.length!==1)throw new Error("命令无效");
+  if(positionals[0]==="keygen" && values.out && values.account) {
+    issueKey(values.account,resolve(values.out));
+    console.log("本人确认密钥已生成。仅向受信管理员提供 public.json。");
+    return;
+  }
+  if(positionals[0]==="enroll" && values.input) {
+    await enroll(dir,resolve(values.input),values.out?resolve(values.out):undefined);
+    console.log("原生身份和可见范围已复核，已更新该用途的授权。");
+    return;
+  }
+  if(positionals[0]==="revoke" && values.account && values.purpose) {
+    revoke(dir,values.account,values.purpose);
+    console.log("已撤销该用途的 Core 授权。");
+    return;
+  }
+  if(positionals[0]==="init") {
+    provision(dir,Number(values.port),values.lab,values.simulate?"simulated":"disabled");
+    console.log("隔离实例已初始化。clients 仅供相应本人使用，approvers 应单独保管。");
+    return;
+  }
+  if(positionals[0]!=="serve")throw new Error("命令无效");
+  const {conf,gateway,app,channel}=openService(dir);
+  let stopped=false;
+  let timer:NodeJS.Timeout|undefined;
+  let running:Promise<void>=Promise.resolve();
+  function scan() {
+    if(!channel || stopped)return;
+    running=channel.tick().then(result=>{
+      if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
+    },()=>console.error("企微模拟扫描失败，本轮不重放未知回执")).finally(()=>{
+      if(!stopped)timer=setTimeout(scan,5000);
+    });
+  }
+  const server=createHttpServer(app.invoke);
+  server.requestTimeout=15000;
+  server.headersTimeout=10000;
+  server.listen(conf.port,"127.0.0.1",()=>{
+    const address=server.address();
+    if(address && typeof address==="object") console.log(JSON.stringify({
+      mode:gateway.mode,url:"http://127.0.0.1:"+address.port,channel:app.channel?.status()??"disabled",
+    }));
+    scan();
+  });
+  function stop() {
+    if(stopped)return;
+    stopped=true;clearTimeout(timer);
+    server.close(()=>{void running.finally(()=>app.close());});
+  }
+  server.on("error",()=>{console.error("本机服务无法监听，请检查端口及配置");process.exitCode=1;stop();});
+  process.once("SIGTERM",stop);
+  process.once("SIGINT",stop);
+  process.once("disconnect",stop);
+}
+try {await start();}catch{console.error("命令失败，请核对命令、隔离配置、原生身份、用途与私有目录权限。");process.exitCode=1;}
