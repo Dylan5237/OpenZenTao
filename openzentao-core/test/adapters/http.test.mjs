@@ -1,9 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
+import { EventEmitter } from "node:events";
 import { adapterUrl, createFakeBackend, createFakeTools, startServer } from "./_helper.mjs";
 
-const { createHttpServer } = await import(adapterUrl("adapters/http.js"));
+const { createHttpServer, listenLoopback } = await import(adapterUrl("adapters/http.js"));
+
+test("动态端口跳过 Fetch 禁用值，固定端口拒绝时不改址，重选有上限", async () => {
+  const server = new EventEmitter();
+  const choices = [10080, 1719, 6667, 7801];
+  let attempts = 0, closed = 0;
+  server.listen = (port, host) => {
+    assert.equal(host, "127.0.0.1");
+    assert.equal(port, 0);
+    attempts++;
+    queueMicrotask(() => server.emit("listening"));
+  };
+  server.address = () => ({ port: choices.shift() ?? 10080 });
+  server.close = () => { closed++; queueMicrotask(() => server.emit("close")); };
+  await assert.rejects(listenLoopback(server, 10080), /FETCH_BLOCKED_PORT/);
+  assert.equal(attempts, 0);
+  assert.equal(await listenLoopback(server), 7801);
+  assert.equal(attempts, 4);
+  assert.equal(closed, 3);
+  await assert.rejects(listenLoopback(server), /NO_USABLE_HTTP_PORT/);
+  assert.equal(attempts, 20);
+  assert.equal(closed, 19);
+});
 
 test("HTTP 适配器支持 /healthz、/v1/openapi.json 与 POST /v1/{name}（含原生 Node fetch）", async (t) => {
   const backend = createFakeBackend();

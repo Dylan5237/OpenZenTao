@@ -10,7 +10,7 @@
 2. 从受信任来源核对两份归档和 `manifest.json` 的 SHA-256，再在同目录执行 `sha256sum -c SHA256SUMS`。摘要不能证明发布者身份。先在新目录解包，禁止覆盖旧服务或把状态放入程序目录。后端已附 Zod 4.3.6 和许可，运行无需联网安装依赖。
 3. 合成模式跳至第 5 步。原生验收使用下文专属实例。已验证环境为开源 22.6、研发视图 rnd、PHP 8.1.31、MariaDB 10.6.20、单主库，读写分离配置主动拒绝。核对两个镜像的 RepoDigest 和平台，脚本仅读取本地镜像。
 4. 禅道加载前将后端包的 `ops/zentao/custom` 下 6 个 PHP 文件按相对路径置入独立实验实例的 `/apps/zentao/extension/custom`。先保留该实例原文件，遇同名或同模块冲突先停止。依次为 `oztcore/access.php`、`oztcore/projection-detail.php`、`oztcore/projection.php`、`oztcore/read.php`、`my/ext/control/oztcore.php` 和 `common/ext/config/oztcore.php`。专属实验脚本已只读挂载整套扩展。扩展只为 my.work 下的个人会话提供固定只读快照和复核，使用原生模型与固定 SELECT，不建业务表。原生写通过既有 v1/v2 端点。扩展不应对外网开放。
-5. 在后端包目录执行 `node dist/main.js init --state ../ozt-state --port 7819`。追加 `--simulate` 可启用模拟企微。只有专属原生验收才追加 `--lab <本次实验的runtime.json路径>`。已有状态拒绝再次初始化，不要误建第二本操作台账。端口为 0 时系统分配，使用启动输出的地址。
+5. 在后端包目录执行 `node dist/main.js init --state ../ozt-state --port 7819`。追加 `--simulate` 可启用模拟企微。只有专属原生验收才追加 `--lab <本次实验的runtime.json路径>`。已有状态拒绝再次初始化，不要误建第二本操作台账。端口为 0 时系统分配，Core 会跳过 [Fetch 禁用的端口](https://fetch.spec.whatwg.org/#port-blocking)，使用启动输出的回环地址。指定固定端口时，若被占用或禁用则明确停止启动，不自动换址。
 6. 运行 `node dist/main.js serve --state ../ozt-state`。检查启动输出中的 mode、url、channel。GET `/healthz` 只证明进程正常。另用接入包和本人的短期凭据核实 `whoami`、`capabilities`、`query_products`、一笔跨账号拒绝和一笔当前详情。原生模式异常时没有合成数据回退。停止用 Ctrl+C 或 SIGTERM，等待进程退出和在途事务结束。
 
 ## 凭据与权限

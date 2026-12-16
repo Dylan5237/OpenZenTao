@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createDemo } from '../../dist/demo.js';
-import { createHttpServer } from '../../dist/adapters/http.js';
+import { createHttpServer, listenLoopback } from '../../dist/adapters/http.js';
 
 async function client(bin, args, contents, creds) {
   const proc=spawn(process.execPath,['dist/adapters/'+bin+'.js',...args],{
@@ -18,11 +18,7 @@ test('分别启动 HTTP、CLI、MCP 进程核对本人查询、拒绝和缺口',
   const demo=createDemo();
   const server=createHttpServer(demo.invoke);
   t.after(()=>{server.close();demo.close()});
-  do {
-    server.listen(0,'127.0.0.1');await once(server,'listening');
-    if(server.address().port>10000 || ![5060,5061,6000,6566,6665,6666,6667,6668,6669,6697,10080].includes(server.address().port))break;
-    server.close();await once(server,'close');
-  }while(true);
+  await listenLoopback(server);
   const url='http://127.0.0.1:'+server.address().port;
   const creds={OZT_URL:url,OZT_TOKEN:demo.tokens.alice};
   const input={productId:1,openedByMe:true,openOnly:true};
@@ -56,7 +52,7 @@ test('分别启动 HTTP、CLI、MCP 进程核对本人查询、拒绝和缺口',
 test('三端共享同一个签名挑战、强制规则、查重提示和回执，不能凭客户端确认字段提交',{timeout:60000},async t=>{
   const demo=createDemo({clock:()=>Date.parse("2026-12-16T10:00:00+08:00")});
   const server=createHttpServer(demo.invoke);
-  server.listen(0,"127.0.0.1");await once(server,"listening");
+  await listenLoopback(server);
   t.after(()=>{server.close();demo.close()});
   const url="http://127.0.0.1:"+server.address().port;
   const creds={OZT_URL:url,OZT_TOKEN:demo.tokens.alice};

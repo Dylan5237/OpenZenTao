@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {once} from "node:events";
+import {listenLoopback} from "../../dist/adapters/http.js";
 import {createServer} from "node:http";
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {resolve, join, dirname} from "node:path";
@@ -64,7 +64,7 @@ test("受信任的身份文件必须与原生账户匹配，轮换和撤销不�
       {...identity,nativeProducts:[1],rows:seed().filter(r=>r.productId===1),gaps:[],unavailable:[]};
     res.end(JSON.stringify(data));
   });
-  s.listen(0,"127.0.0.1");await once(s,"listening");
+  await listenLoopback(s);
   cleanup.push(()=>{s.closeAllConnections();s.close()});
   provision(dir,0);
   const conf=loadConfig(dir);

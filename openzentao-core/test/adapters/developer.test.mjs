@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { listenLoopback } from "../../dist/adapters/http.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -372,7 +373,7 @@ async function startMockOztServer(handler) {
       }
     });
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const addr = server.address();
   return {
     url: `http://127.0.0.1:${addr.port}`,

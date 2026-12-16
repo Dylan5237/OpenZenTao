@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { listenLoopback } from "../../dist/adapters/http.js";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -387,19 +388,7 @@ export function createFakeBackend() {
 }
 
 export async function startServer(server) {
-  await new Promise((resolve, reject) => {
-    const onErr = (err) => {
-      server.off("listening", onListen);
-      reject(err);
-    };
-    const onListen = () => {
-      server.off("error", onErr);
-      resolve();
-    };
-    server.once("error", onErr);
-    server.once("listening", onListen);
-    server.listen(0, "127.0.0.1");
-  });
+  await listenLoopback(server);
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
   const url = `http://127.0.0.1:${addr.port}`;

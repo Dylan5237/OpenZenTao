@@ -7,7 +7,7 @@ import { getLab } from "./lab-context.mjs";
 import { provision } from "../dist/config.js";
 import { openService } from "../dist/services/runtime.js";
 import { createHttpClient } from "../dist/adapters/client.js";
-import { createHttpServer } from "../dist/adapters/http.js";
+import { createHttpServer, listenLoopback } from "../dist/adapters/http.js";
 import { digest,signPreview } from "../dist/core/trust.js";
 
 export async function startLab(simulate=false) {
@@ -28,9 +28,7 @@ export async function startLab(simulate=false) {
   };
   const {app,gateway,channel,store}=openService(dir);
   const server=createHttpServer(app.invoke);
-  server.listen(0,"127.0.0.1");
-  await once(server,"listening");
-  const url="http://127.0.0.1:"+server.address().port;
+  const url="http://127.0.0.1:"+await listenLoopback(server);
   const env=account=>({OZT_URL:url,OZT_TOKEN:read("clients/"+account).token});
   const clients=Object.fromEntries(["alice","bob"].map(a=>[a,createHttpClient({url,token:env(a).OZT_TOKEN,timeoutMs:60000})]));
   const invoke=async(name,input={},account="alice")=>(await clients[account].invoke(name,input)).body;

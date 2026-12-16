@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createHttpServer } from "./adapters/http.js";
+import { createHttpServer, listenLoopback } from "./adapters/http.js";
 import { provision } from "./config.js";
 import { enroll, issueKey, revoke } from "./enrollment.js";
 import { openService } from "./services/runtime.js";
@@ -57,13 +57,15 @@ async function start() {
   const server=createHttpServer(app.invoke);
   server.requestTimeout=15000;
   server.headersTimeout=10000;
-  server.listen(conf.port,"127.0.0.1",()=>{
-    const address=server.address();
-    if(address && typeof address==="object") console.log(JSON.stringify({
-      mode:gateway.mode,url:"http://127.0.0.1:"+address.port,channel:app.channel?.status()??"disabled",
-    }));
-    scan();
-  });
+  let port: number;
+  try {
+    port=await listenLoopback(server,conf.port);
+  } catch {
+    app.close();
+    console.error("本机 HTTP 监听失败，请检查端口是否被占用或被 Fetch 禁用。可用端口 0 自动选择。");
+    process.exitCode=1;
+    return;
+  }
   function stop() {
     if(stopped)return;
     stopped=true;clearTimeout(timer);
@@ -73,5 +75,9 @@ async function start() {
   process.once("SIGTERM",stop);
   process.once("SIGINT",stop);
   process.once("disconnect",stop);
+  console.log(JSON.stringify({
+    mode:gateway.mode,url:"http://127.0.0.1:"+port,channel:app.channel?.status()??"disabled",
+  }));
+  scan();
 }
 try {await start();}catch{console.error("命令失败，请核对命令、隔离配置、原生身份、用途与私有目录权限。");process.exitCode=1;}

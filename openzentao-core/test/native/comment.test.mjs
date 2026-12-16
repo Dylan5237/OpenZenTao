@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { listenLoopback } from "../../dist/adapters/http.js";
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { ZenTao } from '../../dist/api/native.js';
@@ -45,7 +46,7 @@ async function mock(t, handler) {
       res.end(typeof out.body === 'string' ? out.body : JSON.stringify(out.body));
     } catch { res.destroy(); }
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(server);
   t.after(() => { server.closeAllConnections?.(); server.close(); });
   const address = server.address();
   return { base: `http://127.0.0.1:${address.port}`, calls };

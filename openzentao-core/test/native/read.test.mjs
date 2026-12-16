@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {listenLoopback} from '../../dist/adapters/http.js';
 import {createServer} from 'node:http';
 import {ZenTao,labUrl} from '../../dist/api/native.js';
 import {seed} from '../../dist/api/synthetic.js';
@@ -20,7 +20,7 @@ async function fixture(t){
     res.writeHead(state.status,{'Content-Type':'application/json',...(state.status===302?{location:'/forbidden'}:{})});
     res.end(state.raw??JSON.stringify(data));
   });
-  server.listen(0,'127.0.0.1');await once(server,'listening');
+  await listenLoopback(server);
   t.after(()=>{server.closeAllConnections();server.close()});
   const gateway=new ZenTao('http://127.0.0.1:'+server.address().port+'/zentao/',()=>now);
   const auth=new Authority(()=>({users:[cred.user]}),gateway,()=>now);
