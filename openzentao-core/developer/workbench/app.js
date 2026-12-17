@@ -116,7 +116,9 @@ function renderConnectionAndAuth(state) {
     const ver = state.connection.health?.version ?? "unknown";
     const rCount = state.connection.readTools.length;
     const wCount = state.connection.blockedWriteTools.length;
-    parts.push(`健康=ok (${ver})｜只读工具 ${rCount} 个｜已屏蔽写入工具 ${wCount} 个`);
+    parts.push(baseUrlEl.dataset.bound === "true"
+      ? `服务正常 (${ver})｜个人只读工具 ${rCount} 个`
+      : `健康=ok (${ver})｜只读工具 ${rCount} 个｜已屏蔽写入工具 ${wCount} 个`);
   } else if (state.connection.status === "error") {
     parts.push(`连接失败：${state.connection.error?.code ?? "ERROR"} - ${state.connection.error?.message ?? ""}`);
   } else {
@@ -511,4 +513,12 @@ window.addEventListener("hashchange", () => {
   void controller.captureHashRef();
 });
 
-void controller.init();
+void controller.init().then(async()=>{
+  if(baseUrlEl.dataset.bound!=="true")return;
+  tokenInputEl.closest("label").hidden=true;
+  clearTokenBtnEl.hidden=saveTokenBtnEl.hidden=true;
+  baseUrlEl.closest("section").querySelector(".muted-note").textContent="已绑定本机个人会话，退出时请关闭本地进程并运行 logout。";
+  await controller.checkConnection();
+  const result=await controller.saveToken("bound-session");
+  if(result.ok)await controller.loadProducts();
+});

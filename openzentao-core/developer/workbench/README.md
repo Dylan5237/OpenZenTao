@@ -1,5 +1,7 @@
 # OpenZenTao Core 1.0 · 最小只读桌面工作台
 
+广场包登录后，运行 `node --use-system-ca openzentao.mjs workbench` 并打开显示的回环地址，使用绑定的本人会话。下面的独立启动和手工填令牌步骤只用于其他接入方式。
+
 用于本地模拟联调与契约验收的极简桌面工作台（支持宽屏左右分栏与半屏自动堆叠分屏）：
 - **只读与凭据隔离**：仅监听 `127.0.0.1` 回环地址，严格 CSP（`script-src 'self'`、`img-src 'none'`、`form-action 'none'`、`frame-ancestors 'none'`）与 CSRF 同源校验；个人令牌 `OZT_TOKEN` 和跳转 `ref` 仅保存在页面私有内存变量中，不持久化、不记录日志；服务端仅放行只读查询工具白名单，拒绝写入工具（`403 WRITE_NOT_ALLOWED`）及未授权工具（`403 TOOL_NOT_ALLOWED`）；工作台绝不索取独立确认私钥。
 - **防误导、防串号与防旧返回覆盖**：基于凭据代际（`credentialEpoch`）、分通道递增序号与 `AbortController` 拦截快速连续点击或切换凭据时的旧请求回包；切换服务地址或切换/清空凭据立即清空上一账号的已加载需求、通知与详情；遇到 `UNAUTHORIZED` / `AUTH_CHANGED` 立即废弃当前分页游标并要求重新核验身份与重查。

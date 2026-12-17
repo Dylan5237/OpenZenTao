@@ -7,7 +7,7 @@ description: 使用本人 OpenZenTao 授权，只读查询工作清单、需求�
 
 ## 连接与身份
 
-使用员工包注册的 OpenZenTao MCP（stdio），也可在解压目录通过 `node dist/adapters/cli.js <工具名> -` 从标准输入传 JSON。地址和本人业务令牌来自已配置的进程环境。也可在 `node` 后用 `--env-file <个人配置文件>` 加载单独保存的地址。配置步骤见员工包根目录的 `ACCESS.md`。
+优先使用员工包注册的 OpenZenTao MCP（stdio）。未注册时使用广场包目录中的 `node --use-system-ca openzentao.mjs <工具名> -` 从标准输入传 JSON。未接入时请本人在自己的终端运行 `node --use-system-ca openzentao.mjs login`。不要读取密码或会话文件。以下环境变量方式只适用于旧的独立配置。地址和本人业务令牌来自已配置的进程环境。也可在 `node` 后用 `--env-file <个人配置文件>` 加载单独保存的地址。配置步骤见员工包根目录的 `ACCESS.md`。
 
 新会话或切换账号时先用 `whoami({})` 核对本人账号和授权，再用 `capabilities({})` 核对服务状态。身份不符或授权失效时中止查询，由本人恢复授权。个人身份由服务端从令牌识别。业务参数只填查询条件，令牌和确认材料留在各自的安全入口中。工具选择限定为员工包公开的只读查询，涉及新增、修改、审批、发送等请求时说明当前可查询的信息。
 

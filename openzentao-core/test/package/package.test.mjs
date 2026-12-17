@@ -103,6 +103,9 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
     "dist/adapters/cli.js",
     "dist/adapters/mcp.js",
     "developer/access/employee-client.mjs",
+    "openzentao.mjs",
+    "developer/workbench/server.mjs",
+    "developer/workbench/index.html",
     "developer/AI_QUICKSTART.md",
     "developer/skills/openzentao-daily/SKILL.md",
     "developer/skills/openzentao-developer/SKILL.md",
@@ -111,7 +114,7 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
     assert.ok(accessPaths.has(rel), rel);
   }
   for (const rel of accessPaths) {
-    assert.doesNotMatch(rel, /^(?:dist\/(?:main\.js|services\/|core\/signature\.js)|scripts\/|ops\/|node_modules\/|developer\/workbench\/)|\.(?:env|pem|key)$/);
+    assert.doesNotMatch(rel, /^(?:dist\/(?:main\.js|services\/|core\/signature\.js)|scripts\/|ops\/|node_modules\/)|\.(?:env|pem|key)$/);
   }
   verifyCandidate(out1, { requireEmployeeAccess: true });
 

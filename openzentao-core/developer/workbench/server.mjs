@@ -184,6 +184,10 @@ async function readJsonObjectBody(req, maxBytes) {
  * 仅提供内存级透传桥接（无持久化、无日志泄漏、无批量外发入口）。
  */
 export function createWorkbenchServer(options = {}) {
+  const session=options.session;
+  if(session && (new URL(session.url).origin!==session.url || !session.url.startsWith("https://") || !session.token))
+    throw new Error("Invalid bound session");
+  const allowed = (name) => READ_ONLY_TOOLS.has(name) && !(session && name === "get_operation");
   const csrfToken = randomBytes(24).toString("hex");
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
@@ -206,7 +210,8 @@ export function createWorkbenchServer(options = {}) {
       if (pathname === "/" && method === "GET") {
         setCommonHeaders(res, "text/html; charset=utf-8");
         res.writeHead(200);
-        res.end(INDEX_HTML_TEMPLATE.replace("{{OZT_CSRF}}", csrfToken));
+        const page=INDEX_HTML_TEMPLATE.replace("{{OZT_CSRF}}", csrfToken);
+        res.end(session?page.replace('value="http://127.0.0.1:7819"', 'readonly data-bound="true" value="'+session.url+'"'):page);
         return;
       }
 
@@ -250,6 +255,7 @@ export function createWorkbenchServer(options = {}) {
         let baseUrl;
         try {
           baseUrl = validateUpstreamBaseUrl(payload.baseUrl);
+          if(session && baseUrl!==session.url)throw new Error("Service address is fixed for this session");
         } catch (err) {
           const fail = makeFailure(
             400,
@@ -311,6 +317,10 @@ export function createWorkbenchServer(options = {}) {
           }
           try {
             const json = await upstream.json();
+            if (session && json?.paths) {
+              json.paths = Object.fromEntries(Object.entries(json.paths).filter(([key, spec]) =>
+                key.startsWith("/v1/") && allowed(key.slice(4)) && spec?.post?.["x-ozt-access"] === "read"));
+            }
             sendJson(res, upstream.status, json);
           } catch {
             const fail = makeFailure(502, "INVALID_RESPONSE", "Invalid JSON from /v1/openapi.json", opId);
@@ -336,7 +346,7 @@ export function createWorkbenchServer(options = {}) {
             sendJson(res, fail.status, fail.body);
             return;
           }
-          if (!READ_ONLY_TOOLS.has(toolName)) {
+          if (!allowed(toolName)) {
             const fail = makeFailure(
               403,
               "TOOL_NOT_ALLOWED",
@@ -352,7 +362,7 @@ export function createWorkbenchServer(options = {}) {
             sendJson(res, fail.status, fail.body);
             return;
           }
-          const rawToken = req.headers["x-ozt-token"];
+          const rawToken = session?.token ?? req.headers["x-ozt-token"];
           const token = typeof rawToken === "string" ? rawToken : "";
           if (token.trim().length === 0 || CONTROL_CHAR_REGEX.test(token) || /\s/.test(token)) {
             const fail = makeFailure(401, "UNAUTHORIZED", "Missing or malformed X-Ozt-Token header", opId);

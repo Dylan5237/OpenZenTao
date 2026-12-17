@@ -1331,3 +1331,51 @@ test("工作台并发保护：快速点击切换产品/引用、重复点下一�
   assert.equal(controller.getState().stories.items.length, 0);
   assert.equal(controller.getState().openLink.detail, null);
 });
+
+test("员工工作台只转发到本人登录的服务，浏览器不能替换或获取令牌，也不触发台账对账", async (t) => {
+  const session = { url: "https://read.example.test", token: "fixed-synthetic-session" };
+  const requests = [];
+  const wb = await startServer(createWorkbenchServer({
+    session,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/v1/openapi.json")) {
+        const read = { post: { "x-ozt-access": "read" } };
+        return Response.json({ paths: {
+          "/v1/whoami": read, "/v1/get_operation": read, "/v1/unknown": read,
+          "/v1/preview_operation": { post: { "x-ozt-access": "write" } },
+        } });
+      }
+      requests.push([url, init.headers.Authorization]);
+      return Response.json({ ok: true });
+    },
+  }));
+  t.after(() => wb.close());
+  const page = await (await fetch(wb.url)).text();
+  assert.ok(page.includes('readonly data-bound="true" value="' + session.url + '"'));
+  assert.ok(!page.includes(session.token));
+  const csrf = page.match(/<meta name="ozt-csrf" content="([^"]+)"/)[1];
+  async function invoke(name, baseUrl = session.url) {
+    const response = await fetch(wb.url + "/workbench/invoke", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Workbench-Csrf": csrf,
+        "X-Ozt-Token": "other-synthetic-session",
+      },
+      body: JSON.stringify({ name, baseUrl, input: {} }),
+    });
+    assert.ok(!(await response.text()).includes(session.token));
+    return response.status;
+  }
+  const spec = await fetch(wb.url + "/workbench/openapi", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Workbench-Csrf": csrf },
+    body: JSON.stringify({ baseUrl: session.url }),
+  });
+  assert.deepEqual(Object.keys((await spec.json()).paths), ["/v1/whoami"]);
+  assert.equal(await invoke("whoami", "https://elsewhere.example.test"), 400);
+  assert.equal(await invoke("get_operation"), 403);
+  assert.equal(await invoke("confirm_operation"), 403);
+  assert.equal(await invoke("whoami"), 200);
+  assert.deepEqual(requests, [[session.url + "/v1/whoami", "Bearer " + session.token]]);
+});

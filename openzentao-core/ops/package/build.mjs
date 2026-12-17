@@ -38,6 +38,11 @@ const SHARED_ACCESS_FILES = [
 ];
 const EMPLOYEE_PROJECT_FILES = {
   "ACCESS.md": "developer/access/ACCESS.md",
+  "openzentao.mjs": "developer/access/openzentao.mjs",
+  ...Object.fromEntries(["README.md","app.js","controller.mjs","index.html","server.mjs"].map(name=>{
+    const path="developer/workbench/"+name;
+    return [path,path];
+  })),
   "NOTIFICATIONS.md": "developer/access/NOTIFICATIONS.md",
   "developer/access/employee-client.mjs": "developer/access/employee-client.mjs",
   "developer/skills/openzentao-daily/SKILL.md": "developer/skills/openzentao-daily/SKILL.md",

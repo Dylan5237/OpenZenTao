@@ -5,7 +5,7 @@ description: 通过 OpenZenTao Core 1.0 共用契约（公开 HTTP API、CLI 或
 
 # OpenZenTao Core 1.0 开发者接入规范
 
-员工接入包提供只读版 `tools.json`、`openapi.json`、`examples.json`，并保留查询脚本和通用 HTTP 客户端。首次接入按包根目录 `ACCESS.md` 准备个人地址文件和进程授权。日常问答使用 `openzentao-daily`。本文的写入与确认章节描述有相应权限的完整服务接入，独立确认端由管理员另行提供。
+员工接入包提供只读版 `tools.json`、`openapi.json`、`examples.json`，并保留查询脚本和通用 HTTP 客户端。使用广场版时先运行 `node --use-system-ca openzentao.mjs whoami`。让 AI 通过 MCP 或 `node --use-system-ca openzentao.mjs <工具> -` 接受 JSON，使用 `workbench` 启动同包示例。首次接入按包根目录 `ACCESS.md` 完成本人登录，无需另配令牌。日常问答使用 `openzentao-daily`。本文的写入与确认章节描述有相应权限的完整服务接入，独立确认端由管理员另行提供。
 
 ## 1. 架构边界与客户端原则
 
