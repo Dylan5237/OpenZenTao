@@ -4,17 +4,27 @@ import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {createHttpServer,listenLoopback} from "../../dist/adapters/http.js";
+import {nativeWebOrigin} from "../../dist/wecom/production.js";
 import {openService} from "../../dist/services/runtime.js";
 import {configSchema} from "../../dist/config.js";
 
-const localFetch=globalThis.fetch;
+test("直达地址固定为原生站点，拒绝外网明文、凭据、任意路径和参数",()=>{
+  for(const value of ["https://zentao.example.invalid","http://10.1.2.3:9000","http://172.16.0.1","http://192.168.0.1"]){
+    assert.equal(nativeWebOrigin(value),value);
+  }
+  for(const value of [undefined,"http://example.invalid","http://172.32.1.2","http://127.0.0.1",
+    "https://a@b","https://example.invalid/path","https://example.invalid?m=bug","https://example.invalid#ref=x",
+    "https://example.invalid)","file:///etc","javascript:alert(1)"]){
+    assert.throws(()=>nativeWebOrigin(value));
+  }
+});
+
 const minute=60000,day=1440*minute;
 function pilot(t,mode="send"){
   const dir=mkdtempSync(join(tmpdir(),"ozt-notice-"));
   const vault=join(dir,"credentials"),state=join(dir,"state"),central=join(dir,"policy");
   for(const path of [vault,state,central])mkdirSync(path);
-  const env={CREDENTIALS_DIRECTORY:vault,OZT_GRANT_DB:join(dir,"grant.db"),OZT_POLICY_DIR:central};
+  const env={OZT_NATIVE_WEB_ORIGIN:"https://zentao.example.invalid",CREDENTIALS_DIRECTORY:vault,OZT_GRANT_DB:join(dir,"grant.db"),OZT_POLICY_DIR:central};
   for(const [key,value] of Object.entries(env)){
     const saved=process.env[key];
     process.env[key]=value;
@@ -149,8 +159,11 @@ test("新旧任务边界、改期真实历史、原生反馈唯一命中、只�
   await Promise.all([w.tick(),w.tick()]);
   assert.equal(w.posts.length,3);
   const login=await w.service.sessions.invoke("login",{account:"owner",password:"test"},"");
-  for(const item of w.posts){
-    const ref=item.markdown.content.match(/\/notify\/#ref=([\w-]+)/)[1];
+  assert.doesNotMatch(all,/工作台|#ref=|\/notify\/|token=/);
+  for(const [kind,id] of [["task",11],["task",13],["bug",103]]){
+    assert.ok(all.includes("(https://zentao.example.invalid/index.php?m="+kind+"&f=view&"+kind+"ID="+id+")"));
+  }
+  for(const {ref} of w.service.store.db.prepare("select ref from wecom_messages where status='accepted'").all()){
     const out=await w.service.app.invoke("open_link",{ref},login.body.data.token);
     assert.ok(out.body.ok,JSON.stringify(out.body.error));
     assert.ok([11,13,103].includes(out.body.data.id));
@@ -172,7 +185,10 @@ test("20:00 静默，08:30 当日及首次逾期，工作日 09:00 日报包含�
   assert.doesNotMatch(JSON.stringify(w.posts),/【即将到期】/);
   w.now+=30*minute;
   assert.equal((await w.tick()).accepted,1);
-  assert.match(w.posts.at(-1).markdown.content,/逾期 1 项.*今日到期 1 项.*临期 1 项/);
+  const daily=w.posts.at(-1).markdown.content;
+  assert.match(daily,/逾期 1 项.*今日到期 1 项.*临期 1 项/);
+  assert.doesNotMatch(daily,/工作台|#ref=|\/notify\//);
+  for(const id of [11,12,13])assert.ok(daily.includes("(https://zentao.example.invalid/index.php?m=task&f=view&taskID="+id+")"));
   w.start();await w.tick();assert.equal(w.posts.length,4);
   w.now=Date.UTC(2026,11,19,1);await w.tick();
   assert.equal(w.posts.filter(x=>x.markdown.content.includes("任务日报")).length,1);
@@ -202,8 +218,6 @@ test("未知回执不重发，跨午夜按滚动 24 小时计数，重启后保�
 
 test("经单独批准的测试账号只投本轮记录给原唯一收件人，不继承其权限或累计上限",async t=>{
   const w=pilot(t);
-  w.start();
-  assert.equal(w.service.demoCard,undefined);
   w.settings.limits.quota.max="unlimited";
   assert.throws(()=>w.start());
   w.ticket.maximum="unlimited";
@@ -226,36 +240,7 @@ test("经单独批准的测试账号只投本轮记录给原唯一收件人，�
   assert.ok(w.posts.every(p=>p.touser==="test-id"));
   assert.equal(w.service.store.db.prepare("select count(*) n from wecom_quota").get().n,7);
   w.start();await w.tick();assert.equal(w.posts.length,7);
-  const {demoCard,sessions,app,store}=w.service;
-  const refFor=id=>store.db.prepare("select ref from wecom_messages where object_id=?").get(id).ref;
-  const ref=refFor(37);
-  const card=await demoCard(ref);
-  assert.deepEqual(card,{event:"task_assigned",at:w.now,kind:"task",id:37,title:"验收",status:"doing",deadline:"2026-12-22"});
-  assert.equal((await demoCard(refFor(68))).event,"bug_accepted");
-  await assert.rejects(demoCard("A".repeat(32)));
-  const origin=w.server.access.origin;
-  const server=createHttpServer(app.invoke,{sessions:sessions.invoke,origin,demoCard});
-  t.after(()=>server.close());
-  const base="http://127.0.0.1:"+await listenLoopback(server);
-  const headers={origin,"sec-fetch-site":"same-origin",Authorization:"Bearer "+ref};
-  const request=(path,opts={})=>localFetch(base+path,{method:"POST",headers,...opts});
-  const ok=await request("/demo/card");
-  assert.equal(ok.status,200);
-  assert.deepEqual((await ok.json()).data,card);
-  assert.equal((await request("/demo/card",{headers:{...headers,origin:"https://other.invalid"}})).status,403);
-  assert.equal((await request("/demo/card",{body:"{}"})).status,403);
-  assert.equal((await request("/demo/card",{headers:{origin}})).status,403);
-  const denied=await request("/v1/open_link",{headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({ref})});
-  assert.notEqual(denied.status,200);
-  const then=w.now;
-  w.now+=day;
-  await assert.rejects(demoCard(ref));
-  w.now=then;
-  store.db.prepare("update wecom_messages set status='unknown' where ref=?").run(ref);
-  await assert.rejects(demoCard(ref));
-  store.db.prepare("update wecom_messages set status='accepted' where ref=?").run(ref);
   w.policy.access.revoked=["receiver"];w.save();
-  await assert.rejects(demoCard(ref));
   w.now+=minute;w.rows.push({...task,id:65,assignmentId:165,assignmentAt:w.now});await w.tick();
   assert.equal(w.posts.length,7);
 });

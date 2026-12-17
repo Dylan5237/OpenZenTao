@@ -16,6 +16,7 @@ export interface NoticeFields {
   omitLink?: boolean;
   missingHistory?: boolean;
   readOnly?: boolean;
+  nativeOrigin?: string;
   operatorRestricted?: boolean;
 }
 
@@ -44,7 +45,15 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
   const task="> 任务：#"+id+(name?" "+name:"");
   const date=field(f.deadline,40)||"未知";
   const lines:string[]=[];
-  const link=url && !f.omitLink ? "\n[打开禅道工作台]("+url.replaceAll("(","%28").replaceAll(")","%29")+")" : "";
+  const origin=f.readOnly?f.nativeOrigin:undefined;
+  const native=(kind:"task"|"bug",key:number)=>{
+    if(!Number.isSafeInteger(key) || key<=0)throw Error("原生条目编号不合法");
+    return origin+"/index.php?m="+kind+"&f=view&"+kind+"ID="+key;
+  };
+  const bug=event==="bug_accepted" || event==="bug_release_check";
+  const link=f.omitLink?"":origin?(event==="task_digest"?"":bug?
+    "\n[查看禅道 Bug]("+native("bug",id)+")":"\n[查看禅道任务]("+native("task",id)+")"):
+    url?"\n[打开禅道工作台]("+url.replaceAll("(","%28").replaceAll(")","%29")+")":"";
   switch(event){
     case "bug_accepted":
     case "bug_release_check":{
@@ -54,7 +63,7 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
       lines.push(name?"> 问题：#"+id+" "+name:"> 编号：Bug #"+id);
       if(module)lines.push("> 模块："+module);
       if(accepted)lines.push("> 状态："+info("已受理"),"您反馈的问题已确认为 BUG，已受理。",
-        comment(f.omitLink?"如需了解进展，请通过原反馈渠道联系。":"后续处理进展可在禅道工作台查看。"));
+        comment(f.omitLink?"如需了解进展，请通过原反馈渠道联系。":origin?"可在原生禅道查看处理进展。":"后续处理进展可在禅道工作台查看。"));
       else lines.push(...(f.omitLink?[]:["> 版本："+info(field(f.release)||"版本名称请到工作台查看")]),
         comment("请协助验收；如仍有问题请按原渠道反馈。"));
       break;
@@ -94,7 +103,8 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
       const end=comment(f.readOnly?"仅统计本人可见、已确认产品归属的未完成任务。临期按未来 3 个工作日计算。":"请进入工作台查看全部任务。");
       outer:for(const [key,label] of groups)for(const item of f.items){
         if(item.risk!==key)continue;
-        const detail="> "+label+" · #"+item.id+" "+field(item.name,72)+" · "+field(item.deadline,40);
+        const number=origin && !f.omitLink?"[任务 #"+item.id+"]("+native("task",item.id)+")":"#"+item.id;
+        const detail="> "+label+" · "+number+" "+field(item.name,72)+" · "+field(item.deadline,40);
         if(Buffer.byteLength([...lines,detail,end].join("\n")+link)>limit)break outer;
         lines.push(detail);
       }

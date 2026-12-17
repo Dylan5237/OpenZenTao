@@ -53,7 +53,7 @@ export function openService(dir:string) {
       try{
         const transport=configuredTransport(conf,readSettings,clock,secret);
         if(conf.channel==="wecom" && conf.selfNotice!=="observe")secret();
-        channel=new Wecom(store,auth,readSettings,transport);
+        channel=new Wecom(store,auth,readSettings,transport,pilot?.nativeOrigin);
       }catch(error){
         if(conf.channel!=="wecom" || pilot)throw error;
         // Keep normal business available. A configuration error never selects simulation or sends.
@@ -62,9 +62,6 @@ export function openService(dir:string) {
     }
     channel?.recoverInterrupted();
     const app=new Application(store,auth,channel,sessions);
-    const demo=pilot?.demo;
-    const demoCard=demo && conf.selfNotice==="send" && channel
-      ?(ref:string)=>channel.demoCard(ref,demo.prefix):undefined;
-    return {conf,gateway,app,auth,store,channel,sessions,demoCard};
+    return {conf,gateway,app,auth,store,channel,sessions};
   }catch(error){store.close();throw error;}
 }

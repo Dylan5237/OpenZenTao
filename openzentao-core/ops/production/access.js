@@ -1,15 +1,7 @@
 const el=id=>document.getElementById(id);
 let token, page=1, stamp;
-const notice=location.pathname==="/notify/";
-const ref=notice?/^#ref=([A-Za-z0-9_-]{24,128})$/.exec(location.hash)?.[1]:undefined;
-if(notice){
-  history.replaceState(null,"",location.pathname);
-  el("title").textContent="查看企微通知详情";
-  el("explain").textContent=ref?"请用接收该消息的本人禅道账号登录，重新核对权限与当前业务记录。":"请从企微原消息打开有效链接。";
-  el("login").hidden=!ref;
-}
 async function post(path,body,auth=token){
-  const response=await fetch((notice?"/notify":"")+path,{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",
+  const response=await fetch(path,{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",
     headers:{"Content-Type":"application/json",...(auth?{Authorization:"Bearer "+auth}:{})},body:JSON.stringify(body)});
   const result=await response.json();
   if(!result.ok)throw new Error(result.error?.code??"UNAVAILABLE");
@@ -20,7 +12,7 @@ function showLogin(){
   el("items").replaceChildren();
   el("login").hidden=false;
   el("logout").hidden=el("next").hidden=true;
-  el("title").textContent=notice?"查看企微通知详情":"查看我的工作";
+  el("title").textContent="查看我的工作";
   el("explain").hidden=false;
 }
 async function query(){
@@ -28,19 +20,6 @@ async function query(){
   el("next").disabled=true;
   el("status").textContent="正在核对本人权限和工作清单…";
   try{
-    if(notice){
-      if(!ref)throw Error("LINK_EXPIRED");
-      const {data,completeness}=await post("/v1/open_link",{ref});
-      if(token!==original)return;
-      const daily=data.kind==="digest";
-      el("title").textContent=daily?data.day+" · 个人任务日报":(data.kind==="task"?"任务":"Bug")+" #"+data.id;
-      const line=document.createElement("li");
-      line.textContent=daily?"已逾期 "+data.overdue+" 项，今日到期 "+data.today+" 项，临期 "+data.soon+" 项。":
-        data.title+" · "+data.status+(data.deadline?" · 截止 "+data.deadline:"");
-      el("items").replaceChildren(line);
-      el("status").textContent="已按本人当前权限核对。"+(completeness==="partial"?"部分关联无法核实，请对照原生禅道。":"");
-      return;
-    }
     const result=await post("/v1/my_work",{openOnly:true,limit:20,page,pageStamp:stamp});
     if(token!==original)return;
     const data=result.data;
@@ -62,11 +41,6 @@ async function query(){
     el("items").replaceChildren();
     el("title").textContent="我的工作";
     if(["AUTH_CHANGED","UNAUTHORIZED"].includes(e.message)){showLogin();el("status").textContent="授权已变更或过期，请重新登录。";return;}
-    if(notice){
-      el("title").textContent="企微通知详情";
-      el("status").textContent=e.message==="LINK_EXPIRED"?"链接已过期。":"消息、业务状态或授权已变化，未显示历史内容。请核对原生禅道。";
-      return;
-    }
     page=0;stamp=undefined;
     el("status").textContent="本次读取未完成，请重新查询。";
     el("next").hidden=false;

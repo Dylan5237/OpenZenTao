@@ -20,7 +20,7 @@ form{align-items:end!important}p{color:#48635c}li{border-top:1px solid #e0eae5;p
 <section>
 <div class="row"><h1 id="title">查看我的工作</h1><button id="logout" hidden>退出</button></div>
 <p id="explain">用本人禅道账号登录，查看指派给我的未关闭需求、任务和 Bug。</p>
-<form class="row" id="login" method="post" action="./session/login">
+<form class="row" id="login" method="post" action="/session/login">
 <label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
 <label>密码<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
 <button id="enter">登录并查询</button>
@@ -34,5 +34,5 @@ form{align-items:end!important}p{color:#48635c}li{border-top:1px solid #e0eae5;p
 <p>试着问它「按产品列出我提出但还没关闭的需求，标明负责人和当前阶段。」</p>
 <small>网页会话仅保存在本页内存中。离开前请退出。这里只展示你在原生禅道和 Core 均有权查看的数据。</small>
 </main>
-<script type="module" src="./access.js"></script>
+<script type="module" src="/access.js"></script>
 </html>

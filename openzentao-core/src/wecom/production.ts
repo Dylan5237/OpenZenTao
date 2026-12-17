@@ -57,6 +57,17 @@ export function privateCredential(path:string,stat:Stats){
   return parent.isDirectory() && parent.uid===0 && parent.gid===0 && !(parent.mode&0o027);
 }
 
+// The employee-facing ZenTao site may differ from the private projection gateway.
+// Only link to an operator-pinned origin. No session, ref, or object text enters a URL.
+export function nativeWebOrigin(value:string|undefined){
+  if(!value)changed();
+  const url=new URL(value);
+  const intranet=/^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(url.hostname);
+  if(value!==url.origin || !/^[a-zA-Z0-9.-]+$/.test(url.hostname) ||
+     (url.protocol!=="https:" && !(url.protocol==="http:" && intranet)))changed();
+  return url.origin;
+}
+
 export function productionNotice(initial:Config,now:()=>number){
   const dir=process.env.CREDENTIALS_DIRECTORY,legacy=process.env.OZT_GRANT_DB,service=process.env.OZT_POLICY_DIR;
   if(!initial.selfNotice || !dir || !legacy || !service || ![dir,legacy,service].every(isAbsolute))changed();
@@ -104,5 +115,5 @@ export function productionNotice(initial:Config,now:()=>number){
     if(c.selfNotice==="observe")q.max=0;
     return s;
   }
-  return {validate,demo:t.demo,users:(c:Config)=>{assertScope(c);return users;}};
+  return {validate,demo:t.demo,nativeOrigin:nativeWebOrigin(process.env.OZT_NATIVE_WEB_ORIGIN),users:(c:Config)=>{assertScope(c);return users;}};
 }
