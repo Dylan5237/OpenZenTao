@@ -55,19 +55,20 @@ trait OztProjectionDetail
         return $text;
     }
 
-    /** Add bounded native details to the already visible tasks. */
-    private function taskDetails(array &$tasks, array $visibleAccounts): void
+    /** The previous projection can still be in the PHP opcode cache during an upgrade. */
+    private function taskDetails(array &$tasks, array $visibleAccounts, array $stories = []): void
     {
         if (!$tasks) return;
         $taskIds = $this->ids(array_keys($tasks));
 
-        $teamRows = $this->rows('SELECT id,task,account,status,`order` AS teamOrder FROM ' . TABLE_TASKTEAM .
+        $teamRows = $this->rows('SELECT id,task,account,status,storyVersion,`order` AS teamOrder FROM ' . TABLE_TASKTEAM .
             " WHERE task IN ($taskIds) ORDER BY task,`order`,id");
-        $rawTeamCount = [];
+        $rawTeamCount = $confirmedVersions = [];
         foreach ($teamRows as $r) {
             $taskId = (int)$r['task'];
             if (!isset($tasks[$taskId])) continue;
             $rawTeamCount[$taskId] = ($rawTeamCount[$taskId] ?? 0) + 1;
+            if ($r['account'] === $this->account) $confirmedVersions[$taskId] = $r['storyVersion'];
             $account = $this->accountName($r['account']);
             $productId = (int)$tasks[$taskId]['productId'];
             $order = (int)$r['teamOrder'];
@@ -79,6 +80,13 @@ trait OztProjectionDetail
             $tasks[$taskId]['team'][] = ['account' => $account, 'status' => (string)$r['status'], 'order' => $order];
         }
         foreach ($tasks as $taskId => &$task) {
+            // Match ZenTao's personal task status, using only a visible linked story.
+            $story = $stories[$task['storyId']] ?? null;
+            $confirmed = (int)($confirmedVersions[$taskId] ?? $task['storyVersion'] ?? 0);
+            if ($story && $story['status'] === 'active' && !in_array($task['status'], ['cancel','closed'], true)
+                && (int)$story['storyVersion'] > $confirmed) {
+                $task['status'] = 'changed';
+            }
             $mode = strtolower(trim((string)$task['mode']));
             if (in_array($mode, ['multi', 'linear'], true) && ($rawTeamCount[$taskId] ?? 0) === 0) {
                 $task['gaps'][] = 'TASK_TEAM_UNVERIFIED';
@@ -143,7 +151,7 @@ trait OztProjectionDetail
             $task['deadlineEvents'] = $list;
             if ($broken) $task['gaps'][] = 'TASK_DEADLINE_HISTORY_INCOMPLETE';
             $task['revision'] = hash('sha256', json_encode([
-                $task['revision'], $task['team'], $task['assignmentId'], $task['deadlineEvents'], $task['gaps'],
+                $task['revision'], $task['status'], $task['team'], $task['assignmentId'], $task['deadlineEvents'], $task['gaps'],
             ], JSON_THROW_ON_ERROR));
         }
         unset($task);

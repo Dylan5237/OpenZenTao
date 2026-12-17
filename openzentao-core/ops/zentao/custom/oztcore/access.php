@@ -166,7 +166,7 @@ trait OztNativeAccess
             [TABLE_TEAM, 'id,root,type,account,limited', "type='execution' AND root IN ($sprints)"],
             [TABLE_USER, 'id,account,realname,deleted', "account IN (SELECT account FROM " . TABLE_TEAM . " WHERE type='execution' AND root IN ($sprints))"],
             [TABLE_PROJECT, 'id,name,status,`begin`,`end`', "id IN ($sprints)"],
-            [TABLE_PRODUCT, 'id,name,status', "id IN ($products)"],
+            [TABLE_PRODUCT, 'id,name,status,type', "id IN ($products)"],
             [TABLE_STORYSPEC, 'id,story,version,SHA2(spec,256),SHA2(verify,256)',
                 "(story,version) IN (SELECT id,version FROM " . TABLE_STORY . " WHERE product IN ($products))"],
             [TABLE_RELATION, 'id,AType,AID,BType,BID,relation', "relation IN ('linkedto','linkedfrom') AND (AID IN (SELECT id FROM " . TABLE_STORY . " WHERE product IN ($products)) OR BID IN (SELECT id FROM " . TABLE_STORY . " WHERE product IN ($products)))"],
@@ -177,7 +177,7 @@ trait OztNativeAccess
                 FROM $table WHERE $where GROUP BY bucket";
         }
         $proofs[] = "SELECT 15 source, FLOOR(tt.id/1000) bucket,
-            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(tt.id,tt.task,tt.account,tt.status,tt.`order`),256) ORDER BY tt.id SEPARATOR ';'),256) digest
+            SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(tt.id,tt.task,tt.account,tt.status,tt.storyVersion,tt.`order`),256) ORDER BY tt.id SEPARATOR ';'),256) digest
             FROM " . TABLE_TASKTEAM . " tt
             WHERE tt.task IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints)) GROUP BY bucket";
         $proofs[] = "SELECT 16 source, FLOOR(r.id/1000) bucket,

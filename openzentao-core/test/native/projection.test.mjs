@@ -39,7 +39,7 @@ test("任务投影保留原生 type，并批量投影原生团队、指派与改
   assert.match(projection, /t\.module,t\.closedReason/);
   assert.match(projection, /'team'\s*=>\s*\[\]/);
   assert.match(detail, /TABLE_TASKTEAM/);
-  assert.match(detail, /SELECT id,task,account,status,`order` AS teamOrder FROM/);
+  assert.match(detail, /SELECT id,task,account,status,storyVersion,`order` AS teamOrder FROM/);
   assert.match(detail, /isset\(\$visibleAccounts\[\$productId\]\[\$account\]\)/);
   assert.match(detail, /TASK_TEAM_PARTIAL/);
   assert.match(detail, /TASK_TEAM_UNVERIFIED/);
@@ -122,7 +122,7 @@ test("新增查询保持只读、固定批量、参数只来自已校验 ID，�
 
 test("原生内容变化全部进入行 revision 与实时 visibility 指纹", () => {
   assert.match(detail, /\$task\['revision'\] = hash\('sha256', json_encode\(\[/);
-  assert.match(detail, /\$task\['revision'\], \$task\['team'\], \$task\['assignmentId'\], \$task\['deadlineEvents'\], \$task\['gaps'\]/);
+  assert.match(detail, /\$task\['revision'\], \$task\['status'\], \$task\['team'\], \$task\['assignmentId'\], \$task\['deadlineEvents'\], \$task\['gaps'\]/);
   assert.match(detail, /\$story\['revision'\] = hash\('sha256', json_encode\(\[\$story\['revision'\], \$review\]/);
   for (const marker of [
     "TABLE_TASKTEAM", "TABLE_STORYREVIEW", "TABLE_HISTORY",
@@ -194,4 +194,23 @@ test("版本历史动作归属与时间影响授权指纹，范围覆盖不返�
   assert.ok(projection.includes("SELECT DISTINCT pp.product FROM"));
   assert.ok(projection.includes("e.id NOT IN ($sprintIds) OR e.project NOT IN ($projectIds)"));
   assert.ok(projection.includes("!isset($productRowIndex[$row['productId']])"));
+});
+
+test("普通产品空分支保留主干需求，其他分支精确匹配，需求可见性和数据版本同时复核", () => {
+  assert.ok(projection.includes("$r['productType'] === 'normal' && $branch === '0'"));
+  assert.ok(projection.includes("$branch === '0' || in_array($branch, explode(',', $branches), true)"));
+  assert.ok(projection.includes("if (!$matches || !isset($stories[$s]))"));
+  assert.ok(projection.includes("s.product=p.product"));
+  assert.ok(access.includes("[TABLE_PRODUCT, 'id,name,status,type'"));
+});
+
+test("需求变更按本人确认版本标记 changed，不恢复已关闭或取消的任务，执行归属缺失则提示进度缺口", () => {
+  assert.ok(detail.includes("if ($r['account'] === $this->account) $confirmedVersions[$taskId]"));
+  assert.ok(detail.includes("$confirmedVersions[$taskId] ?? $task['storyVersion'] ?? 0"));
+  assert.ok(detail.includes("$story = $stories[$task['storyId']] ?? null;"));
+  assert.ok(detail.includes("$story['status'] === 'active' && !in_array($task['status'], ['cancel','closed'], true)"));
+  assert.ok(detail.includes("(int)$story['storyVersion'] > $confirmed"));
+  assert.ok(detail.includes("$task['status'] = 'changed';"));
+  assert.ok(access.includes("tt.status,tt.storyVersion,tt.`order`"));
+  assert.match(projection, /if \(!isset\(\$executions\[\$e\]\[\$p\]\) [^\n]+ \{\s*if \(isset\(\$products\[\$p\]\)\) \$productGaps\[\$p\] = true;\s*continue;/);
 });

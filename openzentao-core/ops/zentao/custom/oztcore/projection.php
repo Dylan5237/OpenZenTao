@@ -252,12 +252,19 @@ trait OztProjection
                 " WHERE deleted='0' AND product IN ($productIds) ORDER BY id") as $r) {
                 $plans[$r['id']] = $this->base('plan',$r) + ['begin'=>$this->day($r['begin']),'end'=>$this->day($r['end']),'storyIds'=>[]];
             }
-            foreach ($this->rows('SELECT ps.plan,ps.story FROM ' . TABLE_PLANSTORY . ' ps JOIN ' . TABLE_PRODUCTPLAN .
-                ' p ON p.id=ps.plan JOIN ' . TABLE_STORY . " s ON s.id=ps.story AND s.product=p.product
-                WHERE p.product IN ($productIds) AND p.deleted='0' AND s.deleted='0' AND FIND_IN_SET(s.branch,p.branch) ORDER BY ps.id") as $r) {
+            foreach ($this->rows('SELECT ps.plan,ps.story,p.branch planBranches,s.branch storyBranch,product.type productType
+                FROM ' . TABLE_PLANSTORY . ' ps JOIN ' . TABLE_PRODUCTPLAN . ' p ON p.id=ps.plan JOIN ' .
+                TABLE_PRODUCT . ' product ON product.id=p.product JOIN ' . TABLE_STORY . " s ON s.id=ps.story AND s.product=p.product
+                WHERE p.product IN ($productIds) AND p.deleted='0' AND s.deleted='0' ORDER BY ps.id") as $r) {
                 $s=(int)$r['story']; $p=(int)$r['plan'];
                 if (!isset($plans[$p])) continue;
-                if (!isset($stories[$s])) { $plans[$p]['gaps'][]='STORY_UNVERIFIED'; continue; }
+                // 22.6 normal products also use an empty plan branch. Branch zero is shared.
+                $branches=(string)$r['planBranches'];
+                $branch=(string)$r['storyBranch'];
+                $matches=$branches === ''
+                    ? ($r['productType'] === 'normal' && $branch === '0')
+                    : ($branch === '0' || in_array($branch, explode(',', $branches), true));
+                if (!$matches || !isset($stories[$s])) { $plans[$p]['gaps'][]='STORY_UNVERIFIED'; continue; }
                 $stories[$s]['planIds'][$p]=$p;
                 $plans[$p]['storyIds'][$s]=$s;
             }
@@ -272,7 +279,10 @@ trait OztProjection
             foreach ($taskData as $r) {
                 $p=(int)$r['product']; $e=(int)$r['execution']; $project=(int)$r['project'];
                 if (!$p) { $gaps[]='TASK_PRODUCT_UNVERIFIED'; continue; }
-                if (!isset($executions[$e][$p]) || $executions[$e][$p]['projectId'] !== $project) continue;
+                if (!isset($executions[$e][$p]) || $executions[$e][$p]['projectId'] !== $project) {
+                    if (isset($products[$p])) $productGaps[$p] = true;
+                    continue;
+                }
                 if (!$this->projectCan($project,'task','view') || !$this->projectCan($project,'execution','task')) {
                     if (isset($products[$p])) $productGaps[$p] = true;
                     continue;
@@ -303,7 +313,7 @@ trait OztProjection
                 }
             }
             unset($task);
-            $this->taskDetails($tasks, $visibleAccounts);
+            $this->taskDetails($tasks, $visibleAccounts, $stories);
         }
         foreach ($executions as $byProduct) foreach ($byProduct as $item) $rows[]=$item;
         foreach ([$members,$stories,$plans,$tasks] as $group) foreach ($group as $item) $rows[]=$item;
