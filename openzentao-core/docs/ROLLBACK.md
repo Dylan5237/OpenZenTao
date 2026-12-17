@@ -40,3 +40,9 @@ node ops/package/drill.mjs '<当前双包目录>'
 ```
 
 对照升级证据的 `snapshotRestore.oldSnapshotDirectOverwriteRejected`、`rollback.blocked`、`rollback.newOperationErrorCode` 与 `rollback.matchingPackageRecovery`。首轮归档和本轮归档组合应复现旧程序读取失败、匹配程序在另一份最新状态副本上读取成功。两份核对副本的业务写入、发送和扫描调用均应为 0。`result: passed` 表示演练断言通过，`rollback.blocked: true` 表示旧程序回退受阻。相同候选互测只覆盖同版重装。跨版本降级仍未验证。[安装与授权说明](OPERATIONS.md)
+
+## 团队配置回退
+
+先将 access.readOnly 设为 true，保留原成员授权版本用于核对已派发回执。同步将 channel 设为 disabled 并删除 teamNotice，再停机保存最新完整账本。只读核对副本使用非零空闲回环端口，原员工重登后用 get_operation 核对未决记录。个人权限版本或原生授权已变化时禁止沿用旧权限。未知结果不重发。
+
+旧程序无法识别 members、teamNotice 和已批准发布范围。回退到旧程序时恢复其原有、已核准的只读账号策略，保持通知与写入关闭。不能将团队名册展平为共享产品权限。先在副本验证该版本可读性，旧版不兼容时保留匹配版本只读核账。禁止将旧账本覆盖新状态或让两套服务同时采集。

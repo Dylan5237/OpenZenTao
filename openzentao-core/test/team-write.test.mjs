@@ -563,3 +563,27 @@ test("正式确认必须由成员本人密钥签名，错误签名不派发", as
   assert.equal(wrong.error.code, "CONFIRMATION_REQUIRED");
   assert.equal(stub.writes.length, 0);
 });
+
+for(const mode of ["logout","readOnly","regrant"])test("派发后首次回读前会话失效："+mode,async t=>{
+  const {app,login,sessions,stub,gateway,policy,privateKey}=productionService(t);
+  const first=await login();
+  const token=first.data.token;
+  const invoke=async(name,input)=> (await app.invoke(name,input,token)).body;
+  const preview=await invoke("preview_operation",{idempotencyKey:"race-after-dispatch",changes:[createChange]});
+  const write=gateway.write.bind(gateway);
+  gateway.write=async(...args)=>{
+    const result=await write(...args);
+    assert.equal(result.status,"accepted");
+    if(mode==="logout")await sessions.invoke("logout",{},token);
+    if(mode==="readOnly")policy.readOnly=true;
+    if(mode==="regrant")policy.members[0].epoch++;
+    return result;
+  };
+  const attempt=await invoke("confirm_operation",{opId:preview.opId,previewAck:true,proof:signPreview(preview.data,privateKey)});
+  assert.equal(attempt.error.code,"AUTH_CHANGED");
+  const next=await login();
+  const receipt=(await app.invoke("get_operation",{opId:preview.opId},next.data.token)).body;
+  assert.equal(receipt.data.status,mode==="regrant"?"unknown":"confirmed",JSON.stringify(receipt));
+  assert.equal(receipt.data.steps[0].id,mode==="regrant"?undefined:901);
+  assert.equal(stub.writes.length,1);
+});

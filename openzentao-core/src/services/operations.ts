@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Change, Input, Kind } from "../core/catalog.js";
 import type { Context, NativeResult, Output } from "../core/model.js";
-import { BztError, denied } from "../core/errors.js";
+import { BztError, SessionEnded, denied } from "../core/errors.js";
 import { today } from "../core/clock.js";
 import { allows, explicitActionGrant, find, select, storyScope } from "../core/policy.js";
 import { Authority, changed, checkProof, digest, type Binding, type Challenge } from "../core/trust.js";
@@ -305,7 +305,7 @@ export class Operations {
   async get(ctx:Context,id:string):Promise<Output> {
     try {await this.auth.recheck(ctx,true);}
     catch(error){
-      if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED"].includes(error.code)){
+      if(error instanceof BztError && !(error instanceof SessionEnded) && ["UNAUTHORIZED","AUTH_CHANGED"].includes(error.code)){
         this.observeRevocation(ctx.principal.account,id);
       }
       throw error;
@@ -313,7 +313,8 @@ export class Operations {
     // Re-read after the await. Another lookup can already have confirmed this receipt.
     const r=this.lookup(ctx.principal.account,"id",id);
     if(!r)denied();
-    if(r.status==="executing" && bind(ctx)!==r.binding)denied();
+    if(r.status==="executing" && bind(ctx)!==r.binding && r.recovery && r.recovery===recoveryKey(ctx))
+      throw new SessionEnded();
     if(r.status==="executing" && r.steps.some((s,i)=>s.status!=="confirmed" && !this.stillAuthorized(ctx,r,i))){
       this.freeze(r);
       changed();
@@ -328,6 +329,7 @@ export class Operations {
   async confirm(ctx:Context,binding:Binding,input:Input<"confirm_operation">):Promise<Output> {
     const r=this.lookup(ctx.principal.account,"id",input.opId);
     if(!r)denied();
+    if(bind(ctx)!==r.binding && r.recovery && r.recovery===recoveryKey(ctx))throw new SessionEnded();
     this.assertCurrentFrozen(ctx,r,this.auth.time(),true);
     checkProof(r,input.proof,binding.publicKey);
     if(r.status!=="preview")return this.get(ctx,r.opId);
@@ -371,7 +373,7 @@ export class Operations {
     } catch(error) {
       const saved=this.lookup(r.account,"id",r.opId);
       if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED","NOT_VISIBLE","FORBIDDEN"].includes(error.code)){
-        if(saved)this.freeze(saved);
+        if(saved && !(error instanceof SessionEnded))this.freeze(saved);
         throw error;
       }
       const i=saved?.steps.findIndex(s=>s.status==="not_executed")??-1;

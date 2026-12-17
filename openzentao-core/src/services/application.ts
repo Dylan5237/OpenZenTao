@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { schemas, tools, unsupported, actions, type Action, type Input, type Kind, type Method } from "../core/catalog.js";
-import { BztError } from "../core/errors.js";
+import { BztError, SessionEnded } from "../core/errors.js";
 import { today } from "../core/clock.js";
 import type { Context, Output, Snapshot } from "../core/model.js";
 import { failure, version, type Invoke } from "../core/transport.js";
@@ -181,7 +181,7 @@ export class Application {
       }
       const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
       try {
-        if(actor && (method==="get_operation" || method==="confirm_operation") &&
+        if(owner && !(error instanceof SessionEnded) && (method==="get_operation" || method==="confirm_operation") &&
            ["AUTH_CHANGED","UNAUTHORIZED","FORBIDDEN","NOT_VISIBLE"].includes(error.code))
           this.operations.observeRevocation(actor,opId);
         this.store.audit(this.auth.time(),actor,method,opId,error.code);

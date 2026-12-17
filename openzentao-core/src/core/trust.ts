@@ -2,7 +2,7 @@ import { randomBytes, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import {actions,objects} from "./catalog.js";
-import {BztError,expired,unavailable} from "./errors.js";
+import {BztError,SessionEnded,expired,unavailable} from "./errors.js";
 import {today, type Clock} from "./clock.js";
 import type {Context, Gateway, Principal} from "./model.js";
 
@@ -52,7 +52,10 @@ export class Authority {
   }
   assertCurrent(p:Principal):void {
     const user=this.config().users.find(u=>u.account===p.account && u.purpose===p.purpose && digest(u)===p.sessionId);
-    if(!user || this.time()>=p.expiresAt) changed();
+    if(!user || this.time()>=p.expiresAt){
+      if(p.receiptEpoch && this.gateway.mode==="production")throw new SessionEnded();
+      changed();
+    }
   }
   async load(p:Principal):Promise<Context> {
     this.assertCurrent(p);
