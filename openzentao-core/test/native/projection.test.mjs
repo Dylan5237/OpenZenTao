@@ -208,9 +208,17 @@ test("需求变更按本人确认版本标记 changed，不恢复已关闭或取
   assert.ok(detail.includes("if ($r['account'] === $this->account) $confirmedVersions[$taskId]"));
   assert.ok(detail.includes("$confirmedVersions[$taskId] ?? $task['storyVersion'] ?? 0"));
   assert.ok(detail.includes("$story = $stories[$task['storyId']] ?? null;"));
-  assert.ok(detail.includes("$story['status'] === 'active' && !in_array($task['status'], ['cancel','closed'], true)"));
-  assert.ok(detail.includes("(int)$story['storyVersion'] > $confirmed"));
+  assert.ok(detail.includes("$story['status'] === 'active'"));
+  assert.ok(detail.includes("$latest > $confirmed && !in_array($task['status'], ['cancel','closed'], true)"));
   assert.ok(detail.includes("$task['status'] = 'changed';"));
   assert.ok(access.includes("tt.status,tt.storyVersion,tt.`order`"));
   assert.match(projection, /if \(!isset\(\$executions\[\$e\]\[\$p\]\) [^\n]+ \{\s*if \(isset\(\$products\[\$p\]\)\) \$productGaps\[\$p\] = true;\s*continue;/);
+});
+
+test("已删除需求只影响可见任务的待确认状态，不对外提供被删需求及其版本", () => {
+  assert.ok(projection.includes("IF(s.deleted=\\'1\\' AND s.status=\\'active\\',s.version,0) deletedStoryVersion"));
+  assert.ok(projection.includes("unset($r['deletedStoryVersion']);"));
+  assert.ok(projection.includes("'storyId'=>isset($stories[$r['story']]) ? (int)$r['story'] : null"));
+  assert.ok(detail.includes("$deletedStoryVersions[$taskId] ?? 0"));
+  assert.doesNotMatch(projection, /['"]deletedStoryVersion['"]\s*=>/);
 });

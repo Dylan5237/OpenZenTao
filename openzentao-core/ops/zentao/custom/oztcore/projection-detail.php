@@ -56,7 +56,7 @@ trait OztProjectionDetail
     }
 
     /** The previous projection can still be in the PHP opcode cache during an upgrade. */
-    private function taskDetails(array &$tasks, array $visibleAccounts, array $stories = []): void
+    private function taskDetails(array &$tasks, array $visibleAccounts, array $stories = [], array $deletedStoryVersions = []): void
     {
         if (!$tasks) return;
         $taskIds = $this->ids(array_keys($tasks));
@@ -80,11 +80,11 @@ trait OztProjectionDetail
             $tasks[$taskId]['team'][] = ['account' => $account, 'status' => (string)$r['status'], 'order' => $order];
         }
         foreach ($tasks as $taskId => &$task) {
-            // Match ZenTao's personal task status, using only a visible linked story.
             $story = $stories[$task['storyId']] ?? null;
+            $latest = $story && $story['status'] === 'active'
+                ? (int)$story['storyVersion'] : ($deletedStoryVersions[$taskId] ?? 0);
             $confirmed = (int)($confirmedVersions[$taskId] ?? $task['storyVersion'] ?? 0);
-            if ($story && $story['status'] === 'active' && !in_array($task['status'], ['cancel','closed'], true)
-                && (int)$story['storyVersion'] > $confirmed) {
+            if ($latest > $confirmed && !in_array($task['status'], ['cancel','closed'], true)) {
                 $task['status'] = 'changed';
             }
             $mode = strtolower(trim((string)$task['mode']));

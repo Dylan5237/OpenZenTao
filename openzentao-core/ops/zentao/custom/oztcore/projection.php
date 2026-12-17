@@ -270,9 +270,13 @@ trait OztProjection
             }
         }
         if ($allow['task']) {
+            // A visible task can still need confirmation after its story was deleted.
+            // Keep only the version used by the native task view, never the deleted relation.
+            $deletedStoryVersions = [];
             $taskData = $this->rows('SELECT t.id,t.project,t.execution,t.story,t.parent,t.isParent,t.name,t.type,t.mode,t.status,
                 t.assignedTo,t.openedBy,t.estimate,t.deadline,t.estStarted,t.lastEditedDate,t.left,t.consumed,t.storyVersion,
-                t.module,t.closedReason,t.finishedBy,IF(t.story>0,s.product,m.root) product
+                t.module,t.closedReason,t.finishedBy,IF(t.story>0,s.product,m.root) product,
+                IF(s.deleted=\'1\' AND s.status=\'active\',s.version,0) deletedStoryVersion
                 FROM ' . TABLE_TASK . ' t LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story LEFT JOIN ' .
                 TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
                 WHERE t.execution IN ($sprintIds) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' ORDER BY t.id");
@@ -293,6 +297,8 @@ trait OztProjection
                 $closedReason=trim((string)$r['closedReason']);
                 $finishedBy=$this->accountName($r['finishedBy']);
                 if ($finishedBy !== null && !isset($visibleAccounts[$p][$finishedBy])) $finishedBy = null;
+                if ((int)$r['deletedStoryVersion'] > 0) $deletedStoryVersions[$r['id']] = (int)$r['deletedStoryVersion'];
+                unset($r['deletedStoryVersion']);
                 $task = $this->base('task',$r,$actions)+$this->actor($r)+[
                     'storyVersion'=>max(0, (int)$r['storyVersion']) ?: null,
                     'type'=>(string)$r['type'], 'executionId'=>$e,
@@ -313,7 +319,7 @@ trait OztProjection
                 }
             }
             unset($task);
-            $this->taskDetails($tasks, $visibleAccounts, $stories);
+            $this->taskDetails($tasks, $visibleAccounts, $stories, $deletedStoryVersions);
         }
         foreach ($executions as $byProduct) foreach ($byProduct as $item) $rows[]=$item;
         foreach ([$members,$stories,$plans,$tasks] as $group) foreach ($group as $item) $rows[]=$item;
