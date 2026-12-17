@@ -167,7 +167,7 @@ function renderConnectionAndAuth(state) {
     const cap = state.capabilities.data;
     capsStatusEl.hidden = false;
     capsStatusEl.textContent =
-      `服务能力：模式 ${cap.mode ?? "unknown"}｜真实写入关闭（工作台只读）｜企微渠道 ${cap.channel ?? "disabled"}（真实企微仅本人试点，发布反馈 D1 停发）`;
+      `服务能力：模式 ${cap.mode ?? "unknown"}｜工作台只读｜企微渠道 ${cap.channel ?? "未知"}`;
   } else if (state.capabilities.status === "error") {
     capsStatusEl.hidden = false;
     capsStatusEl.textContent = `能力核对失败：${state.capabilities.error?.code ?? "ERROR"}`;

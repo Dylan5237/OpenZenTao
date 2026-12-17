@@ -167,12 +167,14 @@ function renderAuthBar() {
     span.textContent = text;
     badges.append(span);
   };
-  addBadge("只读 · 真实写入关闭", "ok");
+  addBadge("此页面只读", "ok");
+  if(serviceCaps?.actions?.some(a=>a.access==="confirmation_required"))
+    addBadge("另有授权动作，需在独立终端确认");
   const channel = serviceCaps?.channel;
   if (channel === "disabled") {
-    addBadge("企微通知未启用（仅本人试点独立运行，发布反馈停发）");
+    addBadge("企微通知未启用");
   } else if (channel) {
-    addBadge(`通知状态：${channel}（发布反馈停发）`, "warn");
+    addBadge(`通知状态：${channel}`, "warn");
   } else {
     addBadge("仅本人授权范围");
   }

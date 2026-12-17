@@ -56,7 +56,7 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
       <button id="logout" type="button" class="danger" hidden>退出并撤销会话</button>
     </div>
   </div>
-  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求。当前入口严格只读，真实写入关闭。</p>
+  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求。本页面仅提供查询。</p>
 
   <form class="row" id="login" method="post" action="/session/login">
     <label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
@@ -133,7 +133,7 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
     <div class="guide-card">
       <h3>3. 退出、撤权与运行边界</h3>
       <p>本页离开前请点「退出并撤销会话」；本地终端运行 <code>node --use-system-ca openzentao.mjs logout</code> 撤销本机会话并关闭工作台/MCP。</p>
-      <p>如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。当前正式环境真实写入关闭，普通入口企微通知停用，真实企微仅本人试点，发布反馈（D1）保持停发。</p>
+      <p>如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。团队通知需要管理员另行配置身份与订阅。</p>
     </div>
   </div>
 </section>

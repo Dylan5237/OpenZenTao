@@ -141,7 +141,7 @@
 
     <section class="card">
       <h2>连接与自主授权</h2>
-      <p class="muted-note">请先核对服务地址再授权。支持绑定本机个人会话、输入本人禅道账号密码自主登录或填入个人业务令牌；令牌与密码均不落盘，切换服务会清除授权。当前入口只读（真实写入关闭），此处无需确认私钥。</p>
+      <p class="muted-note">请先核对服务地址再授权。支持绑定本机个人会话、输入本人禅道账号密码自主登录或填入个人业务令牌；令牌与密码均不落盘，切换服务会清除授权。当前入口只读，此处无需确认私钥。</p>
       <div class="row">
         <label>服务地址
           <input id="baseUrl" type="url" size="30" value="http://127.0.0.1:7819" autocomplete="off" />
@@ -279,7 +279,7 @@
           </label>
           <button id="openManualRefBtn" type="button" class="secondary">鉴权打开</button>
         </div>
-        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；正式环境企微仅本人试点，普通员工入口默认停用通知，当前工作台仅支持本地模拟联调，真实发布反馈（D1）停发，渠道受理回执不代表真人收到或验收。</p>
+        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；通知按本人授权和订阅显示，渠道受理回执不代表真人收到或验收。</p>
 
         <div id="notificationsStatus" class="status">未拉取通知。</div>
         <div id="notificationsAlert" class="alert" hidden>
