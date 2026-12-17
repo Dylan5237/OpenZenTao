@@ -21,7 +21,7 @@ export const eventStateSchema=z.discriminatedUnion("kind",[
   z.strictObject({kind:z.literal("task_rescheduled"),deadline:day,actionId:positive.optional(),nativeProof:z.string().regex(/^[a-f0-9]{64}$/).optional(),reason:z.string().max(500).optional()}),
   z.strictObject({kind:z.literal("design_handoff"),featureId:positive,storyVersion:positive,reviewActionId:positive}),
   z.strictObject({kind:z.literal("bug_accepted"),...feedback}),
-  z.strictObject({kind:z.literal("bug_release_check"),...feedback,resolvedBuildId:positive,releaseIds:z.array(positive).nonempty()}),
+  z.strictObject({kind:z.literal("bug_release_check"),...feedback,approvedReleaseId:positive.optional(),resolvedBuildId:positive,releaseIds:z.array(positive).nonempty()}),
 ]);
 export type EventState=z.infer<typeof eventStateSchema>;
 export function parseEventState(raw:string):EventState|null{
@@ -59,12 +59,13 @@ export function digestDetail(value:Pick<Digest,"day"|"items">){
 // This field is a varchar, not a directory relationship. A full field could be a truncated
 // value. Never join by name resemblance, title, openedBy, assignedTo or resolvedBy.
 const normalize=(s:string)=>s.trim().normalize("NFKC").toLowerCase();
-export function feedbackTargets(bug:Entity<"bug">,settings:Settings,now:number) {
+export function feedbackTargets(bug:Entity<"bug">,settings:Settings,now:number,team=false) {
   const targets=new Map<string,string>(), gaps=new Set<string>();
   const matched=new Map<string,string[]>();
   // The scoped native projection resolves the original feedbackBy against the complete
   // directory. A null decision is final, even if an alias appears to match locally.
-  if(settings.channel==="wecom" && bug.verifiedFeedbackAccount!==undefined){
+  // Team mode uses many independently approved aliases against the collector's raw field.
+  if(!team && settings.channel==="wecom" && bug.verifiedFeedbackAccount!==undefined){
     const account=bug.verifiedFeedbackAccount;
     const cfg=settings.recipients.find(r=>r.account===account);
     if(account && cfg?.feedback && cfg.feedback.validUntil>now && cfg.productIds?.includes(bug.productId) &&

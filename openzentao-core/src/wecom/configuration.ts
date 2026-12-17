@@ -6,6 +6,7 @@ import { createAppDriver } from "./driver.js";
 import { fixedWorkbenchUrl, parseAllowlist, simulatedApp } from "./app-transport.js";
 import type { Settings } from "./settings.js";
 import { privateCredential, productionNotice } from "./production.js";
+import { isTeamNoticeConfig, teamNotice } from "./team.js";
 import type { Transport } from "./transport.js";
 
 function mappings(s:Settings){
@@ -23,7 +24,8 @@ export function validateApplication(config:Config,settings:Settings,strict=true)
   parseAllowlist(mappings(settings));
   if(settings.channel!=="wecom")return;
   if(config.mode==="production"){
-    productionNotice(config,Date.now).validate(config,settings);
+    if(isTeamNoticeConfig(config)) teamNotice(config,Date.now).validate(config,settings);
+    else productionNotice(config,Date.now).validate(config,settings);
     return;
   }
   if(settings.limits.quota.max==="unlimited")throw Error("演示以外必须明确限额");
@@ -62,7 +64,9 @@ export function configuredTransport(config:Config,read:()=>Settings,now:()=>numb
   validateApplication(config,first,false);
   if(!first.app || first.channel!=="wecom")throw Error("需要应用配置");
   const binding=JSON.stringify(first.app);
-  return createAppDriver({...first.app,now,secret,request,allowlist:()=>{
+  return createAppDriver({...first.app,now,secret,request,
+    releaseChecks:()=>config.teamNotice==="send" && !!read().approvedReleases?.length,
+    allowlist:()=>{
     const next=read();
     if(next.channel!=="wecom" || JSON.stringify(next.app)!==binding)changed();
     return mappings(next);

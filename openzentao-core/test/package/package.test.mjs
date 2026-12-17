@@ -103,6 +103,8 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
     "dist/adapters/cli.js",
     "dist/adapters/mcp.js",
     "developer/access/employee-client.mjs",
+    "scripts/approve.mjs",
+    "dist/core/signature.js",
     "openzentao.mjs",
     "developer/workbench/server.mjs",
     "developer/workbench/index.html",
@@ -114,7 +116,7 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
     assert.ok(accessPaths.has(rel), rel);
   }
   for (const rel of accessPaths) {
-    assert.doesNotMatch(rel, /^(?:dist\/(?:main\.js|services\/|core\/signature\.js)|scripts\/|ops\/|node_modules\/)|\.(?:env|pem|key)$/);
+    assert.doesNotMatch(rel, /^(?:dist\/(?:main\.js|services\/)|scripts\/(?!approve\.mjs$)|ops\/|node_modules\/)|\.(?:env|pem|key)$/);
   }
   verifyCandidate(out1, { requireEmployeeAccess: true });
 
@@ -140,7 +142,7 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
   assert.throws(()=>verifyCandidate(empty));
 });
 
-test("解包后 CLI 和 MCP 只调用员工查询，并与发包契约对齐", async (t) => {
+test("解包后 CLI 和 MCP 仅开放员工查询、预览与回执，并与发包契约对齐", async (t) => {
   const work = tempRoot(t, "employee-");
   const candidate = join(work, "candidate");
   const { archives } = await buildCandidate(candidate);
@@ -160,8 +162,9 @@ test("解包后 CLI 和 MCP 只调用员工查询，并与发包契约对齐", a
   const { createMcpServer } = await import(pathToFileURL(join(dir, "dist/adapters/mcp.js")).href);
   const catalog = read("tools.json");
   const names = catalog.map((tool) => tool.name);
-  assert.ok(catalog.every((tool) => tool.annotations.readOnlyHint));
-  assert.deepEqual(Object.entries(read("openapi.json").paths).flatMap(([path, route]) => route.post ? [path.slice(4)] : []), names);
+  assert.deepEqual(catalog.filter(t=>!t.annotations.readOnlyHint).map(t=>t.name).sort(),["get_operation","preview_operation"]);
+  assert.ok(read("openapi.json").paths["/session/login"].post);
+  assert.deepEqual(Object.entries(read("openapi.json").paths).flatMap(([path, route]) => route.post && path.startsWith("/v1/") ? [path.slice(4)] : []), names);
   assert.ok(Object.keys(read("examples.json")).every((name) => names.includes(name)));
   assert.ok(["my_work", "query_stories", "query_tasks", "query_plans", "query_bugs", "query_builds", "query_releases"]
     .every((name) => names.includes(name)));
@@ -186,7 +189,7 @@ test("解包后 CLI 和 MCP 只调用员工查询，并与发包契约对齐", a
   const mcp = createMcpServer(options);
   const rpc = (method, params) => mcp.handleMessage({ jsonrpc: "2.0", id: 1, method, params });
   assert.deepEqual((await rpc("tools/list", {})).result.tools, catalog);
-  for (const name of ["preview_operation", "confirm_operation", "get_operation", "local_unknown"]) {
+  for (const name of ["confirm_operation", "local_unknown"]) {
     assert.equal(names.includes(name), false, name);
     assert.equal(await cli(name), 1);
     assert.equal(cliBody.error.code, "TOOL_NOT_ALLOWED");
@@ -194,10 +197,12 @@ test("解包后 CLI 和 MCP 只调用员工查询，并与发包契约对齐", a
     assert.equal(denied.isError, true);
     assert.equal(denied.structuredContent.error.code, "TOOL_NOT_ALLOWED");
   }
+  assert.equal(await cli("preview_operation"),0);
+  assert.equal((await rpc("tools/call",{name:"get_operation"})).result.structuredContent.ok,true);
   assert.equal(await cli("whoami"), 0);
   assert.deepEqual(cliBody.data, data);
   assert.deepEqual((await rpc("tools/call", { name: "whoami" })).result.structuredContent.data, data);
-  assert.deepEqual(requests, [["GET", url + "/v1/openapi.json"], ["POST", url + "/v1/whoami"], ["POST", url + "/v1/whoami"]]);
+  assert.deepEqual(requests, [["GET", url + "/v1/openapi.json"], ["POST",url+"/v1/preview_operation"], ["POST",url+"/v1/get_operation"], ["POST", url + "/v1/whoami"], ["POST", url + "/v1/whoami"]]);
 });
 
 test("缺依赖、损坏构建、禁止内容与已存在目标目录都会被拒绝", async (t) => {

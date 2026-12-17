@@ -1,5 +1,5 @@
 import type { NativeResult, Principal } from "../core/model.js";
-import { call, labUrl, readId, rejectedCode } from "./write.js";
+import { call, labUrl, productionUrl, readId, rejectedCode } from "./write.js";
 
 const MAX_ID = 2147483647;
 const REASON = /^[^\u0000-\u001f<>]*$/u;
@@ -17,15 +17,15 @@ function isExplicitFail(body: Record<string, unknown>): boolean {
   return "error" in body && body.error !== undefined && body.error !== null && body.error !== "";
 }
 
-export async function commentTask(
-  rawBase: string,
+async function dispatchComment(
+  base: string,
   p: Principal,
   taskId: number,
   reason: string,
   actionId: number,
   assertCurrent: () => void,
+  options?: { fetch?: typeof fetch; timeoutMs?: number },
 ): Promise<NativeResult> {
-  const base = labUrl(rawBase);
   if (!p || typeof p !== "object" || p.purpose !== "personal" || typeof p.account !== "string"
     || p.account.length === 0 || typeof p.nativeToken !== "string" || p.nativeToken.length === 0
     || /[\u0000-\u001f\u007f]/.test(p.nativeToken)) {
@@ -41,7 +41,7 @@ export async function commentTask(
   // Last synchronous position before dispatch: a throw means no request is sent.
   assertCurrent();
   const reply = await call(base, p, "POST",
-    `/api.php/v2/action/comment?objectType=task&objectID=${taskId}`, payload);
+    `/api.php/v2/action/comment?objectType=task&objectID=${taskId}`, payload, options);
   if (reply.kind === "unknown") return { status: "unknown" };
   if (reply.kind === "rejected") return fail(rejectedCode(reply.status));
   const body = reply.body;
@@ -54,4 +54,30 @@ export async function commentTask(
     return commentId === undefined ? fail("NATIVE_REJECTED") : { status: "unknown" };
   }
   return { status: "unknown" };
+}
+
+export async function commentTask(
+  rawBase: string,
+  p: Principal,
+  taskId: number,
+  reason: string,
+  actionId: number,
+  assertCurrent: () => void,
+): Promise<NativeResult> {
+  return dispatchComment(labUrl(rawBase), p, taskId, reason, actionId, assertCurrent);
+}
+
+export async function productionCommentTask(
+  rawBase: string,
+  p: Principal,
+  taskId: number,
+  reason: string,
+  actionId: number,
+  assertCurrent: () => void,
+  options?: { fetch?: typeof fetch },
+): Promise<NativeResult> {
+  return dispatchComment(productionUrl(rawBase), p, taskId, reason, actionId, assertCurrent, {
+    timeoutMs: 10000,
+    fetch: options?.fetch,
+  });
 }

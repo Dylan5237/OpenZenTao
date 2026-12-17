@@ -19,8 +19,12 @@ import type { OutgoingMessage, Transport, TransportReceipt } from "./transport.j
 
 export { demoSettings, settingsSchema, eventKinds } from "./settings.js";
 export type { EventKind, RecipientSettings, Settings } from "./settings.js";
+export { isTeamNoticeConfig, teamNotice } from "./team.js";
+export type { TeamNoticeRuntime } from "./team.js";
 export { SimulatedTransport } from "./transport.js";
 export type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
+
+export type WecomOptions = { team?: boolean };
 
 type MessageStatus = "pending" | "retry" | "accepted" | "failed" | "unknown" | "expired" | "canceled";
 
@@ -167,6 +171,7 @@ function classifyCheckError(error: unknown): { state: "revoked" | "stale" | "una
 export class Wecom implements Channel {
   private readonly transport: Transport;
   private readonly instanceId = randomBytes(12).toString("base64url");
+  private readonly team: boolean;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -175,8 +180,10 @@ export class Wecom implements Channel {
     private readonly settings: () => Settings,
     transport?: Transport,
     private readonly nativeOrigin?:string,
+    options?: WecomOptions,
   ) {
     this.transport = transport ?? new SimulatedTransport();
+    this.team = options?.team === true;
     this.migrate();
   }
 
@@ -268,7 +275,7 @@ export class Wecom implements Channel {
 
   private instance(settings:Settings){
     const g=this.auth.gateway;
-    return hash(JSON.stringify([g.mode,"base" in g?g.base:null,settings.channel,settings.app?.corpId,settings.app?.agentId]));
+    return hash(JSON.stringify([...(this.team?["team"]:[]),g.mode,"base" in g?g.base:null,settings.channel,settings.app?.corpId,settings.app?.agentId]));
   }
   eventSource():string|undefined {
     const settings=this.currentSettings();
@@ -567,8 +574,8 @@ export class Wecom implements Channel {
         recipientView ??= new ContextView(recipientCtx);
         if (!openerView.hasVisible(row.object_kind, row.object_id, row.product_id)) continue;
         if (!recipientView.hasVisible(row.object_kind, row.object_id, row.product_id)) continue;
-        if (!validateEvent(openerView, row, state, settings, now)) continue;
-        if (!validateEvent(recipientView, row, state, settings, now)) continue;
+        if (!validateEvent(openerView, row, state, settings, now, false, this.team)) continue;
+        if (!validateEvent(recipientView, row, state, settings, now, false, this.team)) continue;
       } catch (error) {
         const failure = classifyCheckError(error);
         if (failure.state === "stale" || failure.state === "revoked") continue;
@@ -636,8 +643,8 @@ export class Wecom implements Channel {
       const openerView = new ContextView(ctx);
       if (!openerView.hasVisible(row.object_kind, row.object_id, row.product_id)) denied();
       if (!recipientView.hasVisible(row.object_kind, row.object_id, row.product_id)) denied();
-      if (!validateEvent(recipientView, row, state, settings, now)) denied();
-      if (!validateEvent(openerView, row, state, settings, now)) denied();
+      if (!validateEvent(recipientView, row, state, settings, now, false, this.team)) denied();
+      if (!validateEvent(openerView, row, state, settings, now, false, this.team)) denied();
     } catch (error) {
       const failure = classifyCheckError(error);
       if (failure.state === "revoked") changed();
@@ -735,7 +742,7 @@ export class Wecom implements Channel {
     const production=this.auth.gateway.mode==="production";
     const observe=production && settings.limits.quota.max===0;
     const target=runtimes.get(settings.collector)?.ctx;
-    if(production && (!target || !collectorState.ctx || collectorState.ctx.snapshot.gaps.length ||
+    if(production && !this.team && (!target || !collectorState.ctx || collectorState.ctx.snapshot.gaps.length ||
        target.snapshot.revision!==collectorState.ctx.snapshot.revision || target.snapshot.visibility!==collectorState.ctx.snapshot.visibility)){
       addGap(gaps,"SNAPSHOT_PARTIAL");
       result.ok=false;
@@ -755,7 +762,8 @@ export class Wecom implements Channel {
           destinations.set(cfg.account,{cfg,sessionId:r.sessionId,view:this.runtimeView(r)});
       }
       const scanner=new Discovery(this.store,this.instance(settings),settings,collector,destinations,now,gaps,
-        candidate=>{if(observe)return false;const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;},this.auth.gateway.mode==="production");
+        candidate=>{if(observe)return false;const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;},
+        production && !this.team, this.team);
       for(const scan of ["tasks","bugs"] as const){
         try{this.store.transaction(()=>scanner[scan]());}
         catch{addGap(gaps,"SNAPSHOT_PARTIAL");}
@@ -769,7 +777,7 @@ export class Wecom implements Channel {
       result.ok=gaps.length===0;
       return result;
     }
-    if(!production)result.generated += this.consumeOutbox(settings, runtimes, now, gaps);
+    if(!production || this.team)result.generated += this.consumeOutbox(settings, runtimes, now, gaps);
     const reconciled = this.reconcile(settings, runtimes, now, collectorState, gaps);
     result.expired += reconciled.expired;
     result.canceled += reconciled.canceled;
@@ -919,7 +927,7 @@ export class Wecom implements Channel {
                       }
                     }
                     if(!state.actionId)addGap(gaps,"TASK_DEADLINE_HISTORY_INCOMPLETE");
-                    else valid = validateEvent(view, eventRow, state, settings, now);
+                    else valid = validateEvent(view, eventRow, state, settings, now, false, this.team);
                   } catch (error) {
                     const failure = classifyCheckError(error);
                     if (failure.state === "unavailable") {
@@ -976,7 +984,7 @@ export class Wecom implements Channel {
                   };
                   let valid = false;
                   try {
-                    valid = validateEvent(this.runtimeView(runtime), eventRow, state, settings, now);
+                    valid = validateEvent(this.runtimeView(runtime), eventRow, state, settings, now, false, this.team);
                   } catch (error) {
                     const failure = classifyCheckError(error);
                     if (failure.state === "unavailable") {
@@ -1117,8 +1125,8 @@ export class Wecom implements Channel {
         }
         let valid: boolean;
         try {
-          valid = validateEvent(this.runtimeView(runtime), row, state, settings, now) &&
-            (!this.isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true)));
+          valid = validateEvent(this.runtimeView(runtime), row, state, settings, now, false, this.team) &&
+            (!this.isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true,this.team)));
         } catch (error) {
           const failure = classifyCheckError(error);
           if (failure.state === "stale" || failure.state === "revoked") {
@@ -1395,9 +1403,9 @@ export class Wecom implements Channel {
       }
       let valid = false;
       try {
-        valid = validateEvent(new ContextView(recipientCtx), row, state, settings, sendNow) &&
+        valid = validateEvent(new ContextView(recipientCtx), row, state, settings, sendNow, false, this.team) &&
           (!freshCollector || (!freshCollector.snapshot.gaps.length &&
-            validateEvent(new ContextView(freshCollector),row,state,settings,sendNow,true)));
+            validateEvent(new ContextView(freshCollector),row,state,settings,sendNow,true,this.team)));
       } catch (error) {
         const failure = classifyCheckError(error);
         if (failure.state === "stale" || failure.state === "revoked") {
@@ -1464,8 +1472,8 @@ export class Wecom implements Channel {
         }
         const owned=this.store.db.prepare("SELECT id FROM wecom_messages WHERE id=? AND claim_id=? AND claim_stage=? AND event_state=?")
           .get(row.id,claimId,posts?"sending":"prepared",row.event_state);
-        if(!owned || !validateEvent(new ContextView(recipientCtx),row,state,actual,now) ||
-          (freshCollector && !validateEvent(new ContextView(freshCollector),row,state,actual,now,true)))changed();
+        if(!owned || !validateEvent(new ContextView(recipientCtx),row,state,actual,now,false,this.team) ||
+          (freshCollector && !validateEvent(new ContextView(freshCollector),row,state,actual,now,true,this.team)))changed();
       };
       // Rebuild from the authorized snapshot. Do not render the stored queue body or collector titles.
       const feedback=settings.feedbackProducts?.find(p=>p.productId===row.product_id);
@@ -1474,7 +1482,7 @@ export class Wecom implements Channel {
       const task=row.object_kind==="task"?view.task(row.object_id):undefined;
       const visible=(kind:"product"|"member"|"release",account?:string)=>recipientCtx.snapshot.rows.find(r=>
         r.kind===kind && r.productId===row.product_id && !recipientCtx.snapshot.unavailable.includes(kind) &&
-        (r.kind!=="release" || (state.kind==="bug_release_check" && state.releaseIds.includes(r.id))) &&
+        (r.kind!=="release" || (state.kind==="bug_release_check" && (state.approvedReleaseId!==undefined?state.approvedReleaseId===r.id:state.releaseIds.includes(r.id)))) &&
         (r.kind!=="member" || r.account===account) && allows(recipientCtx.principal,r));
       const change=state.kind==="task_rescheduled" || state.kind==="manager_rescheduled"?state:undefined;
       const action=change?task?.deadlineEvents?.find(a=>a.actionId===change.actionId):undefined;

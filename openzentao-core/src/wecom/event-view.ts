@@ -137,7 +137,7 @@ export class ContextView {
 }
 
 
-export function validateEvent(view:ContextView,row:EventRow,state:EventState,settings:Settings,now:number,collector=false):boolean {
+export function validateEvent(view:ContextView,row:EventRow,state:EventState,settings:Settings,now:number,collector=false,team=false):boolean {
   const cfg=settings.recipients.find(c=>c.account===row.account);
   if(!cfg || state.kind!==row.event_kind || !cfg.events.includes(row.event_kind))return false;
   if(row.object_kind==="digest"){
@@ -154,9 +154,10 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
     if(row.object_kind!=="bug")return false;
     const bug=view.rawBug(row.object_id);
     if(!bug || bug.productId!==row.product_id || bug.openedAt!==state.openedAt ||
-      feedbackTargets(bug,settings,now).targets.get(row.account)!==state.proof)return false;
+      feedbackTargets(bug,settings,now,team).targets.get(row.account)!==state.proof)return false;
     if(state.kind==="bug_accepted")return true;
-    if(settings.channel!=="simulated")return false;
+    if(settings.channel!=="simulated" && (!team || !settings.approvedReleases?.some(r=>
+      r.productId===bug.productId && r.buildId===state.resolvedBuildId && r.releaseId===state.approvedReleaseId && state.releaseIds.includes(r.releaseId))))return false;
     const release=verifiedRelease(view.bug(bug.id));
     return release?.resolvedBuildId===state.resolvedBuildId &&
       JSON.stringify(release.releaseIds)===JSON.stringify(state.releaseIds);

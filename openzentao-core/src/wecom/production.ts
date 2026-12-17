@@ -84,12 +84,18 @@ export function productionNotice(initial:Config,now:()=>number){
   }));
   function assertScope(c:Config){
     const central=loadConfig(service!);
-    if(t.demo && (central.access?.revoked.includes(t.demo.owner) ||
-       (central.access?.accounts!=="native-employees" && !central.access?.accounts.includes(t.demo.owner))))changed();
+    function permitted(cfg:Config,name:string,product:number){
+      const a=cfg.access;
+      if(!a || a.revoked.includes(name))return false;
+      if(!a.members)return a.accounts==="native-employees" || a.accounts.includes(name);
+      return a.members.some(m=>m.account===name && m.grants.some(g=>g.productId===product &&
+        !g.executionIds && !g.mineOnly && users[0]!.grants[0]!.reads.every(k=>g.reads.includes(k))));
+    }
+    if(t.demo && !permitted(central,t.demo.owner,t.demo.originalProduct))changed();
     for(const cfg of [central,c]){
       const a=cfg.access;
       if(cfg.mode!=="production" || cfg.nativeUrl!==t.nativeUrl || a?.origin!==t.origin ||
-        a.revoked.includes(account) || (a.accounts!=="native-employees" && !a.accounts.includes(account)) ||
+        !permitted(cfg,account,productId) ||
         (a.productIds && !a.productIds.includes(productId)) ||
         users[0]!.grants[0]!.reads.some(k=>!a.reads.includes(k)))changed();
     }

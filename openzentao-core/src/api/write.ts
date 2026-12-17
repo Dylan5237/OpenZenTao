@@ -3,6 +3,7 @@ import { changeSchema, type Change } from "../core/catalog.js";
 import { BztError } from "../core/errors.js";
 import type { NativeResult, Principal, Snapshot } from "../core/model.js";
 import { plan } from "../domain/changes.js";
+import { isTeamWriteAction } from "./team-write.js";
 
 const MAX_ID = 2147483647;
 const MAX_BODY = 1048576;
@@ -15,6 +16,14 @@ export function labUrl(raw: string): string {
     throw new Error("候选只连接本机隔离实例");
   }
   return u.href.replace(/\/$/, "");
+}
+
+export function productionUrl(raw: string): string {
+  const u = new URL(raw);
+  if (u.protocol !== "https:" || raw !== u.origin || u.hostname === "localhost" || u.hostname.endsWith(".localhost")
+    || u.hostname.startsWith("127.") || u.hostname === "[::1]" || u.hostname === "0.0.0.0")
+    throw Error("正式禅道需要独立可信 HTTPS 源");
+  return u.origin;
 }
 
 function fail(code: string): NativeResult {
@@ -119,9 +128,11 @@ export async function call(
   method: "POST" | "PUT",
   path: string,
   payload: Record<string, unknown>,
+  options?: { fetch?: typeof fetch; timeoutMs?: number },
 ): Promise<Reply> {
   try {
-    const response = await fetch(base + path, {
+    const sender = options?.fetch ?? fetch;
+    const response = await sender(base + path, {
       method,
       headers: {
         Token: principal.nativeToken,
@@ -130,7 +141,7 @@ export async function call(
       },
       body: JSON.stringify(payload),
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(options?.timeoutMs ?? TIMEOUT_MS),
     });
     const rejected=response.status>=400 && response.status<500 && response.status!==408 && response.status!==429;
     if (!response.ok && !rejected) {
@@ -188,19 +199,21 @@ function templateEstimateOf(before: Snapshot, templateTaskId: number): number | 
   return template.estimate;
 }
 
-export async function nativeWrite(
-  rawBase: string,
+async function dispatchWrite(
+  base: string,
   p: Principal,
   c: Change,
   before: Snapshot,
   key: string,
   today: string,
+  production: boolean,
+  options?: { fetch?: typeof fetch; timeoutMs?: number },
 ): Promise<NativeResult> {
   void key;
-  const base = labUrl(rawBase);
   const parsed = changeSchema.safeParse(c);
   if (!parsed.success) return fail("UNSUPPORTED");
   const change = parsed.data;
+  if (production && !isTeamWriteAction(change.kind)) return fail("UNSUPPORTED");
   if (!p || typeof p !== "object" || p.purpose !== "personal" || typeof p.account !== "string"
     || p.account.length === 0 || typeof p.nativeToken !== "string" || p.nativeToken.length === 0
     || /[\u0000-\u001f\u007f]/.test(p.nativeToken)) {
@@ -215,6 +228,8 @@ export async function nativeWrite(
   } catch (error) {
     return fail(error instanceof BztError ? error.code : "UNSUPPORTED");
   }
+  const send = (method: "POST" | "PUT", path: string, payload: Record<string, unknown>) =>
+    call(base, p, method, path, payload, options);
 
   switch (change.kind) {
     case "task.create": {
@@ -239,7 +254,7 @@ export async function nativeWrite(
         desc: "",
         estimate,
       };
-      const reply = await call(base, p, "POST", `/api.php/v2/task/create?executionID=${change.executionId}&storyID=${change.storyId}`, payload);
+      const reply = await send("POST", `/api.php/v2/task/create?executionID=${change.executionId}&storyID=${change.storyId}`, payload);
       if (reply.kind === "unknown") return unknown();
       if (reply.kind === "rejected") return fail(rejectedCode(reply.status));
       const body = reply.body;
@@ -260,18 +275,18 @@ export async function nativeWrite(
       return mismatch ? unknown(id) : { status: "accepted", id };
     }
     case "task.reschedule": {
-      const reply = await call(base, p, "PUT", `/api.php/v1/tasks/${change.taskId}`, { deadline: change.deadline });
+      const reply = await send("PUT", `/api.php/v1/tasks/${change.taskId}`, { deadline: change.deadline });
       return finishUpdate(reply, change.taskId, reply.kind === "body"
         && mismatchText(reply.body, "deadline", change.deadline));
     }
     case "task.relink": {
-      const reply = await call(base, p, "PUT", `/api.php/v1/tasks/${change.taskId}`, { story: change.storyId });
+      const reply = await send("PUT", `/api.php/v1/tasks/${change.taskId}`, { story: change.storyId });
       return finishUpdate(reply, change.taskId, reply.kind === "body"
         && mismatchId(reply.body, "story", change.storyId));
     }
     case "task.assign": {
       // 22.6 PUT merges only the changed assignee with the current native fields, including remaining hours.
-      const reply = await call(base, p, "PUT", `/api.php/v1/tasks/${change.taskId}`, {
+      const reply = await send("PUT", `/api.php/v1/tasks/${change.taskId}`, {
         assignedTo: change.assignedTo,
       });
       return finishUpdate(reply, change.taskId, reply.kind === "body"
@@ -290,7 +305,7 @@ export async function nativeWrite(
         type: "story",
         status: "draft",
       };
-      const created = await call(base, p, "POST", `/api.php/v2/story/create?productID=${change.productId}`, createPayload);
+      const created = await send("POST", `/api.php/v2/story/create?productID=${change.productId}`, createPayload);
       if (created.kind === "unknown") return unknown();
       if (created.kind === "rejected") return fail(rejectedCode(created.status));
       const createBody = created.body;
@@ -311,7 +326,7 @@ export async function nativeWrite(
       return createMismatch ? unknown(id) : { status: "accepted", id };
     }
     case "story.edit": {
-      const reply = await call(base, p, "POST", `/api.php/v1/stories/${change.storyId}/change`, {
+      const reply = await send("POST", `/api.php/v1/stories/${change.storyId}/change`, {
         title: change.title, spec: change.spec, verify: change.verify,
       });
       return finishUpdate(reply, change.storyId, reply.kind === "body"
@@ -320,18 +335,44 @@ export async function nativeWrite(
           || mismatchText(reply.body, "verify", change.verify)));
     }
     case "story.assign": {
-      const reply = await call(base, p, "POST", `/api.php/v1/stories/${change.storyId}/assign`, {
+      const reply = await send("POST", `/api.php/v1/stories/${change.storyId}/assign`, {
         assignedTo: change.assignedTo,
       });
       return finishUpdate(reply, change.storyId, reply.kind === "body"
         && mismatchAccount(reply.body, "assignedTo", change.assignedTo));
     }
     case "story.handoff": {
-      const reply = await call(base, p, "POST", `/api.php/v1/stories/${change.storyId}/assign`, {
+      const reply = await send("POST", `/api.php/v1/stories/${change.storyId}/assign`, {
         assignedTo: change.assignedTo,
       });
       return finishUpdate(reply, change.storyId, reply.kind === "body"
         && mismatchAccount(reply.body, "assignedTo", change.assignedTo));
     }
   }
+}
+
+export async function nativeWrite(
+  rawBase: string,
+  p: Principal,
+  c: Change,
+  before: Snapshot,
+  key: string,
+  today: string,
+): Promise<NativeResult> {
+  return dispatchWrite(labUrl(rawBase), p, c, before, key, today, false);
+}
+
+export async function productionWrite(
+  rawBase: string,
+  p: Principal,
+  c: Change,
+  before: Snapshot,
+  key: string,
+  today: string,
+  options?: { fetch?: typeof fetch },
+): Promise<NativeResult> {
+  return dispatchWrite(productionUrl(rawBase), p, c, before, key, today, true, {
+    timeoutMs: 10000,
+    fetch: options?.fetch,
+  });
 }

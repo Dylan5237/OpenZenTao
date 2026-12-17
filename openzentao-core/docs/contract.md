@@ -19,3 +19,7 @@
 任务、Bug 和原生改期从授权快照发现，本人改期与合成设计移交来自已确认操作。原生动作编号合并两条改期来源。日期、改期原因备注和通知各自记回执，不回滚已确认日期。任务有效叶子进度在四类视图共用同一索引，关闭原因不明和部分可见均显式标记。
 
 通知扫描、收件和个人打开分别复核身份、订阅、产品、业务证据与有效期。发送前在令牌获取之后再次核对，在每次实际 POST 前持久预占。明确拒绝和结果未知分开处理。`open_link` 仅接受不透明引用，返回当前可见详情或当日汇总，不触发业务写入或消息重放。默认停用，演练采用本地替身，详见[通知策略](NOTIFICATIONS.md)。
+
+## 团队会话
+
+正式服务 OpenAPI 列出 POST /session/login（account、password）和 POST /session/logout（Bearer、空对象），均不作为 MCP 工具。员工 CLI 和 MCP 提供查询、preview_operation 与 get_operation，confirm_operation 由本人独立终端提交。以 capabilities 和实际对象授权为准。query_executions 支持可选 projectId，隐藏项目不匹配。策略变更只使受影响的会话失效。重新登录后须重新查询及预览，禁止沿用旧 pageStamp 或签名。

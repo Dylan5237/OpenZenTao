@@ -20,7 +20,7 @@ export const userSchema=z.strictObject({
   purpose:z.enum(["personal","recipient","admin","collector"]),
   epoch:z.int().min(1),
 });
-export type User = z.infer<typeof userSchema>;
+export type User = z.infer<typeof userSchema> & {receiptGrants?:Principal["grants"]};
 export type Access = {users:User[]};
 export function readJson(path:string) {
   try {return JSON.parse(readFileSync(path,"utf8")) as unknown;} catch {return unavailable();}
@@ -36,7 +36,9 @@ export class Authority {
     const user=matches[0];
     if(!user || matches.length!==1 || this.time()>=user.expiresAt) expired();
     const {account,nativeToken,expiresAt,grants,publicKey}=user;
-    return {principal:{account,nativeToken,expiresAt,grants,purpose,sessionId:digest(user)},publicKey};
+    return {principal:{account,nativeToken,expiresAt,grants,purpose,sessionId:digest(user),
+      ...(user.receiptGrants?{receiptGrants:user.receiptGrants,
+        receiptEpoch:digest([account,user.epoch,publicKey,user.receiptGrants])}:{})},publicKey};
   }
   bind(token:string):Binding {
     if(!/^[a-zA-Z0-9_-]{40,128}$/.test(token)) expired();

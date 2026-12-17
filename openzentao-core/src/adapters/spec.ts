@@ -183,7 +183,7 @@ function assertValidTool(tool: Tool): void {
 /**
  * 从主控导出的 tools: Tool[] 生成 OpenAPI 3.1.0 文档。
  */
-export function openapi(tools: Tool[]): OpenApiDocument {
+export function openapi(tools: Tool[], sessions=false): OpenApiDocument {
   if (!Array.isArray(tools)) {
     throw new Error("tools must be an array");
   }
@@ -283,12 +283,24 @@ export function openapi(tools: Tool[]): OpenApiDocument {
     };
   }
 
+  if(sessions)for(const login of [true,false]){
+    const op=login?"login":"logout";
+    paths["/session/"+op]={post:{
+      operationId:op,security:login?[]:[{bearerAuth:[]}],
+      summary:login?"本人登录，返回 account、token 和 expiresAt":"撤销当前个人会话",
+      requestBody:{required:true,content:{"application/json":{schema:{
+        type:"object",additionalProperties:false,required:login?["account","password"]:[],
+        properties:login?{account:{type:"string"},password:{type:"string",format:"password",writeOnly:true}}:{}
+      }}}},
+      responses:{"200":{description:"个人会话结果",content:{"application/json":{schema:{$ref:"#/components/schemas/Envelope"}}}}}
+    }};
+  }
   return {
     openapi: "3.1.0",
     info: {
       title: "OpenZenTao Core API",
       version,
-      description: "Single-user personal authorization HTTP API for OpenZenTao Core.",
+      description: "OpenZenTao Core API with individual sessions and scoped product grants.",
     },
     components: {
       securitySchemes: {

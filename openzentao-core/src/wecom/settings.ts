@@ -31,6 +31,9 @@ export const settingsSchema = z.strictObject({
   app:z.strictObject({corpId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),agentId:z.int().positive().max(2147483647),
     workbenchUrl:z.url({protocol:/^https$/}).max(512)}).optional(),
   collector: account,
+  approvedReleases:z.array(z.strictObject({
+    productId:z.int().positive(),buildId:z.int().positive(),releaseId:z.int().positive()
+  })).max(1000).optional(),
   // Public-facing labels explicitly reviewed by the operator. Raw titles never leave the service.
   feedbackProducts: z.array(z.strictObject({productId:z.int().positive(),
     issues:z.array(z.strictObject({id:z.int().positive(),title:z.string().trim().min(1).max(120),
@@ -71,7 +74,7 @@ export const settingsSchema = z.strictObject({
     if(value.channel==="wecom" && !recipient.productIds)issue("试点须指定产品");
     if(value.channel==="wecom" && recipient.events.includes("bug_accepted") &&
        recipient.productIds?.some(p=>!products.has(p)))issue("受理通知须核准各产品的对外名称");
-    if(value.channel==="wecom" && recipient.events.includes("bug_release_check"))issue("真实发布通知尚未启用");
+    if(value.channel==="wecom" && !value.approvedReleases?.length && recipient.events.includes("bug_release_check"))issue("真实发布通知尚未启用");
     if(recipient.feedback?.minimalOnly && (!recipient.productIds ||
         recipient.events.some(e=>e!=="bug_accepted" && e!=="bug_release_check")))issue("最小接收授权仅限指定产品的本人反馈");
     if(recipient.feedback && new Set(recipient.feedback.verifiedAliases).size!==recipient.feedback.verifiedAliases.length)

@@ -37,7 +37,7 @@ export const schemas = {
   capabilities: z.strictObject({}),
   query_products: z.strictObject({...page, ids: filter.ids, keyword: filter.keyword}),
   query_members: z.strictObject({...filter, productId: id}),
-  query_executions: z.strictObject({...state, storyId: id.optional()}),
+  query_executions: z.strictObject({...state, projectId:id.optional(), storyId: id.optional()}),
   query_stories: z.strictObject({...state, openedByMe: z.boolean().optional(), assignedToMe: z.boolean().optional(),
     type: z.enum(["story","requirement"]).optional(), category: z.enum(["feature","design"]).optional(),
     executionId: id.optional(), planId: id.optional(), relatedTo: id.optional()}),
@@ -62,7 +62,7 @@ export type Input<M extends Method> = z.infer<(typeof schemas)[M]>;
 const descriptions: Record<Method,string> = {
   whoami:"查看当前原生账号和个人授权有效期", capabilities:"查看当前入口、动作限制、确认要求和企微状态",
   query_products:"列出当前有权访问的产品", query_members:"按产品列出可见成员",
-  query_executions:"查询执行及已纳入执行的需求", query_stories:"按产品、本人提出、未关闭、计划或关联查询需求，保留原生环节和责任人缺口",
+  query_executions:"按产品、可见项目和需求查询执行", query_stories:"按产品、本人提出、未关闭、计划或关联查询需求，保留原生环节和责任人缺口",
   query_tasks:"按需求、成员、执行、父任务或截止区间查询任务", query_plans:"查询计划和叶子任务进度",
   query_bugs:"查询 Bug、处理状态和正式发布证据", query_releases:"查询发布与构建证据",
   query_builds:"查询构建及修复关联", my_work:"查询当前指派给本人的需求、任务与 Bug",

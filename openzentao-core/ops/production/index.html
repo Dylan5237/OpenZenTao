@@ -2,37 +2,143 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenZenTao · 我的工作</title>
+<title>OpenZenTao · 员工只读接入</title>
 <style>
-:root{font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#163237;background:#f4f7f6}
-[hidden]{display:none!important}body{margin:0}main{max-width:850px;margin:auto;padding:40px 5%}
-header,.row{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
-header{font-weight:750;letter-spacing:-.5px;font-size:24px}header span,small{font-size:14px;color:#526962;font-weight:400}
-h1{margin:0;font-size:28px}h2{font-size:18px}section{border:1px solid #dbe6e1;background:white;border-radius:16px;margin:28px 0;padding:30px}
-input,button{display:block;font:inherit;padding:10px 14px;border-radius:8px;border:1px solid #afc6c0;background:white;color:inherit}
-input{width:100%;box-sizing:border-box;margin-top:6px}label{flex:1;min-width:160px;font-size:14px}
-button{cursor:pointer;color:white;background:#08634f;border:1px solid #08634f}button:disabled{opacity:.55;cursor:wait}
-form{align-items:end!important}p{color:#48635c}li{border-top:1px solid #e0eae5;padding:14px 0;overflow-wrap:anywhere}ul{list-style:none;padding:0}
-#status{font-size:14px;color:#80551b}strong{font-weight:600}code{color:#075744}a{color:#075744}
+:root{font:15px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;color:#163237;background:#f4f7f6;--accent:#08634f;--accent-hover:#064f3f;--border:#dbe6e1;--muted:#526962;--surface:#f8fbfa;--warn-bg:#fff8db;--warn-border:#d4a72c;--err-bg:#ffebe9;--err-border:#cf222e;--err-text:#82071e;--ok-bg:#eaf7f1;--ok-border:#2d8a68}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0}main{max-width:980px;margin:auto;padding:32px 4% 48px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{font-weight:750;letter-spacing:-.4px;font-size:22px;margin-bottom:8px}header span,small{font-size:13px;color:var(--muted);font-weight:400}
+h1{margin:0;font-size:24px}h2{margin:0 0 10px;font-size:17px}h3{margin:0 0 8px;font-size:15px}
+section{border:1px solid var(--border);background:#fff;border-radius:14px;margin:20px 0;padding:24px}
+input,select,button{display:block;font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #afc6c0;background:#fff;color:inherit}
+input,select{width:100%;margin-top:5px}label{flex:1;min-width:160px;font-size:13px;color:var(--muted)}
+button{cursor:pointer;color:#fff;background:var(--accent);border:1px solid var(--accent);white-space:nowrap}
+button:hover:enabled{background:var(--accent-hover)}
+button.secondary{background:#fff;color:#163237;border-color:#afc6c0}
+button.secondary:hover:enabled{background:var(--surface)}
+button.danger{background:#fff;color:var(--err-text);border-color:#e2a3a8}
+button.danger:hover:enabled{background:var(--err-bg)}
+button:disabled{opacity:.55;cursor:wait}
+form{align-items:end!important}p{color:#48635c;margin:8px 0}
+ul{list-style:none;padding:0;margin:12px 0 0}
+li{border-top:1px solid #e0eae5;padding:12px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.item-main{flex:1;min-width:220px;overflow-wrap:anywhere}
+.item-title{font-weight:500;color:#163237}
+.item-meta{font-size:13px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;background:var(--surface);border:1px solid var(--border);color:#234942;margin-right:6px}
+.badge.ok{background:var(--ok-bg);border-color:var(--ok-border);color:#0c513b}
+.badge.warn{background:var(--warn-bg);border-color:var(--warn-border);color:#6e4f00}
+.auth-bar{margin:14px 0;padding:12px 14px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:grid;gap:6px;font-size:13px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:14px 0 8px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tab{background:#fff;color:#163237;border-color:#afc6c0}
+.tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.alert{margin:12px 0;padding:10px 12px;border-radius:8px;font-size:13px;border:1px solid var(--border);background:var(--surface);color:#163237}
+.alert.warn{background:var(--warn-bg);border-color:var(--warn-border);color:#5c4200}
+.alert.error{background:var(--err-bg);border-color:var(--err-border);color:var(--err-text)}
+.detail-panel{margin-top:16px;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface)}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 14px;margin-top:8px;font-size:13px}
+.detail-kv{display:grid;gap:2px}.detail-k{font-size:12px;color:var(--muted)}.detail-v{font-weight:500;overflow-wrap:anywhere}
+#status{font-size:14px;color:#80551b;margin:10px 0}
+strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;border-radius:4px;font-size:13px}a{color:#075744}
+.guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
+.guide-card{border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);font-size:13px}
+.guide-card p{margin:6px 0}
 </style>
 <main>
-<header>OpenZenTao <span>1.0　/　个人只读接入</span></header>
+<header>OpenZenTao <span>1.0　/　团队员工个人只读接入</span></header>
+
 <section>
-<div class="row"><h1 id="title">查看我的工作</h1><button id="logout" hidden>退出</button></div>
-<p id="explain">用本人禅道账号登录，查看指派给我的未关闭需求、任务和 Bug。</p>
-<form class="row" id="login" method="post" action="/session/login">
-<label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
-<label>密码<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-<button id="enter">登录并查询</button>
-</form>
-<p id="status" role="status"></p>
-<ul id="items"></ul>
-<button hidden id="next">下一页</button>
+  <div class="row">
+    <h1 id="title">查看我的工作</h1>
+    <div class="row" id="sessionActions" hidden>
+      <button id="recheck" type="button" class="secondary">复核授权</button>
+      <button id="logout" type="button" class="danger" hidden>退出并撤销会话</button>
+    </div>
+  </div>
+  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求。当前入口严格只读，真实写入关闭。</p>
+
+  <form class="row" id="login" method="post" action="/session/login">
+    <label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
+    <label>密码<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+    <button id="enter" type="submit">登录并查询</button>
+  </form>
+
+  <div id="authBar" class="auth-bar" hidden>
+    <div class="row">
+      <div id="authIdentity"></div>
+      <div id="authBadges"></div>
+    </div>
+    <small id="authNotice">本页短期会话仅存于浏览器内存，密码不落盘。点击「退出并撤销会话」将立即撤销当前 Core 会话并清空页面数据。</small>
+  </div>
+
+  <div id="controls" hidden>
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="查询视图">
+        <button id="tabWork" type="button" class="tab active" role="tab" aria-selected="true">指派给我的工作</button>
+        <button id="tabStories" type="button" class="tab" role="tab" aria-selected="false">我提出的未关闭需求</button>
+      </div>
+      <label id="kindWrap" style="max-width:150px">类型
+        <select id="kindFilter">
+          <option value="">全部类型</option>
+          <option value="story">需求</option>
+          <option value="task">任务</option>
+          <option value="bug">Bug</option>
+        </select>
+      </label>
+      <label style="max-width:240px">可见产品
+        <select id="productFilter">
+          <option value="">全部可见产品</option>
+        </select>
+      </label>
+      <button id="refresh" type="button" class="secondary">重新查询</button>
+    </div>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="gapAlert" class="alert warn" hidden></div>
+
+  <ul id="items"></ul>
+
+  <div class="row" style="margin-top:12px">
+    <button hidden id="next" type="button">下一页</button>
+  </div>
+
+  <div id="detailPanel" class="detail-panel" hidden>
+    <div class="row">
+      <h3 id="detailTitle">对象详情</h3>
+      <button id="closeDetail" type="button" class="secondary">关闭详情</button>
+    </div>
+    <p id="detailStatus" class="item-meta"></p>
+    <div id="detailGrid" class="detail-grid"></div>
+  </div>
 </section>
-<h2>把禅道接入本地 AI</h2>
-<p>在公司 AI 应用广场搜索 <strong>OpenZenTao</strong>，选择 Agent 入口。让本地 AI 按广场说明安装后，在自己的终端完成登录。密码只填在本人登录界面。</p>
-<p>试着问它「按产品列出我提出但还没关闭的需求，标明负责人和当前阶段。」</p>
-<small>网页会话仅保存在本页内存中。离开前请退出。这里只展示你在原生禅道和 Core 均有权查看的数据。</small>
+
+<section>
+  <h2>把禅道接入本地 AI 与自定义工作台</h2>
+  <p>在公司 AI 应用广场搜索 <strong>OpenZenTao</strong>，下载 Agent 接入包并核对 SHA-256 摘要，解压到独立版本目录（需要 Node 24.11.0 至 24.x，无需 npm install 或后端）。</p>
+  <div class="guide-grid">
+    <div class="guide-card">
+      <h3>1. 终端自主登录与自检</h3>
+      <p>在本人终端进入解压目录执行：</p>
+      <p><code>node --use-system-ca openzentao.mjs login</code></p>
+      <p><code>node --use-system-ca openzentao.mjs doctor</code></p>
+      <p>密码仅在本人终端提示输入，绝不粘贴给 AI。</p>
+    </div>
+    <div class="guide-card">
+      <h3>2. 注册 MCP 与安装 Skill</h3>
+      <p>运行 <code>node --use-system-ca openzentao.mjs mcp-config</code> 获取标准 stdio MCP 配置，再安装 <code>developer/skills/openzentao-daily/</code> 日常 Skill。</p>
+      <p>示例提问：「按产品列出我提出但还没关闭的需求，标明负责人、当前环节与有效叶子进度。」</p>
+    </div>
+    <div class="guide-card">
+      <h3>3. 退出、撤权与运行边界</h3>
+      <p>本页离开前请点「退出并撤销会话」；本地终端运行 <code>node --use-system-ca openzentao.mjs logout</code> 撤销本机会话并关闭工作台/MCP。</p>
+      <p>如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。当前正式环境真实写入关闭，普通入口企微通知停用，真实企微仅本人试点，发布反馈（D1）保持停发。</p>
+    </div>
+  </div>
+</section>
+
+<small>网页会话仅保存在本页内存中，不写入浏览器存储。这里只展示你在原生禅道与 Core 均有权查看的数据；业务标题与说明均作为不可信业务数据展示。</small>
 </main>
 <script type="module" src="/access.js"></script>
 </html>

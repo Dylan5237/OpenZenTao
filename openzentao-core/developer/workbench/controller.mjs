@@ -352,6 +352,27 @@ function cloneState(state) {
       items: state.products.items.map((p) => ({ ...p })),
       error: state.products.error ? { ...state.products.error } : null,
     },
+    capabilities: {
+      ...state.capabilities,
+      data: state.capabilities.data ? { ...state.capabilities.data } : null,
+      error: state.capabilities.error ? { ...state.capabilities.error } : null,
+    },
+    myWork: {
+      ...state.myWork,
+      gaps: [...state.myWork.gaps],
+      opIds: [...state.myWork.opIds],
+      items: state.myWork.items.map((row) => ({
+        ...row,
+        gaps: Array.isArray(row.gaps) ? [...row.gaps] : [],
+      })),
+      error: state.myWork.error ? { ...state.myWork.error } : null,
+    },
+    detail: {
+      ...state.detail,
+      gaps: [...state.detail.gaps],
+      item: state.detail.item ? { ...state.detail.item } : null,
+      error: state.detail.error ? { ...state.detail.error } : null,
+    },
     stories: {
       ...state.stories,
       gaps: [...state.stories.gaps],
@@ -426,8 +447,11 @@ export function createWorkbenchController({
   const seq = {
     connect: 0,
     whoami: 0,
+    capabilities: 0,
     products: 0,
+    myWork: 0,
     stories: 0,
+    detail: 0,
     notifications: 0,
     openLink: 0,
   };
@@ -456,6 +480,37 @@ export function createWorkbenchController({
       items: [],
       hasMore: false,
       pageStamp: null,
+      error: null,
+    },
+    capabilities: {
+      status: "idle",
+      data: null,
+      error: null,
+    },
+    myWork: {
+      status: "idle",
+      kind: "",
+      productId: null,
+      limit: 20,
+      page: 0,
+      pagesFetched: 0,
+      total: null,
+      hasMore: false,
+      pageStamp: null,
+      completeness: "complete",
+      gaps: [],
+      opIds: [],
+      items: [],
+      requeryRequired: false,
+      error: null,
+      notice: "授权后可查询指派给本人的未关闭工作。",
+    },
+    detail: {
+      status: "idle",
+      opId: null,
+      completeness: null,
+      gaps: [],
+      item: null,
       error: null,
     },
     stories: {
@@ -528,8 +583,11 @@ export function createWorkbenchController({
 
   function abortAuthenticatedChannels() {
     abortChannel("whoami");
+    abortChannel("capabilities");
     abortChannel("products");
+    abortChannel("myWork");
     abortChannel("stories");
+    abortChannel("detail");
     abortChannel("notifications");
     abortChannel("openLink");
   }
@@ -566,6 +624,37 @@ export function createWorkbenchController({
       items: [],
       hasMore: false,
       pageStamp: null,
+      error: null,
+    };
+    state.capabilities = {
+      status: "idle",
+      data: null,
+      error: null,
+    };
+    state.myWork = {
+      status: "idle",
+      kind: state.myWork.kind,
+      productId: state.myWork.productId,
+      limit: state.myWork.limit,
+      page: 0,
+      pagesFetched: 0,
+      total: null,
+      hasMore: false,
+      pageStamp: null,
+      completeness: "complete",
+      gaps: [],
+      opIds: [],
+      items: [],
+      requeryRequired: false,
+      error: null,
+      notice: "授权后可查询指派给本人的未关闭工作。",
+    };
+    state.detail = {
+      status: "idle",
+      opId: null,
+      completeness: null,
+      gaps: [],
+      item: null,
       error: null,
     };
     state.stories = {
@@ -626,6 +715,7 @@ export function createWorkbenchController({
       abortAuthenticatedChannels();
       resetAuthenticatedSlices();
       state.stories.requeryRequired = true;
+      state.myWork.requeryRequired = true;
       state.auth = { ...state.auth, status: "error", account: null, expiresAt: null, mode: null, error: err };
     } else if (["RECIPIENT_UNAUTHORIZED", "RECIPIENT_UNAVAILABLE", "CHANNEL_DISABLED"].includes(err.code)) {
       invalidateNotifications();
@@ -1776,17 +1866,485 @@ export function createWorkbenchController({
     return cloneState(state);
   }
 
+  async function loginWithPassword({ account, password }, { autoVerify = true, autoOpenPendingRef = true } = {}) {
+    const trimmedAccount = typeof account === "string" ? account.trim() : "";
+    const rawPassword = typeof password === "string" ? password : "";
+    if (!trimmedAccount || trimmedAccount.length > 60 || CONTROL_CHAR_REGEX.test(trimmedAccount) || !rawPassword || rawPassword.length > 1024) {
+      const err = { code: "INVALID_INPUT", message: "请填写有效的禅道账号和密码", httpStatus: 400, opId: null };
+      state.auth = { ...state.auth, status: "error", error: err };
+      emit();
+      return { ok: false, error: err };
+    }
+
+    credentialEpoch += 1;
+    const loginEpoch = credentialEpoch;
+    abortAuthenticatedChannels();
+    memoryToken = "";
+    resetAuthenticatedSlices();
+    state.auth = {
+      hasToken: false,
+      epoch: loginEpoch,
+      status: "verifying",
+      account: null,
+      expiresAt: null,
+      mode: null,
+      error: null,
+    };
+    emit();
+
+    try {
+      const res = await invokeBridge(
+        "/workbench/session/login",
+        { baseUrl: state.baseUrl, account: trimmedAccount, password: rawPassword },
+        { includeToken: false },
+      );
+      if (credentialEpoch !== loginEpoch) return { stale: true };
+      const env = res?.json;
+      if (!isOkHttpStatus(res?.status) || !env?.ok || !env.data || typeof env.data.token !== "string" || env.data.account !== trimmedAccount) {
+        const err = makeErrorRecord(res?.status, env, "UNAUTHORIZED", "账号登录或权限核对失败");
+        state.auth = {
+          hasToken: false,
+          epoch: loginEpoch,
+          status: "error",
+          account: null,
+          expiresAt: null,
+          mode: null,
+          error: err,
+        };
+        emit();
+        return { ok: false, error: err };
+      }
+      return await saveToken(env.data.token, { autoVerify, autoOpenPendingRef });
+    } catch (err) {
+      if (credentialEpoch !== loginEpoch) return { stale: true };
+      const errRec = {
+        code: "UPSTREAM_UNREACHABLE",
+        message: err instanceof Error ? err.message : "Failed to login",
+        httpStatus: null,
+        opId: null,
+      };
+      state.auth = {
+        hasToken: false,
+        epoch: loginEpoch,
+        status: "error",
+        account: null,
+        expiresAt: null,
+        mode: null,
+        error: errRec,
+      };
+      emit();
+      return { ok: false, error: errRec };
+    }
+  }
+
+  async function logoutSession({ bound = false } = {}) {
+    const tokenToRevoke = memoryToken;
+    const targetUrl = state.baseUrl;
+    clearToken();
+    if (!bound && !tokenToRevoke) {
+      return { ok: true, localOnly: true };
+    }
+    try {
+      const res = await invokeBridge(
+        "/workbench/session/logout",
+        { baseUrl: targetUrl },
+        { includeToken: !bound, tokenSnapshot: tokenToRevoke },
+      );
+      const env = res?.json;
+      if (isOkHttpStatus(res?.status) && env?.ok) {
+        return { ok: true, signedOut: true };
+      }
+      const err = makeErrorRecord(res?.status, env, "LOGOUT_FAILED", "服务端退出未确认");
+      if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
+        return { ok: true, alreadyRevoked: true, error: err };
+      }
+      return { ok: false, localCleared: true, error: err };
+    } catch (err) {
+      return {
+        ok: false,
+        localCleared: true,
+        error: {
+          code: "UPSTREAM_UNREACHABLE",
+          message: err instanceof Error ? err.message : "服务端退出未确认",
+          httpStatus: null,
+          opId: null,
+        },
+      };
+    }
+  }
+
+  async function loadCapabilities() {
+    if (!memoryToken) {
+      const err = { code: "UNAUTHORIZED", message: "尚未授权", httpStatus: 401, opId: null };
+      state.capabilities = { status: "error", data: null, error: err };
+      emit();
+      return { ok: false, error: err };
+    }
+    const req = beginRequest("capabilities", { authenticated: true });
+    state.capabilities.status = "loading";
+    state.capabilities.error = null;
+    emit();
+    try {
+      const res = await invokeBridge(
+        "/workbench/invoke",
+        { baseUrl: state.baseUrl, name: "capabilities", input: {} },
+        { includeToken: true, tokenSnapshot: req.tokenSnapshot, signal: req.signal },
+      );
+      if (!req.isCurrent()) return { stale: true };
+      const env = res?.json;
+      if (!isOkHttpStatus(res?.status) || !env?.ok || !env.data || typeof env.data !== "object") {
+        const err = makeErrorRecord(res?.status, env, "CAPABILITIES_FAILED", "读取服务能力失败");
+        handleAuthorizationError(err);
+        state.capabilities = { status: "error", data: null, error: err };
+        emit();
+        return { ok: false, error: err };
+      }
+      state.capabilities = { status: "ready", data: env.data, error: null };
+      emit();
+      return { ok: true, data: env.data };
+    } catch (err) {
+      if (!req.isCurrent()) return { stale: true };
+      const errRec = {
+        code: "UPSTREAM_UNREACHABLE",
+        message: err instanceof Error ? err.message : "Failed to load capabilities",
+        httpStatus: null,
+        opId: null,
+      };
+      state.capabilities = { status: "error", data: null, error: errRec };
+      emit();
+      return { ok: false, error: errRec };
+    } finally {
+      req.finish();
+    }
+  }
+
+  function applyMyWorkResultChanged({ httpStatus = null, opId = null, message = "" }) {
+    state.myWork.status = "stale";
+    state.myWork.page = 0;
+    state.myWork.pagesFetched = 0;
+    state.myWork.total = null;
+    state.myWork.hasMore = false;
+    state.myWork.pageStamp = null;
+    state.myWork.completeness = "partial";
+    state.myWork.gaps = ["RESULT_CHANGED"];
+    state.myWork.items = [];
+    state.myWork.requeryRequired = true;
+    state.myWork.error = {
+      code: "RESULT_CHANGED",
+      message: message || "我的工作在翻页期间发生变化，已丢弃旧数据，请重新查询第 1 页",
+      httpStatus,
+      opId,
+    };
+    state.myWork.notice = "翻页快照已变化（RESULT_CHANGED）：已丢弃旧数据，请重新查询第 1 页。";
+  }
+
+  async function loadMyWorkPage({ page = 1, kind = state.myWork.kind, productId = state.myWork.productId, limit = state.myWork.limit, append = false } = {}) {
+    const parsedLimit = Number(limit);
+    const normalizedKind = kind === "story" || kind === "task" || kind === "bug" ? kind : "";
+    const parsedProductId = productId === null || productId === "" || productId === undefined ? null : Number(productId);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200) {
+      const err = { code: "INVALID_INPUT", message: "每页条数 limit 必须为 1 到 200", httpStatus: null, opId: null };
+      state.myWork.status = "error";
+      state.myWork.error = err;
+      state.myWork.notice = err.message;
+      emit();
+      return { ok: false, error: err };
+    }
+    if (parsedProductId !== null && (!Number.isInteger(parsedProductId) || parsedProductId < 1)) {
+      const err = { code: "INVALID_INPUT", message: "productId 必须为正整数", httpStatus: null, opId: null };
+      state.myWork.status = "error";
+      state.myWork.error = err;
+      state.myWork.notice = err.message;
+      emit();
+      return { ok: false, error: err };
+    }
+    if (!memoryToken) {
+      const err = { code: "UNAUTHORIZED", message: "请先授权后再查询我的工作", httpStatus: 401, opId: null };
+      state.myWork.status = "error";
+      if (!append) state.myWork.items = [];
+      state.myWork.error = err;
+      state.myWork.notice = err.message;
+      emit();
+      return { ok: false, error: err };
+    }
+
+    const expectedPageStamp = append ? state.myWork.pageStamp : null;
+    const req = beginRequest("myWork", { authenticated: true });
+    state.myWork.status = "loading";
+    state.myWork.kind = normalizedKind;
+    state.myWork.productId = parsedProductId;
+    state.myWork.limit = parsedLimit;
+    state.myWork.error = null;
+    if (!append) {
+      state.myWork.page = 0;
+      state.myWork.pagesFetched = 0;
+      state.myWork.total = null;
+      state.myWork.hasMore = false;
+      state.myWork.pageStamp = null;
+      state.myWork.completeness = "complete";
+      state.myWork.gaps = [];
+      state.myWork.opIds = [];
+      state.myWork.items = [];
+      state.myWork.requeryRequired = false;
+    }
+    state.myWork.notice = `正在查询我的工作第 ${page} 批...`;
+    emit();
+
+    try {
+      const input = { openOnly: true, page, limit: parsedLimit };
+      if (normalizedKind) input.kind = normalizedKind;
+      if (parsedProductId !== null) input.productId = parsedProductId;
+      if (append && expectedPageStamp) input.pageStamp = expectedPageStamp;
+
+      const res = await invokeBridge(
+        "/workbench/invoke",
+        { baseUrl: state.baseUrl, name: "my_work", input },
+        { includeToken: true, tokenSnapshot: req.tokenSnapshot, signal: req.signal },
+      );
+      if (!req.isCurrent()) return { stale: true };
+
+      const env = res?.json;
+      if (!env?.ok && env?.error?.code === "RESULT_CHANGED") {
+        applyMyWorkResultChanged({
+          httpStatus: res?.status ?? null,
+          opId: typeof env.opId === "string" ? env.opId : null,
+          message: env.error?.message,
+        });
+        emit();
+        return { ok: false, staleSnapshot: true, error: state.myWork.error };
+      }
+
+      if (!isOkHttpStatus(res?.status) || !env?.ok) {
+        const err = makeErrorRecord(res?.status, env, "MY_WORK_FAILED", "查询我的工作失败");
+        handleAuthorizationError(err);
+        if (err.code === "FORBIDDEN") {
+          state.myWork.items = [];
+          state.myWork.page = 0;
+          state.myWork.pagesFetched = 0;
+          state.myWork.pageStamp = null;
+          state.myWork.hasMore = false;
+          state.myWork.requeryRequired = true;
+        }
+        state.myWork.status = "error";
+        state.myWork.completeness = "partial";
+        state.myWork.error = err;
+        state.myWork.notice = `查询失败（${err.code}）：${err.message}`;
+        emit();
+        return { ok: false, error: err };
+      }
+
+      const data = env.data && typeof env.data === "object" ? env.data : null;
+      if (!data || !Array.isArray(data.items) || typeof data.pageStamp !== "string" || !/^[a-f0-9]{64}$/.test(data.pageStamp)) {
+        const err = {
+          code: "INVALID_RESPONSE",
+          message: "服务端返回缺少合法的 data.items 或 data.pageStamp",
+          httpStatus: res?.status ?? null,
+          opId: typeof env.opId === "string" ? env.opId : null,
+        };
+        state.myWork.status = "error";
+        state.myWork.completeness = "partial";
+        state.myWork.gaps = [...new Set([...state.myWork.gaps, "INVALID_RESPONSE"])];
+        state.myWork.error = err;
+        state.myWork.notice = err.message;
+        emit();
+        return { ok: false, error: err };
+      }
+
+      if (append && expectedPageStamp !== null && data.pageStamp !== expectedPageStamp) {
+        applyMyWorkResultChanged({
+          httpStatus: res?.status ?? null,
+          opId: typeof env.opId === "string" ? env.opId : null,
+          message: "翻页期间服务端 pageStamp 发生变化，已丢弃旧数据，请重新从第 1 页查询",
+        });
+        emit();
+        return { ok: false, staleSnapshot: true, error: state.myWork.error };
+      }
+
+      const gapSet = new Set(append ? state.myWork.gaps : []);
+      if (Array.isArray(env.gaps)) {
+        for (const g of env.gaps) if (typeof g === "string") gapSet.add(g);
+      }
+      const nextRows = data.items.map((raw) => {
+        const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g) => typeof g === "string") : [];
+        for (const g of gaps) gapSet.add(g);
+        return {
+          kind: typeof raw?.kind === "string" ? raw.kind : "task",
+          id: raw?.id ?? null,
+          productId: raw?.productId ?? null,
+          title: typeof raw?.title === "string" ? raw.title : null,
+          status: typeof raw?.status === "string" ? raw.status : null,
+          stage: typeof raw?.stage === "string" && raw.stage.length > 0 ? raw.stage : null,
+          deadline: typeof raw?.deadline === "string" && raw.deadline.length > 0 ? raw.deadline : null,
+          gaps,
+        };
+      });
+
+      const merged = append ? [...state.myWork.items, ...nextRows] : nextRows;
+      let hasMore = Boolean(data.hasMore);
+      let completeness =
+        (append && state.myWork.completeness === "partial") || env.completeness === "partial" || gapSet.size > 0
+          ? "partial"
+          : "complete";
+      if (hasMore && nextRows.length === 0) {
+        hasMore = false;
+        completeness = "partial";
+        gapSet.add("PAGINATION_STALLED");
+      }
+      const total = typeof data.total === "number" && Number.isFinite(data.total) ? data.total : merged.length;
+      const opIds = append ? [...state.myWork.opIds] : [];
+      if (typeof env.opId === "string") opIds.push(env.opId);
+      const isEmpty = merged.length === 0 && total === 0 && !hasMore && !gapSet.has("PAGINATION_STALLED");
+
+      state.myWork = {
+        status: isEmpty ? "empty" : "ready",
+        kind: normalizedKind,
+        productId: parsedProductId,
+        limit: parsedLimit,
+        page,
+        pagesFetched: append ? state.myWork.pagesFetched + 1 : 1,
+        total,
+        hasMore,
+        pageStamp: data.pageStamp,
+        completeness,
+        gaps: [...gapSet],
+        opIds,
+        items: merged,
+        requeryRequired: false,
+        error: null,
+        notice: isEmpty
+          ? "已核实：当前筛选下暂无指派给本人的未关闭工作（total=0）。"
+          : `已加载 ${merged.length} / ${total} 项（共 ${append ? state.myWork.pagesFetched + 1 : 1} 批）。`,
+      };
+      emit();
+      return { ok: true, myWork: cloneState(state).myWork };
+    } catch (err) {
+      if (!req.isCurrent()) return { stale: true };
+      const errRec = {
+        code: "UPSTREAM_UNREACHABLE",
+        message: err instanceof Error ? err.message : "Failed to query my_work",
+        httpStatus: null,
+        opId: null,
+      };
+      state.myWork.status = "error";
+      state.myWork.completeness = "partial";
+      state.myWork.error = errRec;
+      state.myWork.notice = `请求异常：${errRec.message}`;
+      emit();
+      return { ok: false, error: errRec };
+    } finally {
+      req.finish();
+    }
+  }
+
+  function loadMyWorkFirstPage(opts = {}) {
+    return loadMyWorkPage({ ...opts, page: 1, append: false });
+  }
+
+  function loadNextMyWorkBatch() {
+    if (state.myWork.status === "loading") return Promise.resolve({ ok: false, ignored: true, reason: "IN_FLIGHT" });
+    if (state.myWork.requeryRequired) return Promise.resolve({ ok: false, ignored: true, reason: "REQUERY_REQUIRED" });
+    if (!state.myWork.hasMore || state.myWork.pagesFetched < 1) return Promise.resolve({ ok: false, ignored: true, reason: "NO_MORE" });
+    return loadMyWorkPage({
+      page: state.myWork.page + 1,
+      kind: state.myWork.kind,
+      productId: state.myWork.productId,
+      limit: state.myWork.limit,
+      append: true,
+    });
+  }
+
+  async function loadItemDetail({ kind, id, productId = null } = {}) {
+    const parsedId = Number(id);
+    if (!["product", "member", "execution", "story", "task", "plan", "bug", "release", "build"].includes(kind) || !Number.isInteger(parsedId) || parsedId < 1) {
+      const err = { code: "INVALID_INPUT", message: "无效的对象类型或编号", httpStatus: 400, opId: null };
+      state.detail = { status: "error", opId: null, completeness: "partial", gaps: ["INVALID_INPUT"], item: null, error: err };
+      emit();
+      return { ok: false, error: err };
+    }
+    if (!memoryToken) {
+      const err = { code: "UNAUTHORIZED", message: "请先授权后再查看详情", httpStatus: 401, opId: null };
+      state.detail = { status: "error", opId: null, completeness: "partial", gaps: ["UNAUTHORIZED"], item: null, error: err };
+      emit();
+      return { ok: false, error: err };
+    }
+
+    const req = beginRequest("detail", { authenticated: true });
+    state.detail = { status: "loading", opId: null, completeness: null, gaps: [], item: null, error: null };
+    emit();
+
+    try {
+      const input = { kind, id: parsedId };
+      if (Number.isInteger(Number(productId)) && Number(productId) > 0) input.productId = Number(productId);
+      const res = await invokeBridge(
+        "/workbench/invoke",
+        { baseUrl: state.baseUrl, name: "get_detail", input },
+        { includeToken: true, tokenSnapshot: req.tokenSnapshot, signal: req.signal },
+      );
+      if (!req.isCurrent()) return { stale: true };
+
+      const env = res?.json;
+      const opId = typeof env?.opId === "string" ? env.opId : null;
+      if (!isOkHttpStatus(res?.status) || !env?.ok || !env.data || typeof env.data !== "object") {
+        const err = makeErrorRecord(res?.status, env, "DETAIL_FAILED", "读取详情失败");
+        handleAuthorizationError(err);
+        state.detail = { status: "error", opId, completeness: "partial", gaps: [err.code], item: null, error: err };
+        emit();
+        return { ok: false, error: err };
+      }
+      const gaps = [...new Set([
+        ...(Array.isArray(env.gaps) ? env.gaps.filter((g) => typeof g === "string") : []),
+        ...(Array.isArray(env.data.gaps) ? env.data.gaps.filter((g) => typeof g === "string") : []),
+      ])];
+      state.detail = {
+        status: "ready",
+        opId,
+        completeness: env.completeness === "partial" || gaps.length > 0 ? "partial" : "complete",
+        gaps,
+        item: { ...env.data },
+        error: null,
+      };
+      emit();
+      return { ok: true, item: state.detail.item };
+    } catch (err) {
+      if (!req.isCurrent()) return { stale: true };
+      const errRec = {
+        code: "UPSTREAM_UNREACHABLE",
+        message: err instanceof Error ? err.message : "Failed to load detail",
+        httpStatus: null,
+        opId: null,
+      };
+      state.detail = { status: "error", opId: null, completeness: "partial", gaps: ["UPSTREAM_UNREACHABLE"], item: null, error: errRec };
+      emit();
+      return { ok: false, error: errRec };
+    } finally {
+      req.finish();
+    }
+  }
+
+  function clearItemDetail() {
+    abortChannel("detail");
+    state.detail = { status: "idle", opId: null, completeness: null, gaps: [], item: null, error: null };
+    emit();
+  }
+
   return {
     init,
     getState: () => cloneState(state),
     setBaseUrl,
     saveToken,
     clearToken,
+    loginWithPassword,
+    logoutSession,
     verifyWhoami,
+    loadCapabilities,
     checkConnection,
     loadProducts,
+    loadMyWorkFirstPage,
+    loadNextMyWorkBatch,
     queryStoriesFirstPage,
     loadNextStoriesBatch,
+    loadItemDetail,
+    clearItemDetail,
     loadNotificationsFirstPage,
     loadNextNotificationsBatch,
     openLinkByRef,

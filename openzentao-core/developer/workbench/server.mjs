@@ -184,10 +184,14 @@ async function readJsonObjectBody(req, maxBytes) {
  * 仅提供内存级透传桥接（无持久化、无日志泄漏、无批量外发入口）。
  */
 export function createWorkbenchServer(options = {}) {
-  const session=options.session;
-  if(session && (new URL(session.url).origin!==session.url || !session.url.startsWith("https://") || !session.token))
+  const boundSession = options.session;
+  if (boundSession && (new URL(boundSession.url).origin !== boundSession.url || !boundSession.url.startsWith("https://") || !boundSession.token)) {
     throw new Error("Invalid bound session");
-  const allowed = (name) => READ_ONLY_TOOLS.has(name) && !(session && name === "get_operation");
+  }
+  const isBound = Boolean(boundSession);
+  let activeBoundSession = boundSession ? { ...boundSession } : null;
+  const onLogout = typeof options.onLogout === "function" ? options.onLogout : null;
+  const allowed = (name) => READ_ONLY_TOOLS.has(name) && !(isBound && name === "get_operation");
   const csrfToken = randomBytes(24).toString("hex");
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
@@ -210,8 +214,8 @@ export function createWorkbenchServer(options = {}) {
       if (pathname === "/" && method === "GET") {
         setCommonHeaders(res, "text/html; charset=utf-8");
         res.writeHead(200);
-        const page=INDEX_HTML_TEMPLATE.replace("{{OZT_CSRF}}", csrfToken);
-        res.end(session?page.replace('value="http://127.0.0.1:7819"', 'readonly data-bound="true" value="'+session.url+'"'):page);
+        const page = INDEX_HTML_TEMPLATE.replace("{{OZT_CSRF}}", csrfToken);
+        res.end(isBound ? page.replace('value="http://127.0.0.1:7819"', 'readonly data-bound="true" value="' + boundSession.url + '"') : page);
         return;
       }
 
@@ -255,7 +259,7 @@ export function createWorkbenchServer(options = {}) {
         let baseUrl;
         try {
           baseUrl = validateUpstreamBaseUrl(payload.baseUrl);
-          if(session && baseUrl!==session.url)throw new Error("Service address is fixed for this session");
+          if (isBound && baseUrl !== boundSession.url) throw new Error("Service address is fixed for this session");
         } catch (err) {
           const fail = makeFailure(
             400,
@@ -264,6 +268,125 @@ export function createWorkbenchServer(options = {}) {
             opId,
           );
           sendJson(res, fail.status, fail.body);
+          return;
+        }
+
+        if (pathname === "/workbench/session/login") {
+          if (isBound) {
+            const fail = makeFailure(403, "SESSION_BOUND", "已绑定本机个人会话，请在终端重新登录", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          const account = typeof payload.account === "string" ? payload.account.trim() : "";
+          const password = typeof payload.password === "string" ? payload.password : "";
+          if (!account || account.length > 60 || CONTROL_CHAR_REGEX.test(account) || !password || password.length > 1024) {
+            const fail = makeFailure(400, "INVALID_INPUT", "请填写有效的禅道账号和密码", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          let upstream;
+          try {
+            upstream = await fetchFn(`${baseUrl}/session/login`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                Accept: "application/json",
+              },
+              body: JSON.stringify({ account, password }),
+              redirect: "manual",
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+          } catch {
+            const fail = makeFailure(502, "UPSTREAM_UNREACHABLE", "无法连接登录入口", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          if (upstream.status >= 300 && upstream.status < 400) {
+            await upstream.body?.cancel();
+            const fail = makeFailure(502, "REDIRECT_FORBIDDEN", "HTTP redirects are not allowed", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          if (upstream.status === 429) {
+            await upstream.body?.cancel();
+            const fail = makeFailure(429, "RATE_LIMITED", "请求过于频繁，请稍后重试", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          try {
+            const json = await upstream.json();
+            sendJson(res, upstream.status, json);
+          } catch {
+            const fail = makeFailure(502, "INVALID_RESPONSE", "Invalid JSON from /session/login", opId);
+            sendJson(res, fail.status, fail.body);
+          }
+          return;
+        }
+
+        if (pathname === "/workbench/session/logout") {
+          let logoutToken = "";
+          if (isBound) {
+            if (!activeBoundSession) {
+              sendJson(res, 200, {
+                ok: true,
+                opId,
+                completeness: "complete",
+                gaps: [],
+                untrusted: true,
+                data: { signedOut: true, alreadyCleared: true },
+              });
+              return;
+            }
+            logoutToken = activeBoundSession.token;
+            activeBoundSession = null;
+          } else {
+            const rawToken = req.headers["x-ozt-token"];
+            logoutToken = typeof rawToken === "string" ? rawToken : "";
+            if (logoutToken.trim().length === 0 || CONTROL_CHAR_REGEX.test(logoutToken) || /\s/.test(logoutToken)) {
+              const fail = makeFailure(401, "UNAUTHORIZED", "Missing or malformed X-Ozt-Token header", opId);
+              sendJson(res, fail.status, fail.body);
+              return;
+            }
+          }
+
+          let upstream;
+          try {
+            upstream = await fetchFn(`${baseUrl}/session/logout`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${logoutToken}`,
+                "Content-Type": "application/json; charset=utf-8",
+                Accept: "application/json",
+              },
+              body: JSON.stringify({}),
+              redirect: "manual",
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+          } catch {
+            if (isBound && onLogout) {
+              try { onLogout(); } catch { /* ignore */ }
+            }
+            const fail = makeFailure(502, "UPSTREAM_UNREACHABLE", "已清除工作台会话，但无法确认服务端退出状态", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          } finally {
+            if (isBound && onLogout) {
+              try { onLogout(); } catch { /* ignore */ }
+            }
+          }
+          if (upstream.status >= 300 && upstream.status < 400) {
+            await upstream.body?.cancel();
+            const fail = makeFailure(502, "REDIRECT_FORBIDDEN", "HTTP redirects are not allowed", opId);
+            sendJson(res, fail.status, fail.body);
+            return;
+          }
+          try {
+            const json = await upstream.json();
+            sendJson(res, upstream.status, json);
+          } catch {
+            const fail = makeFailure(502, "INVALID_RESPONSE", "Invalid JSON from /session/logout", opId);
+            sendJson(res, fail.status, fail.body);
+          }
           return;
         }
 
@@ -317,7 +440,7 @@ export function createWorkbenchServer(options = {}) {
           }
           try {
             const json = await upstream.json();
-            if (session && json?.paths) {
+            if (isBound && json?.paths) {
               json.paths = Object.fromEntries(Object.entries(json.paths).filter(([key, spec]) =>
                 key.startsWith("/v1/") && allowed(key.slice(4)) && spec?.post?.["x-ozt-access"] === "read"));
             }
@@ -362,10 +485,15 @@ export function createWorkbenchServer(options = {}) {
             sendJson(res, fail.status, fail.body);
             return;
           }
-          const rawToken = session?.token ?? req.headers["x-ozt-token"];
+          const rawToken = isBound ? activeBoundSession?.token : req.headers["x-ozt-token"];
           const token = typeof rawToken === "string" ? rawToken : "";
           if (token.trim().length === 0 || CONTROL_CHAR_REGEX.test(token) || /\s/.test(token)) {
-            const fail = makeFailure(401, "UNAUTHORIZED", "Missing or malformed X-Ozt-Token header", opId);
+            const fail = makeFailure(
+              401,
+              "UNAUTHORIZED",
+              isBound ? "本机个人会话已退出或失效，请在终端重新运行 login" : "Missing or malformed X-Ozt-Token header",
+              opId,
+            );
             sendJson(res, fail.status, fail.body);
             return;
           }

@@ -550,6 +550,7 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           && (idSet === null || idSet.has(r.id))
           && statusMatches(r.status, q)
           && keywordMatches([r.title], q.keyword)
+          && (q.projectId===undefined || (r.projectVisible && r.projectId===q.projectId))
           && (storyId === undefined || r.storyIds.includes(storyId)))
         .sort((a, b) => a.id - b.id);
       const vi = new Visibility(ctx);

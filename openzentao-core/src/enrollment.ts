@@ -3,7 +3,7 @@ import { closeSync, openSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ZenTao } from "./api/native.js";
-import { configSchema, loadConfig, savePrivate, type Config } from "./config.js";
+import { member, configSchema, loadConfig, savePrivate, type Config } from "./config.js";
 import { clock } from "./core/clock.js";
 import { Authority, digest, hash, keys, readJson, secret, userSchema, type User } from "./core/trust.js";
 
@@ -67,9 +67,24 @@ export async function enroll(dir:string,input:string,out?:string) {
   commit(dir,c,next,out?()=>savePrivate(out,{account:user.account,token}):undefined);
 }
 
+// Re-enrollment always advances the member epoch, even if no requests observed the revocation.
+export function setMember(dir:string,input:string) {
+  const c=loadConfig(dir),a=c.access;
+  if(!a?.members)throw Error("请先配置团队名册");
+  const value=member.omit({epoch:true}).parse(readJson(input));
+  const previous=a.members.find(m=>m.account===value.account);
+  const members=[...a.members.filter(m=>m.account!==value.account),{...value,epoch:(previous?.epoch??1)+1}];
+  commit(dir,c,configSchema.parse({...c,access:{...a,members,revoked:a.revoked.filter(n=>n!==value.account)}}));
+}
+
 export function revoke(dir:string,name:unknown,usage:unknown) {
   const owner=account.parse(name),role=purpose.parse(usage);
   const c=loadConfig(dir);
+  if(role==="personal" && c.access?.members?.some(m=>m.account===owner)){
+    const revoked=[...new Set([...c.access.revoked,owner])];
+    commit(dir,c,configSchema.parse({...c,access:{...c.access,revoked}}));
+    return;
+  }
   const old=c.users.find(u=>u.account===owner && u.purpose===role);
   if(!old)throw Error("用途不存在");
   const revoked:User={account:owner,purpose:role,epoch:old.epoch+1,expiresAt:0,grants:[],

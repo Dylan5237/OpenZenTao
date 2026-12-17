@@ -18,7 +18,7 @@ const TOKEN_SKEW_CAP_MS = 300_000;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 const CORP_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** Events the real driver may send. bug_release_check is simulation-only. */
+/** Release checks require an additional explicit team grant. */
 const REAL_EVENTS: ReadonlySet<string> = new Set([
   "task_due",
   "task_rescheduled",
@@ -42,6 +42,7 @@ export type AppDriverOptions = {
   readonly allowlist: () => readonly { readonly account: string; readonly recipient: string }[];
   readonly now?: () => number;
   readonly request?: typeof fetch;
+  readonly releaseChecks?:()=>boolean;
 };
 
 type TokenOutcome =
@@ -300,6 +301,7 @@ class WecomAppDriver implements Transport {
   private readonly allowlist: () => readonly { readonly account: string; readonly recipient: string }[];
   private readonly now: () => number;
   private readonly request: typeof fetch;
+  private readonly releaseChecks?:()=>boolean;
   private token: { readonly token: string; readonly secret: string; readonly expiresAt: number } | null = null;
   private refresh: RefreshFlight | null = null;
   private refreshSeq = 0;
@@ -326,6 +328,7 @@ class WecomAppDriver implements Transport {
     if (options.request !== undefined && typeof options.request !== "function") {
       throw new TypeError("request 必须为函数");
     }
+    this.releaseChecks=options.releaseChecks;
     this.request = options.request ?? ((input, init) => globalThis.fetch(input, init));
   }
 
@@ -531,7 +534,7 @@ class WecomAppDriver implements Transport {
     }
     if (this.now() >= message.expiresAt) return failed("expired", false);
     if (!isValidRef(message.ref)) return failed("invalid_ref", false);
-    if (typeof message.event !== "string" || !REAL_EVENTS.has(message.event)) {
+    if (typeof message.event !== "string" || (!REAL_EVENTS.has(message.event) && !(message.event==="bug_release_check" && this.releaseChecks?.()===true))) {
       return failed("invalid_event", false);
     }
     const payload = buildAppPayload(

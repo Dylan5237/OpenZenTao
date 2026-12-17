@@ -4,34 +4,32 @@ import { changed } from "../core/trust.js";
 import type { Action, Change } from "../core/catalog.js";
 
 import { clock, today, type Clock } from "../core/clock.js";
-import { labUrl, nativeWrite } from "./write.js";
-import { commentTask } from "./comment.js";
-export { labUrl };
-export function productionUrl(raw:string) {
-  const u=new URL(raw);
-  if(u.protocol!=="https:" || raw!==u.origin || u.hostname==="localhost" || u.hostname.endsWith(".localhost") ||
-    u.hostname.startsWith("127.") || u.hostname==="[::1]" || u.hostname==="0.0.0.0")
-    throw Error("正式禅道需要独立可信 HTTPS 源");
-  return u.origin;
-}
+import { labUrl, nativeWrite, productionUrl, productionWrite } from "./write.js";
+import { commentTask, productionCommentTask } from "./comment.js";
+import { allowsTeamWrite, productionWritesEnabled, teamWriteActions, type ProductionOptions } from "./team-write.js";
+export { labUrl, productionUrl, teamWriteActions };
 export class ZenTao implements Gateway {
   // Stock 22.6 has no typed design-review task linked to an approved design revision.
-  readonly verified:readonly Action[];
   private static readonly labActions:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign"];
+  get verified():readonly Action[] {
+    if(this.mode!=="production")return ZenTao.labActions;
+    return productionWritesEnabled(this.options)?teamWriteActions:[];
+  }
   readonly base:string;
   calls=0;
   constructor(url:string,private readonly time:Clock=clock,readonly mode:"zentao-22.6"|"production"="zentao-22.6",
     private readonly noticeProduct?:number,
-    private readonly demo?:{prefix:string;projectId:number;executionId:number}) {
+    private readonly demo?:{prefix:string;projectId:number;executionId:number},
+    private readonly options?:ProductionOptions) {
     if(noticeProduct!==undefined && (mode!=="production" || !Number.isSafeInteger(noticeProduct) || noticeProduct<1))
       throw Error("通知产品范围无效");
     this.base=mode==="production"?productionUrl(url):labUrl(url);
-    this.verified=mode==="production"?[]:ZenTao.labActions;
   }
   async login(account:string,password:string) {
     if(this.mode!=="production")return unavailable();
     try {
-      const response=await fetch(this.base+"/api.php/v1/tokens",{
+      const sender=this.options?.fetch ?? fetch;
+      const response=await sender(this.base+"/api.php/v1/tokens",{
         method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},
         body:JSON.stringify({account,password}),redirect:"error",signal:AbortSignal.timeout(8000)
       });
@@ -45,7 +43,8 @@ export class ZenTao implements Gateway {
   private async fetchPart(p:Principal,part:"check"|"snapshot"):Promise<unknown> {
     this.calls++;
     try {
-      const response=await fetch(this.base+"/api.php/v2/my/oztcore?part="+part,{
+      const sender=this.options?.fetch ?? fetch;
+      const response=await sender(this.base+"/api.php/v2/my/oztcore?part="+part,{
         headers:{Token:p.nativeToken,Accept:"application/json",
           ...(this.noticeProduct?{"X-OZT-Notice-Product":String(this.noticeProduct)}:{})},redirect:"error",signal:AbortSignal.timeout(this.mode==="production"?10000:5800),
       });
@@ -102,12 +101,18 @@ export class ZenTao implements Gateway {
   }
   async write(p:Principal,c:Change,before:Snapshot,key:string,dispatchDay?:string):Promise<NativeResult> {
     if(!this.verified.includes(c.kind))return {status:"failed",code:"UNSUPPORTED"};
+    if(this.mode==="production" && !allowsTeamWrite(p,c,before))return {status:"failed",code:"FORBIDDEN"};
     this.calls++;
-    return nativeWrite(this.base,p,c,before,key,dispatchDay ?? today(this.time()));
+    const day=dispatchDay ?? today(this.time());
+    return this.mode==="production"
+      ? productionWrite(this.base,p,c,before,key,day,{fetch:this.options?.fetch})
+      : nativeWrite(this.base,p,c,before,key,day);
   }
   async comment(p:Principal,taskId:number,reason:string,actionId:number,assertCurrent:()=>void):Promise<NativeResult> {
-    if(this.mode==="production")return {status:"failed",code:"UNSUPPORTED"};
+    if(this.mode==="production" && !this.verified.includes("task.reschedule"))return {status:"failed",code:"UNSUPPORTED"};
     this.calls++;
-    return commentTask(this.base,p,taskId,reason,actionId,assertCurrent);
+    return this.mode==="production"
+      ? productionCommentTask(this.base,p,taskId,reason,actionId,assertCurrent,{fetch:this.options?.fetch})
+      : commentTask(this.base,p,taskId,reason,actionId,assertCurrent);
   }
 }

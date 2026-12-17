@@ -100,6 +100,20 @@ function pilot(t,mode="send"){
   return w;
 }
 
+test("主服务改用等价团队名册后试点继续，收回产品权限立即停止",async t=>{
+  const w=pilot(t,"observe");
+  w.start();
+  const source=w.service.channel.eventSource();
+  w.policy.access.accounts=[];
+  w.policy.access.members=[{account:"owner",grants:[{productId:3,reads:w.policy.access.reads,actions:[]}]}];
+  w.save();
+  assert.deepEqual((await w.tick()).gaps,[]);
+  assert.equal(w.service.channel.eventSource(),source);
+  w.policy.access.members[0].grants[0].executionIds=[11];
+  w.save();
+  assert.throws(()=>w.service.auth.internal("owner","recipient"));
+});
+
 test("只读观察不取企微令牌、不产生可重放队列，原服务实发时拒绝新端启动",async t=>{
   const w=pilot(t,"observe");
   w.db.exec(`UPDATE notification_pilot_scopes SET payload='{"enabled":true,"accounts":["owner"],"products":[3],"maxSendCount":2}'`);

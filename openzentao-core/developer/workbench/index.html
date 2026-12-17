@@ -92,7 +92,9 @@
     input, select { background: #fff; color: var(--text); }
     button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; white-space: nowrap; }
     button.secondary { background: #fff; color: var(--text); border-color: var(--border); }
+    button.danger { background: #fff; color: var(--err-text); border-color: var(--err-border); }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .sub-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding-top: 8px; border-top: 1px dashed var(--border); }
     .table-wrap { width: 100%; overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -138,8 +140,8 @@
     </header>
 
     <section class="card">
-      <h2>连接 Core</h2>
-      <p class="muted-note">请核对地址再输入本人令牌。令牌只保存在内存，切换服务会清除授权。此处无需确认私钥。</p>
+      <h2>连接与自主授权</h2>
+      <p class="muted-note">请先核对服务地址再授权。支持绑定本机个人会话、输入本人禅道账号密码自主登录或填入个人业务令牌；令牌与密码均不落盘，切换服务会清除授权。当前入口只读（真实写入关闭），此处无需确认私钥。</p>
       <div class="row">
         <label>服务地址
           <input id="baseUrl" type="url" size="30" value="http://127.0.0.1:7819" autocomplete="off" />
@@ -147,11 +149,22 @@
         <label>个人业务令牌
           <input id="tokenInput" type="password" size="30" placeholder="输入个人令牌授权" autocomplete="off" />
         </label>
-        <button id="saveTokenBtn" type="button">连接并授权</button>
-        <button id="clearTokenBtn" type="button" class="secondary">清空凭据</button>
+        <button id="saveTokenBtn" type="button">令牌授权</button>
+        <button id="clearTokenBtn" type="button" class="secondary">清空本页凭据</button>
+        <button id="logoutSessionBtn" type="button" class="danger" hidden>退出并撤销会话</button>
         <button id="connectBtn" type="button" class="secondary">检查服务</button>
       </div>
+      <div id="passwordLoginRow" class="sub-row">
+        <label>禅道账号（自主登录）
+          <input id="accountInput" type="text" size="20" maxlength="60" placeholder="本人禅道账号" autocomplete="off" />
+        </label>
+        <label>密码（仅发往本页选定 Core）
+          <input id="passwordInput" type="password" size="22" maxlength="1024" placeholder="输入后立即清空输入框" autocomplete="off" />
+        </label>
+        <button id="loginPasswordBtn" type="button">账号密码登录</button>
+      </div>
       <div aria-live="polite" id="connStatus" class="status">尚未连接。当前内存令牌：未设置。</div>
+      <div aria-live="polite" id="capsStatus" class="status" hidden></div>
     </section>
 
     <div id="pendingRefBanner" class="alert info" hidden>
@@ -161,6 +174,56 @@
         <button id="dismissPendingRefBtn" type="button" class="secondary">丢弃引用</button>
       </div>
     </div>
+
+    <section class="card">
+      <h2>指派给我的未关闭工作（my_work）</h2>
+      <div class="row">
+        <label>对象类型
+          <select id="myWorkKindSelect">
+            <option value="">全部类型</option>
+            <option value="story">需求</option>
+            <option value="task">任务</option>
+            <option value="bug">Bug</option>
+          </select>
+        </label>
+        <label>筛选产品
+          <select id="myWorkProductSelect">
+            <option value="">全部可见产品</option>
+          </select>
+        </label>
+        <button id="queryMyWorkBtn" type="button">查询我的工作</button>
+        <button id="loadNextMyWorkBtn" type="button" class="secondary" disabled>加载下一批</button>
+      </div>
+      <div aria-live="polite" id="myWorkSummary" class="status">授权后可查询指派给本人的未关闭需求、任务与 Bug。</div>
+      <div id="myWorkAlert" class="alert" hidden>
+        <span id="myWorkAlertText"></span>
+        <button id="requeryMyWorkBtn" type="button" hidden>丢弃旧数据并重新查询</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>类型 / ID</th>
+              <th>产品</th>
+              <th>标题</th>
+              <th>状态 / 环节</th>
+              <th>截止日</th>
+              <th>缺口</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="myWorkTbody"></tbody>
+        </table>
+      </div>
+      <div id="itemDetailBox" class="detail-box" hidden>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h3 id="itemDetailTitle">对象详情</h3>
+          <button id="closeItemDetailBtn" type="button" class="secondary">关闭</button>
+        </div>
+        <div id="itemDetailStatus" class="status"></div>
+        <div id="itemDetailGrid" class="detail-grid"></div>
+      </div>
+    </section>
 
     <div class="workspace-grid">
       <section class="card">
@@ -216,7 +279,7 @@
           </label>
           <button id="openManualRefBtn" type="button" class="secondary">鉴权打开</button>
         </div>
-        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；当前仅支持本地模拟通道，真实发布反馈停发，渠道受理回执不代表真人收到或验收。</p>
+        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；正式环境企微仅本人试点，普通员工入口默认停用通知，当前工作台仅支持本地模拟联调，真实发布反馈（D1）停发，渠道受理回执不代表真人收到或验收。</p>
 
         <div id="notificationsStatus" class="status">未拉取通知。</div>
         <div id="notificationsAlert" class="alert" hidden>

@@ -412,7 +412,7 @@ export function createHttpServer(invoke: Invoke, options: HttpServerOptions = {}
         }
         try {
           const toolList = options.tools ? [...options.tools] : await loadCatalogTools();
-          sendJson(res, 200, openapi(toolList));
+          sendJson(res, 200, openapi(toolList,!!options.sessions));
         } catch {
           sendFailure(res, 500, "INTERNAL_ERROR", "Failed to generate OpenAPI specification", opId);
         }

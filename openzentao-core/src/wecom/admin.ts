@@ -28,6 +28,7 @@ import { managerMatches } from "./facts.js";
 import { reminders } from "./reminders.js";
 import { resolvePolicy, type Scope } from "./schedule.js";
 import { settingsSchema, type Settings } from "./settings.js";
+import { isTeamNoticeConfig, teamNotice } from "./team.js";
 
 export type NotifyCommand = "notify-check" | "notify-apply" | "notify-status";
 
@@ -174,6 +175,16 @@ async function loadReadOnlyContext(
     await auth.recheck(ctx);
     return { ctx, source: "zentao-22.6-loopback" };
   }
+  if (config.mode === "production" && isTeamNoticeConfig(config)) {
+    if (!config.nativeUrl) throw new Error("缺少正式原生地址");
+    const users = teamNotice(config, clock).users(config);
+    const gateway = new ZenTao(config.nativeUrl, clock, "production");
+    const auth = new Authority(() => ({ users }), gateway, clock);
+    const binding = auth.internal(settings.collector, "collector");
+    const ctx = await auth.load(binding.principal);
+    await auth.recheck(ctx);
+    return { ctx, source: "production" };
+  }
   throw new Error("未知运行模式");
 }
 
@@ -194,6 +205,8 @@ function collectFacts(config: Config, ctx: Context): ScopeFacts {
   }
   const people = new Set<string>();
   for (const user of config.users) people.add(user.account);
+  for (const member of config.access?.members ?? []) people.add(member.account);
+  if (Array.isArray(config.access?.accounts)) for (const account of config.access.accounts) people.add(account);
   const executions = new Set<number>();
   try {
     for (const execution of select(ctx, "execution")) {
@@ -291,7 +304,16 @@ function staticAdminIssues(config: Config, settings: Settings, now: number): Iss
   }
   if (settings.channel === "disabled") return issues;
 
-  const collector = config.users.find((u) => u.account === settings.collector && u.purpose === "collector");
+  const team = isTeamNoticeConfig(config);
+  let serviceUsers = config.users;
+  if (team) {
+    try {
+      serviceUsers = teamNotice(config, () => now).users(config);
+    } catch {
+      serviceUsers = [];
+    }
+  }
+  const collector = serviceUsers.find((u) => u.account === settings.collector && u.purpose === "collector");
   if (!collector) {
     addIssue(issues, { code: "COLLECTOR_IDENTITY", message: "采集身份不存在或用途不是 collector", path: "collector" });
   } else {
@@ -348,7 +370,8 @@ function staticAdminIssues(config: Config, settings: Settings, now: number): Iss
       });
     }
     if (recipient.feedback?.minimalOnly) {
-      if (config.users.some((u) => u.account === recipient.account)) {
+      if (config.users.some((u) => u.account === recipient.account) ||
+          (team && config.access?.members?.some((m) => m.account === recipient.account))) {
         addIssue(issues, {
           code: "MINIMAL_ACCOUNT_REUSE",
           message: "最小接收身份不能复用原生账号",
@@ -368,7 +391,7 @@ function staticAdminIssues(config: Config, settings: Settings, now: number): Iss
         }
       }
     } else {
-      const user = config.users.find((u) => u.account === recipient.account && u.purpose === "recipient");
+      const user = serviceUsers.find((u) => u.account === recipient.account && u.purpose === "recipient");
       if (!user) {
         addIssue(issues, {
           code: "RECIPIENT_IDENTITY",
@@ -975,15 +998,19 @@ export async function manageNotifications(
     }
   }
 
-  // notify-apply: only simulated service state can be changed offline; real channel never enabled here.
+  // notify-apply: simulated state can always change offline. A production team
+  // instance whose server.json already selected teamNotice may update its own
+  // validated wecom.json; it never edits server.json or switches the mode.
   const issues: Issue[] = [];
-  if (config.channel !== "simulated") {
+  const teamApply = isTeamNoticeConfig(config);
+  if (config.channel !== "simulated" && !teamApply) {
     addIssue(issues, {
       code: "APPLY_CHANNEL",
       message: "仅允许在 server.json 渠道为 simulated 时应用通知配置",
     });
   }
-  if (settings.channel !== "simulated" && settings.channel !== "disabled") {
+  if (settings.channel !== "simulated" && settings.channel !== "disabled" &&
+      !(teamApply && settings.channel === "wecom")) {
     addIssue(issues, {
       code: "CHANNEL_NOT_ALLOWED",
       message: "命令行工具不能启用真实渠道",

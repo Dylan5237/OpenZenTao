@@ -1,5 +1,5 @@
-import type { Action, Kind } from "./catalog.js";
-import type { Context, Entity, Grant, Principal, Row } from "./model.js";
+import type { Action, Change, Kind } from "./catalog.js";
+import type { Context, Entity, Grant, Principal, Row, Snapshot } from "./model.js";
 import { BztError, denied } from "./errors.js";
 
 function grantAllows(grant:Grant, row:Row, account:string, action?:Action, executionId?:number): boolean {
@@ -103,4 +103,27 @@ export function requireResultScope(ctx:Context,result:ResultScope): void {
     : {...common,kind:"task",storyId:null,executionId:result.executionId!,parentId:null,
         type:"",deadline:null,estimate:null} satisfies Entity<"task">;
   if (!allows(ctx.principal,row)) forbidden(message);
+}
+
+function uniqueRow(snapshot: Snapshot, kind: "task" | "story", id: number): Row | undefined {
+  const matches = snapshot.rows.filter(row => row.kind === kind && row.id === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+/** Resolve the target product from the trusted snapshot, never from a client path. */
+export function changeProduct(snapshot: Snapshot, change: Change): number | undefined {
+  switch (change.kind) {
+    case "story.create": return change.productId;
+    case "task.create": return uniqueRow(snapshot, "story", change.storyId)?.productId;
+    case "task.reschedule": case "task.relink": case "task.assign":
+      return uniqueRow(snapshot, "task", change.taskId)?.productId;
+    case "story.edit": case "story.assign": case "story.handoff":
+      return uniqueRow(snapshot, "story", change.storyId)?.productId;
+  }
+}
+/** A formal write needs an explicit action grant for this account and target product. */
+export function explicitActionGrant(principal: Principal, change: Change, snapshot: Snapshot): boolean {
+  if (!principal || !snapshot || principal.purpose !== "personal" || snapshot.account !== principal.account) return false;
+  const productId = changeProduct(snapshot, change);
+  if (productId === undefined || !snapshot.nativeProducts.includes(productId)) return false;
+  return principal.grants.some(grant => grant.productId === productId && grant.actions.includes(change.kind));
 }

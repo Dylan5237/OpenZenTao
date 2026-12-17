@@ -3,7 +3,7 @@ import type { Change, Input, Kind } from "../core/catalog.js";
 import type { Context, NativeResult, Output } from "../core/model.js";
 import { BztError, denied } from "../core/errors.js";
 import { today } from "../core/clock.js";
-import { allows, find, select, storyScope } from "../core/policy.js";
+import { allows, explicitActionGrant, find, select, storyScope } from "../core/policy.js";
 import { Authority, changed, checkProof, digest, type Binding, type Challenge } from "../core/trust.js";
 import type { Store } from "../core/store.js";
 import { plan, verify } from "../domain/changes.js";
@@ -14,10 +14,14 @@ type Step = {kind:Change["kind"]; status:"not_executed"|"dispatching"|"confirmed
 type State = "preview"|"executing"|"confirmed"|"unknown"|"partial"|"not_executed"|"failed";
 type Preview = ReturnType<typeof plan>;
 type Operation = Challenge & {
-  binding:string; key:string; changes:Change[]; targets:Preview[]; status:State; steps:Step[];
+  recovery?:string; binding:string; key:string; changes:Change[]; targets:Preview[]; status:State; steps:Step[];
   dispatchedAt?:number[]; revoked?:boolean; notificationSource?:string;
   deadlineProbes?:Record<number,DeadlineProbe>;
 };
+function recoveryKey(ctx:Context){
+  const epoch=ctx.principal.receiptEpoch;
+  return epoch?digest([epoch,ctx.snapshot.revision]):undefined;
+}
 function bind(ctx:Context) {return digest([ctx.principal.sessionId,ctx.snapshot.revision]);}
 function objectKind(c:Change):Kind {return c.kind.startsWith("task.")?"task":"story";}
 // A changed request key or a different spelling of a template cannot release a pending intent.
@@ -133,7 +137,13 @@ export class Operations {
   /** A role may still grant reads while the native object has lost this specific action. */
   private stillAuthorized(ctx:Context,r:Operation,i:number):boolean {
     const step=r.steps[i]!,c=r.changes[i]!,p=r.targets[i]!;
-    let authorized=bind(ctx)===r.binding && this.auth.gateway.verified.includes(c.kind);
+    // Only a dispatched, unresolved receipt may be reconciled across sessions.
+    // This local view never reaches a write or comment adapter.
+    const recovery=r.status==="unknown" && step.status==="unknown" &&
+      this.auth.gateway.mode==="production" && !!r.recovery && recoveryKey(ctx)===r.recovery;
+    if(recovery)ctx={...ctx,principal:{...ctx.principal,grants:ctx.principal.receiptGrants!}};
+    let authorized=(recovery || (bind(ctx)===r.binding && this.auth.gateway.verified.includes(c.kind)))
+      && (this.auth.gateway.mode!=="production" || explicitActionGrant(ctx.principal,c,ctx.snapshot));
     try {
       const target=find(ctx,p.target.kind,p.target.id,p.productId);
       authorized &&= allows(ctx.principal,target,c.kind);
@@ -161,6 +171,14 @@ export class Operations {
       authorized=false;
     }
     return authorized;
+  }
+  private assertCurrentFrozen(ctx:Context,r:Operation,now:number,confirming=false) {
+    try { assertCurrent(ctx,r,now,confirming); }
+    catch(error) {
+      if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED","NOT_VISIBLE","FORBIDDEN"].includes(error.code))
+        this.freeze(r);
+      throw error;
+    }
   }
   private reconcile(ctx:Context,r:Operation,i:number):boolean {
     const step=r.steps[i]!,c=r.changes[i]!,p=r.targets[i]!;
@@ -267,13 +285,15 @@ export class Operations {
     const targets=changes.map(c=>{
       if(!this.auth.gateway.verified.includes(c.kind))
         throw new BztError("UNSUPPORTED","当前环境未核实此写入，禁止执行",422);
+      if(this.auth.gateway.mode==="production" && !explicitActionGrant(ctx.principal,c,ctx.snapshot))
+        throw new BztError("FORBIDDEN","当前账号对该产品没有此写入动作授权",403);
       return plan(ctx,c,today(now));
     });
     const creating=changes.flatMap((c,i)=>c.kind==="task.create"?[intent(account,c,targets[i]!)]:[]);
     if(new Set(creating).size!==creating.length)
       throw new BztError("DUPLICATE_CHANGE","模板展开后存在完全相同的新建任务",400);
     const r:Operation={opId:randomUUID(),account,key,expiresAt:Math.min(now+300000,ctx.principal.expiresAt),
-      binding:bind(ctx),changes,targets,status:"preview",digest:"",
+      recovery:recoveryKey(ctx),binding:bind(ctx),changes,targets,status:"preview",digest:"",
       steps:changes.map(c=>({kind:c.kind,status:"not_executed"}))};
     r.digest=digest([r.binding,changes,targets]);
     await this.auth.recheck(ctx);
@@ -293,6 +313,7 @@ export class Operations {
     // Re-read after the await. Another lookup can already have confirmed this receipt.
     const r=this.lookup(ctx.principal.account,"id",id);
     if(!r)denied();
+    if(r.status==="executing" && bind(ctx)!==r.binding)denied();
     if(r.status==="executing" && r.steps.some((s,i)=>s.status!=="confirmed" && !this.stillAuthorized(ctx,r,i))){
       this.freeze(r);
       changed();
@@ -301,13 +322,13 @@ export class Operations {
       for(const i of r.steps.keys())this.reconcile(ctx,r,i);
       this.finish(r);
     }
-    assertCurrent(ctx,r,this.auth.time());
+    this.assertCurrentFrozen(ctx,r,this.auth.time());
     return receipt(r,ctx);
   }
   async confirm(ctx:Context,binding:Binding,input:Input<"confirm_operation">):Promise<Output> {
     const r=this.lookup(ctx.principal.account,"id",input.opId);
     if(!r)denied();
-    assertCurrent(ctx,r,this.auth.time(),true);
+    this.assertCurrentFrozen(ctx,r,this.auth.time(),true);
     checkProof(r,input.proof,binding.publicKey);
     if(r.status!=="preview")return this.get(ctx,r.opId);
     // An unavailable channel cannot veto a change. A later live channel cannot replay an

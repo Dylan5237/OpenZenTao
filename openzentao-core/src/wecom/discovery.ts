@@ -33,7 +33,8 @@ export function initDiscovery(store:Store){
 export class Discovery {
   private readonly source:ContextView;
   constructor(private store:Store, private instance:string, private settings:Settings,private ctx:Context,
-    private destinations:Map<string,Destination>,private now:number,private gaps:string[],private insert:Insert,private readonly selfPilot=false){
+    private destinations:Map<string,Destination>,private now:number,private gaps:string[],private insert:Insert,
+    private readonly selfPilot=false, private readonly team=false){
     this.source=new ContextView(ctx);
   }
   private baseline(topic:string,high:number,values:()=>Initial[]=()=>[]):Baseline {
@@ -67,8 +68,8 @@ export class Discovery {
   private emit(to:Destination,state:EventState,objectKind:ObjectKind,id:number,productId:number,
     key:string,title:string,body:string,expiresBase=this.now){
     const row={event_kind:state.kind,object_kind:objectKind,object_id:id,product_id:productId,account:to.cfg.account};
-    if(!validateEvent(to.view,row,state,this.settings,this.now) ||
-       !validateEvent(this.source,row,state,this.settings,this.now,true))return false;
+    if(!validateEvent(to.view,row,state,this.settings,this.now,false,this.team) ||
+       !validateEvent(this.source,row,state,this.settings,this.now,true,this.team))return false;
     this.insert({account:to.cfg.account,sessionId:to.sessionId,externalId:to.cfg.externalId,event:state.kind,
       eventKey:key,eventState:state,objectKind,objectId:id,productId,title,body,now:this.now,expiresBase});
     return true;
@@ -94,10 +95,10 @@ export class Discovery {
         continue;
       }
       if(bug.openedAt<Math.floor(base.at/1000)*1000 || (this.selfPilot && bug.openedAt<=base.at))continue;
-      const {targets,matched,gaps}=feedbackTargets(bug,this.settings,this.now);
+      const {targets,matched,gaps}=feedbackTargets(bug,this.settings,this.now,this.team);
       for(const gap of gaps)if(!this.gaps.includes(gap))this.gaps.push(gap);
       this.attention(key,gaps[0]);
-      const evidence=this.settings.channel==="simulated"?verifiedRelease(this.source.bug(bug.id)):null;
+      const evidence=this.settings.channel==="simulated" || (this.team && this.settings.approvedReleases?.length)?verifiedRelease(this.source.bug(bug.id)):null;
       const releaseAt=evidence?this.pin(key+":release:"+evidence.resolvedBuildId,"release"):null;
       for(const [account,proof] of targets){
         const dst=this.destinations.get(account);
@@ -114,11 +115,13 @@ export class Discovery {
           ok=this.emit(dst,{kind:"bug_accepted",...facts},"bug",bug.id,bug.productId,key+":accepted",
             "Bug 已受理","您反馈的问题已确认为 Bug #"+bug.id+"，已受理",bug.openedAt);
         }
-        // Release facts remain a simulation candidate. No live channel sends a publication claim.
-        if(this.settings.channel==="simulated" && dst.cfg.events.includes("bug_release_check")){
-          if(evidence && releaseAt!==null)ok=this.emit(dst,{kind:"bug_release_check",...facts,...evidence},"bug",bug.id,bug.productId,
-            key+":release:"+evidence.resolvedBuildId,"Bug 修复发布核对（模拟）",
-            "Bug #"+bug.id+" 已解决，隔离数据已核实正式发布 "+evidence.releaseIds.map(id=>"#"+id).join("、")+"，验收未核实",releaseAt) && ok;
+        // Live release checks also require an approved product/build/release tuple on both views.
+        if((this.settings.channel==="simulated" || this.team) && dst.cfg.events.includes("bug_release_check")){
+          const approvedReleaseId=this.team?evidence?.releaseIds.find(id=>this.settings.approvedReleases?.some(r=>
+            r.productId===bug.productId && r.buildId===evidence.resolvedBuildId && r.releaseId===id)):undefined;
+          if(evidence && releaseAt!==null && (!this.team || approvedReleaseId))ok=this.emit(dst,{kind:"bug_release_check",...facts,...evidence,approvedReleaseId},"bug",bug.id,bug.productId,
+            key+":release:"+evidence.resolvedBuildId,this.team?"Bug 修复发布核对":"Bug 修复发布核对（模拟）",
+            "Bug #"+bug.id+(this.team?" 已解决，已核实正式发布 ":" 已解决，隔离数据已核实正式发布 ")+(approvedReleaseId?[approvedReleaseId]:evidence.releaseIds).map(id=>"#"+id).join("、")+"，验收未核实",releaseAt) && ok;
         }
         this.attention(route,ok?undefined:"FEEDBACK_UNAUTHORIZED");
       }

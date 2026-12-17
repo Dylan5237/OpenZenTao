@@ -72,13 +72,15 @@ export class Application {
     let opId:string=randomUUID();
     let actor="anonymous";
     let recentSession:string|undefined;
-    let cursor:string|undefined;
+    let cursor:string|undefined,owner:string|undefined;
     const known=Object.hasOwn(schemas,name);
     const method=known ? name as Method : "unsupported";
     try {
       const binding=this.auth.bind(token), p=binding.principal;
-      actor=p.account;
-      if(this.auth.gateway.mode==="production" && ["get_operation","preview_operation","confirm_operation"].includes(name))
+      actor=p.account;owner=p.sessionId;
+      const readOnly=this.auth.gateway.mode==="production" && !p.grants.some(g=>g.actions.length);
+      const receiptAccess=p.receiptGrants?.some(g=>g.actions.length);
+      if(readOnly && (name==="get_operation" && !receiptAccess || name==="preview_operation" || name==="confirm_operation"))
         throw new BztError("READ_ONLY","正式只读服务未授权变更",403);
       if(!known || method==="unsupported")
         throw new BztError("UNSUPPORTED","此操作没有开放",422);
@@ -106,7 +108,9 @@ export class Application {
         output={data:{account:actor,expiresAt:p.expiresAt,mode:this.auth.gateway.mode}};
       } else {
         const reuse=cursor?this.pages.get(cursor):undefined;
-        const recent=!cursor?this.sessions?.lookup(p.sessionId):undefined;
+        const command=["preview_operation","confirm_operation","get_operation"].includes(method);
+        if(command)this.sessions?.forget(p.sessionId);
+        const recent=!cursor && !command?this.sessions?.lookup(p.sessionId):undefined;
         if(recent)recentSession=p.sessionId;
         const ctx:Context=recent?{snapshot:recent,principal:p,asOfDay:today(now)}:reuse && reuse.session===p.sessionId && reuse.day===today(now)
           ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
@@ -114,7 +118,7 @@ export class Application {
           case "capabilities":output={data:{version,mode:this.auth.gateway.mode,
             channel:this.channel?.status()??"disabled",tools:tools.map(({name,access})=>{
               const kind=readKinds[name as Method];
-              const blocked=this.auth.gateway.mode==="production" && (access!=="read" || name==="get_operation") ? true : kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
+              const blocked=readOnly && (access!=="read" || (name==="get_operation" && !receiptAccess)) ? true : kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
                 ? !this.channel || this.channel.status()==="disabled"
                 : name==="my_work" && !canRead(ctx,"task") && !canRead(ctx,"story") && !canRead(ctx,"bug");
               return {name,access:blocked?"restricted":access};
@@ -148,7 +152,7 @@ export class Application {
             }
           }
         }
-        if(!["preview_operation","confirm_operation","get_operation"].includes(method)){
+        if(!command){
           await this.auth.recheck(ctx,!!cursor || !!recent);
           if(!recent)this.sessions?.remember(p.sessionId,ctx.snapshot);
         }
@@ -163,13 +167,13 @@ export class Application {
       if(pageContext && output.data && typeof output.data==="object" && "pageStamp" in output.data && typeof output.data.pageStamp==="string") {
         const stamp=output.data.pageStamp;
         if("hasMore" in output.data && output.data.hasMore && !this.pages.has(stamp)) {
-          if(this.pages.size>=4)this.pages.delete(this.pages.keys().next().value!);
+          if(this.pages.size>=64)this.pages.delete(this.pages.keys().next().value!);
           this.pages.set(stamp,{snapshot:pageContext.snapshot,session:p.sessionId,day:pageContext.asOfDay!,until:Math.min(p.expiresAt,now+60000)});
         } else if(!("hasMore" in output.data && output.data.hasMore))this.pages.delete(stamp);
       }
       return {status:200,body:{ok:true,opId,untrusted:true,completeness:gaps.length?"partial":"complete",gaps,data:output.data}};
     } catch(e) {
-      if(cursor)this.pages.delete(cursor);
+      if(cursor && this.pages.get(cursor)?.session===owner)this.pages.delete(cursor);
       if(recentSession){
         this.sessions?.forget(recentSession);
         // Discard a changed projection and read once from the source. Never replay a command or continuation.
@@ -177,7 +181,7 @@ export class Application {
       }
       const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
       try {
-        if(this.auth.gateway.mode!=="production" && (method==="get_operation" || method==="confirm_operation") &&
+        if(actor && (method==="get_operation" || method==="confirm_operation") &&
            ["AUTH_CHANGED","UNAUTHORIZED","FORBIDDEN","NOT_VISIBLE"].includes(error.code))
           this.operations.observeRevocation(actor,opId);
         this.store.audit(this.auth.time(),actor,method,opId,error.code);

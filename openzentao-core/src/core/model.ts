@@ -51,6 +51,7 @@ export type Snapshot = z.infer<typeof snapshotSchema>;
 export type Grant = {productId:number; executionIds?:number[]; reads:Kind[]; actions:Action[]; mineOnly?:boolean};
 export type Principal = {
   account:string; sessionId:string; nativeToken:string; expiresAt:number;
+  receiptGrants?:Grant[]; receiptEpoch?:string;
   grants:Grant[]; purpose:"personal"|"collector"|"recipient"|"admin";
 };
 export type Context = {principal:Principal; snapshot:Snapshot; asOfDay?:string};

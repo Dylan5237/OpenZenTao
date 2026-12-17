@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createHttpServer, listenLoopback } from "./adapters/http.js";
 import { provision } from "./config.js";
-import { enroll, issueKey, revoke } from "./enrollment.js";
+import { enroll, issueKey, revoke, setMember } from "./enrollment.js";
 import { openService } from "./services/runtime.js";
 import { manageNotifications } from "./wecom/admin.js";
 
@@ -19,6 +19,11 @@ async function start() {
     const result=await manageNotifications(dir,command,values.input?resolve(values.input):undefined);
     console.log(JSON.stringify(result));
     if(!result || typeof result!=="object" || !("ok" in result) || !result.ok)process.exitCode=1;
+    return;
+  }
+  if(command==="member-set" && values.input){
+    setMember(dir,resolve(values.input));
+    console.log("个人授权已替换，该员工需要重新登录。");
     return;
   }
   if(positionals[0]==="keygen" && values.out && values.account) {
@@ -52,7 +57,7 @@ async function start() {
       if(conf.selfNotice)console.log(JSON.stringify({pilot:conf.selfNotice,...result}));
       else if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
     },()=>console.error("企微扫描失败，本轮不重放未知回执")).finally(()=>{
-      if(!stopped)timer=setTimeout(scan,conf.selfNotice?60_000-Date.now()%60_000:5000);
+      if(!stopped)timer=setTimeout(scan,conf.selfNotice || conf.teamNotice?60_000-Date.now()%60_000:5000);
     });
   }
   const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin});

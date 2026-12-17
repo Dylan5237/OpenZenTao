@@ -11,8 +11,29 @@ const baseUrlEl = document.getElementById("baseUrl");
 const tokenInputEl = document.getElementById("tokenInput");
 const saveTokenBtnEl = document.getElementById("saveTokenBtn");
 const clearTokenBtnEl = document.getElementById("clearTokenBtn");
+const logoutSessionBtnEl = document.getElementById("logoutSessionBtn");
 const connectBtnEl = document.getElementById("connectBtn");
+const passwordLoginRowEl = document.getElementById("passwordLoginRow");
+const accountInputEl = document.getElementById("accountInput");
+const passwordInputEl = document.getElementById("passwordInput");
+const loginPasswordBtnEl = document.getElementById("loginPasswordBtn");
 const connStatusEl = document.getElementById("connStatus");
+const capsStatusEl = document.getElementById("capsStatus");
+
+const myWorkKindSelectEl = document.getElementById("myWorkKindSelect");
+const myWorkProductSelectEl = document.getElementById("myWorkProductSelect");
+const queryMyWorkBtnEl = document.getElementById("queryMyWorkBtn");
+const loadNextMyWorkBtnEl = document.getElementById("loadNextMyWorkBtn");
+const myWorkSummaryEl = document.getElementById("myWorkSummary");
+const myWorkAlertEl = document.getElementById("myWorkAlert");
+const myWorkAlertTextEl = document.getElementById("myWorkAlertText");
+const requeryMyWorkBtnEl = document.getElementById("requeryMyWorkBtn");
+const myWorkTbodyEl = document.getElementById("myWorkTbody");
+const itemDetailBoxEl = document.getElementById("itemDetailBox");
+const itemDetailTitleEl = document.getElementById("itemDetailTitle");
+const itemDetailStatusEl = document.getElementById("itemDetailStatus");
+const itemDetailGridEl = document.getElementById("itemDetailGrid");
+const closeItemDetailBtnEl = document.getElementById("closeItemDetailBtn");
 
 const pendingRefBannerEl = document.getElementById("pendingRefBanner");
 const pendingRefTextEl = document.getElementById("pendingRefText");
@@ -139,6 +160,20 @@ function renderConnectionAndAuth(state) {
   }
 
   connStatusEl.textContent = parts.join("｜");
+  const isBound = baseUrlEl.dataset.bound === "true";
+  logoutSessionBtnEl.hidden = !(isBound ? state.auth.hasToken : state.auth.hasToken);
+
+  if (state.capabilities.status === "ready" && state.capabilities.data) {
+    const cap = state.capabilities.data;
+    capsStatusEl.hidden = false;
+    capsStatusEl.textContent =
+      `服务能力：模式 ${cap.mode ?? "unknown"}｜真实写入关闭（工作台只读）｜企微渠道 ${cap.channel ?? "disabled"}（真实企微仅本人试点，发布反馈 D1 停发）`;
+  } else if (state.capabilities.status === "error") {
+    capsStatusEl.hidden = false;
+    capsStatusEl.textContent = `能力核对失败：${state.capabilities.error?.code ?? "ERROR"}`;
+  } else {
+    capsStatusEl.hidden = true;
+  }
 }
 
 function renderPendingLink(state) {
@@ -179,6 +214,126 @@ function renderProducts(state) {
       opt.selected = true;
     }
     productSelectEl.appendChild(opt);
+  }
+
+  const currentWorkProd = String(myWorkProductSelectEl.value || "");
+  myWorkProductSelectEl.replaceChildren();
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = "全部可见产品";
+  myWorkProductSelectEl.appendChild(allOpt);
+  for (const prod of state.products.items) {
+    const opt = document.createElement("option");
+    opt.value = String(prod.id);
+    opt.textContent = `#${prod.id} ${prod.title}`;
+    if (opt.value === currentWorkProd) opt.selected = true;
+    myWorkProductSelectEl.appendChild(opt);
+  }
+}
+
+function renderMyWork(state) {
+  const w = state.myWork;
+  const totalText = w.total === null ? "-" : String(w.total);
+  const gapsText = w.gaps.length > 0 ? w.gaps.join(", ") : "无";
+  myWorkSummaryEl.textContent =
+    w.status === "idle"
+      ? w.notice
+      : w.status === "loading"
+        ? "查询中…"
+        : `已加载 ${w.items.length} / ${totalText} 项（共 ${w.pagesFetched} 批）`;
+  myWorkSummaryEl.title = "操作编号 " + (w.opIds.length > 0 ? w.opIds.join(",") : "-");
+
+  loadNextMyWorkBtnEl.disabled = w.status === "loading" || !w.hasMore || w.requeryRequired;
+  queryMyWorkBtnEl.disabled = w.status === "loading";
+
+  if (w.status === "stale") {
+    myWorkAlertEl.hidden = false;
+    myWorkAlertEl.className = "alert warn";
+    myWorkAlertTextEl.textContent = `[${w.error?.code ?? "RESULT_CHANGED"}] ${w.error?.message ?? "快照变化，请重查"}（opId=${w.error?.opId ?? "none"}）`;
+    requeryMyWorkBtnEl.hidden = false;
+  } else if (w.status === "error") {
+    myWorkAlertEl.hidden = false;
+    myWorkAlertEl.className = "alert error";
+    myWorkAlertTextEl.textContent = `查询出错 (${w.error?.httpStatus ?? "-"} / ${w.error?.code ?? "ERROR"}): ${w.error?.message ?? ""}（opId=${w.error?.opId ?? "none"}）`;
+    requeryMyWorkBtnEl.hidden = true;
+  } else if (w.status === "empty") {
+    myWorkAlertEl.hidden = false;
+    myWorkAlertEl.className = "alert info";
+    myWorkAlertTextEl.textContent = w.notice;
+    requeryMyWorkBtnEl.hidden = true;
+  } else if (w.completeness === "partial" && w.pagesFetched > 0) {
+    myWorkAlertEl.hidden = false;
+    myWorkAlertEl.className = "alert warn";
+    myWorkAlertTextEl.textContent = `存在未核实字段或数据缺口：${gapsText}`;
+    requeryMyWorkBtnEl.hidden = true;
+  } else {
+    myWorkAlertEl.hidden = true;
+    requeryMyWorkBtnEl.hidden = true;
+  }
+
+  const kindMap = { story: "需求", task: "任务", bug: "Bug" };
+  myWorkTbodyEl.replaceChildren();
+  for (const row of w.items) {
+    const tr = document.createElement("tr");
+    tr.appendChild(makeTextCell(`${kindMap[row.kind] ?? row.kind} #${row.id ?? "-"}`, "-"));
+    tr.appendChild(makeTextCell(row.productId ? `#${row.productId}` : "-", "-"));
+    const titleTd = makeTextCell(row.title, "（无标题）");
+    titleTd.className = "title-col";
+    tr.appendChild(titleTd);
+    tr.appendChild(makeTextCell(`${row.status ?? "待核实"}${row.stage ? ` / ${row.stage}` : ""}`, "待核实"));
+    tr.appendChild(makeTextCell(row.deadline, "-"));
+    tr.appendChild(makeTextCell(row.gaps.length > 0 ? row.gaps.join(", ") : "无"));
+    const actTd = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secondary";
+    btn.textContent = "详情";
+    btn.disabled = !row.id;
+    btn.addEventListener("click", () => {
+      void controller.loadItemDetail({ kind: row.kind, id: row.id, productId: row.productId });
+    });
+    actTd.appendChild(btn);
+    tr.appendChild(actTd);
+    myWorkTbodyEl.appendChild(tr);
+  }
+}
+
+function renderItemDetail(state) {
+  const d = state.detail;
+  if (d.status === "idle") {
+    itemDetailBoxEl.hidden = true;
+    return;
+  }
+  itemDetailBoxEl.hidden = false;
+  if (d.status === "loading") {
+    itemDetailTitleEl.textContent = "对象详情";
+    itemDetailStatusEl.textContent = "正在实时复核当前权限并读取对象详情…";
+    itemDetailGridEl.replaceChildren();
+    return;
+  }
+  if (d.status === "error") {
+    itemDetailTitleEl.textContent = "对象详情读取失败";
+    itemDetailStatusEl.textContent = `${d.error?.code ?? "ERROR"}: ${d.error?.message ?? ""}（opId=${d.opId ?? "none"}）`;
+    itemDetailGridEl.replaceChildren();
+    return;
+  }
+  const item = d.item;
+  itemDetailTitleEl.textContent = `${item.kind ?? "object"} #${item.id ?? "-"} 详情`;
+  itemDetailStatusEl.textContent = `完整性：${d.completeness ?? "-"}｜opId：${d.opId ?? "-"}｜缺口：${d.gaps.length > 0 ? d.gaps.join(", ") : "无"}`;
+  itemDetailGridEl.replaceChildren();
+  appendDetailField(itemDetailGridEl, "产品 ID", item.productId);
+  appendDetailField(itemDetailGridEl, "标题 (untrusted)", item.title, "（空）");
+  appendDetailField(itemDetailGridEl, "状态", item.status);
+  if ("stage" in item || item.kind === "story") appendDetailField(itemDetailGridEl, "原生环节 (stage)", item.stage, "待核实");
+  if ("openedBy" in item) appendDetailField(itemDetailGridEl, item.kind === "bug" ? "录入人" : "提出人", item.openedBy, "待核实");
+  if ("assignedTo" in item) appendDetailField(itemDetailGridEl, "责任人", item.assignedTo, "待核实");
+  if (item.kind === "story") appendDetailField(itemDetailGridEl, "有效叶子进度", summarizeLeafProgress(item, d.gaps).label, "待核实");
+  if (item.kind === "task") appendDetailField(itemDetailGridEl, "截止日期", item.deadline, "未设置");
+  if (item.kind === "bug") {
+    appendDetailField(itemDetailGridEl, "解决结果", item.resolved ? item.resolution : "尚未解决", "待核实");
+    appendDetailField(itemDetailGridEl, "修复构建", item.resolvedBuildId, "待核实");
+    appendDetailField(itemDetailGridEl, "正式发布证据", item.officiallyReleased === true ? "已核实" : "未核实");
+    appendDetailField(itemDetailGridEl, "反馈人验收", "未核实");
   }
 }
 
@@ -413,6 +568,8 @@ function render(state) {
   renderConnectionAndAuth(state);
   renderPendingLink(state);
   renderProducts(state);
+  renderMyWork(state);
+  renderItemDetail(state);
   renderStories(state);
   renderNotifications(state);
   renderOpenLink(state);
@@ -436,12 +593,78 @@ saveTokenBtnEl.addEventListener("click", async () => {
   const res = await controller.saveToken(raw);
   if (!res.ok && res.error) {
     connStatusEl.textContent = `凭据无效：${res.error.message}`;
+  } else if (res.ok) {
+    void controller.loadCapabilities();
+  }
+});
+
+loginPasswordBtnEl.addEventListener("click", async () => {
+  const account = accountInputEl.value.trim();
+  const password = passwordInputEl.value;
+  passwordInputEl.value = "";
+  controller.setBaseUrl(baseUrlEl.value);
+  loginPasswordBtnEl.disabled = true;
+  try {
+    const res = await controller.loginWithPassword({ account, password });
+    if (res.ok) {
+      await Promise.all([controller.loadCapabilities(), controller.loadProducts(), controller.loadMyWorkFirstPage()]);
+    }
+  } finally {
+    loginPasswordBtnEl.disabled = false;
   }
 });
 
 clearTokenBtnEl.addEventListener("click", () => {
   tokenInputEl.value = "";
+  passwordInputEl.value = "";
   controller.clearToken();
+});
+
+logoutSessionBtnEl.addEventListener("click", async () => {
+  const isBound = baseUrlEl.dataset.bound === "true";
+  logoutSessionBtnEl.disabled = true;
+  tokenInputEl.value = "";
+  passwordInputEl.value = "";
+  try {
+    const res = await controller.logoutSession({ bound: isBound });
+    if (res.ok && res.alreadyRevoked) {
+      connStatusEl.textContent = "服务端会话已过期或已被撤权，已清空本页凭据与数据。";
+    } else if (res.ok) {
+      connStatusEl.textContent = isBound
+        ? "已退出并撤销服务端与本机个人会话，请关闭工作台并在需要时于终端重新 login。"
+        : "已退出并撤销服务端当前会话，已清空本页凭据与数据。";
+    } else {
+      connStatusEl.textContent = `已清空本页凭据与数据，服务端退出未确认（${res.error?.code ?? "ERROR"}）。`;
+    }
+  } finally {
+    logoutSessionBtnEl.disabled = false;
+  }
+});
+
+queryMyWorkBtnEl.addEventListener("click", () => {
+  controller.setBaseUrl(baseUrlEl.value);
+  void controller.loadMyWorkFirstPage({
+    kind: myWorkKindSelectEl.value,
+    productId: myWorkProductSelectEl.value ? Number(myWorkProductSelectEl.value) : null,
+    limit: 20,
+  });
+});
+
+requeryMyWorkBtnEl.addEventListener("click", () => {
+  controller.setBaseUrl(baseUrlEl.value);
+  void controller.loadMyWorkFirstPage({
+    kind: myWorkKindSelectEl.value,
+    productId: myWorkProductSelectEl.value ? Number(myWorkProductSelectEl.value) : null,
+    limit: 20,
+  });
+});
+
+loadNextMyWorkBtnEl.addEventListener("click", () => {
+  void controller.loadNextMyWorkBatch();
+});
+
+closeItemDetailBtnEl.addEventListener("click", () => {
+  controller.clearItemDetail();
 });
 
 connectBtnEl.addEventListener("click", () => {
@@ -513,12 +736,16 @@ window.addEventListener("hashchange", () => {
   void controller.captureHashRef();
 });
 
-void controller.init().then(async()=>{
-  if(baseUrlEl.dataset.bound!=="true")return;
-  tokenInputEl.closest("label").hidden=true;
-  clearTokenBtnEl.hidden=saveTokenBtnEl.hidden=true;
-  baseUrlEl.closest("section").querySelector(".muted-note").textContent="已绑定本机个人会话，退出时请关闭本地进程并运行 logout。";
+void controller.init().then(async () => {
+  if (baseUrlEl.dataset.bound !== "true") return;
+  tokenInputEl.closest("label").hidden = true;
+  clearTokenBtnEl.hidden = saveTokenBtnEl.hidden = true;
+  passwordLoginRowEl.hidden = true;
+  baseUrlEl.closest("section").querySelector(".muted-note").textContent =
+    "已绑定本机个人会话（严格只读，真实写入关闭）。可点击「退出并撤销会话」立即撤销服务端及本机会话，或关闭进程后在终端运行 logout。";
   await controller.checkConnection();
-  const result=await controller.saveToken("bound-session");
-  if(result.ok)await controller.loadProducts();
+  const result = await controller.saveToken("bound-session");
+  if (result.ok) {
+    await Promise.all([controller.loadCapabilities(), controller.loadProducts(), controller.loadMyWorkFirstPage()]);
+  }
 });

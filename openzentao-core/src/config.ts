@@ -6,9 +6,15 @@ import { issue } from "./demo.js";
 import { clock } from "./core/clock.js";
 import { readJson, secret, userSchema } from "./core/trust.js";
 import { objects } from "./core/catalog.js";
-import { labUrl, productionUrl } from "./api/native.js";
+import { labUrl, productionUrl, teamWriteActions } from "./api/native.js";
 import { demoSettings } from "./wecom/settings.js";
 
+export const member=z.strictObject({
+  account:userSchema.shape.account,
+  publicKey:userSchema.shape.publicKey.optional(),
+  grants:userSchema.shape.grants.min(1),
+  epoch:userSchema.shape.epoch.optional()
+});
 export const configSchema=z.strictObject({
   mode:z.enum(["synthetic","zentao-22.6","production"]),
   access:z.strictObject({
@@ -18,21 +24,43 @@ export const configSchema=z.strictObject({
     reads:z.array(z.enum(objects)).min(1),
     productIds:z.array(z.int().positive()).optional(),
     ttlSeconds:z.int().min(60).max(28800),
-    readOnly:z.literal(true)
+    readOnly:z.boolean(),
+    members:z.array(member).optional()
   }).optional(), nativeUrl:z.string().optional(),
+  teamNotice:z.enum(["observe","send"]).optional(),
   selfNotice:z.enum(["observe","send"]).optional(),
   port:z.int().min(0).max(65535),users:z.array(userSchema),channel:z.enum(["disabled","simulated","wecom"]),
 }).superRefine((c,ctx)=>{
   if(c.mode==="production"){
     try{productionUrl(c.nativeUrl??"");}catch{ctx.addIssue({code:"custom",message:"正式实例地址无效"});}
+    const a=c.access;
+    if(a?.members){
+      const keys=new Set<string>(), names=new Set<string>();
+      if(c.selfNotice || !Array.isArray(a.accounts) || a.accounts.length)
+        ctx.addIssue({code:"custom",message:"团队名册与通用账号或本人试点不可混用"});
+      for(const m of a.members){
+        if(names.has(m.account) || m.grants.some(g=>g.actions.length && !m.publicKey || g.actions.some(k=>!teamWriteActions.some(v=>v===k)) ||
+          g.reads.some(k=>!a.reads.includes(k)) || a.productIds && !a.productIds.includes(g.productId)))
+          ctx.addIssue({code:"custom",message:"成员重复、缺少确认公钥或授权超出范围"});
+        names.add(m.account);
+        if(m.publicKey)try{
+          const key=createPublicKey(m.publicKey);
+          const pem=key.export({type:"spki",format:"pem"});
+          if(key.asymmetricKeyType!=="ed25519" || pem!==m.publicKey.replaceAll("\r\n","\n") || keys.has(pem))throw Error();
+          keys.add(pem);
+        }catch{ctx.addIssue({code:"custom",message:"本人确认公钥必须有效且独立"});}
+      }
+    }else if(a && !a.readOnly)ctx.addIssue({code:"custom",message:"写入需要逐人授权"});
+    if(c.teamNotice && (!a?.members || c.selfNotice || c.channel!=="wecom"))
+      ctx.addIssue({code:"custom",message:"团队通知需要独立成员名册和企微渠道"});
     if(!c.access || c.users.length || !c.port || (c.selfNotice
       ? c.channel!=="wecom" || c.access.accounts==="native-employees" || c.access.accounts.length!==1 ||
         c.access.productIds?.length!==1 || !["task","bug","product"].every(k=>c.access!.reads.some(r=>r===k))
-      : c.channel!=="disabled"))
-      ctx.addIssue({code:"custom",message:"正式环境仅允许本人登录，独立通知须限制为单人和单产品"});
+      : c.teamNotice?c.channel!=="wecom":c.channel!=="disabled"))
+      ctx.addIssue({code:"custom",message:"正式环境需要个人登录和显式通知模式"});
     return;
   }
-  if(c.access || c.selfNotice || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
+  if(c.access || c.selfNotice || c.teamNotice || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
   const unique=(values:string[])=>values.length===new Set(values).size;
   const normalized=c.users.map(u=>u.publicKey.replaceAll("\r\n","\n").trimEnd()+"\n");
   if(!unique(c.users.map(u=>u.tokenHash)) || !unique(c.users.map(u=>[u.account,u.purpose].join("/")))

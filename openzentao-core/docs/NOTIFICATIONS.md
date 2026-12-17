@@ -90,7 +90,7 @@ node dist/main.js notify-status --state ../ozt-state
 | manager_rescheduled | 【任务改期】截止日期已调整 | 命中管理范围的同一动作，缺原因如实标注 |
 | design_handoff | 【设计移交】请核对接收 | 设计和研发需求，当前仅合成演练 |
 | bug_accepted | 【Bug 已受理】产品 | 反馈人的问题、模块、绿色状态和后续提示 |
-| bug_release_check | 【Bug 已发布】产品 · 请协助验收 | 仅模拟，需正式发布证据，真实发送关闭 |
+| bug_release_check | 【Bug 已发布】产品 · 请协助验收 | 需发布证据和明确批准，真实发送关闭 |
 
 管理员可在 `wecom.json` 顶层设置以下核准的对外文案。只允许在对应产品和 Bug 编号下展示审核过的简短描述。不要把真实原文、凭据或个人资料复制进配置。撤回文案时删除对应条目。禁止将测试说明放进产品名。
 
@@ -111,3 +111,15 @@ node dist/main.js notify-status --state ../ozt-state
 `notify-status` 只读显示队列状态、异常哈希、待补救类别及额度，不输出收件标识、正文、凭据。默认消息有效 7 天，链接有效 24 小时，取较早期限。默认每个固定 24 小时窗口最多 20 次出站，按来源、渠道及应用分别计额。模拟记录不抵扣自建应用额度。每次实际 POST 均计入，包括明确失败、结果未知和令牌失效后的再次提交。获取令牌本身不计消息额度。达到限额显示 stopped。明确可重试拒绝从 60 秒指数退避，默认最多 3 次。网络中断或响应不可信记 unknown，不自动重发。只抢占但未准备投递的记录可释放，已进入出站阶段的中断按结果未知处理。恢复服务须先确认独占状态目录。仅原渠道接管中断记录。扫描中遇到停用或配置变化时保留未消费事件，恢复后重新核验。
 
 按异常哈希和时间核实授权或映射缺口。扫描结果中 `ok:false` 时先看 `gaps`，例如 `RECIPIENT_UNAVAILABLE`，再核对 `accepted` 等独立计数，一位接收人失败不代表整批失败。修复配置后由下一轮在有效期内按原动作和原接收关系复核。不要重新执行改期、清零额度或把未知回执改成成功。接收身份撤权和映射变更使原消息失效。深链仅含不透明引用，打开人需要当前个人权限、有效接收身份与仍成立的业务事实。
+
+## 团队正式模式
+
+使用团队名册、channel=wecom 和 teamNotice=observe 先核对基线。与 selfNotice 互斥。配置 OZT_NATIVE_WEB_ORIGIN、独立的 OZT_WECOM_SECRET_FILE 和 CREDENTIALS_DIRECTORY 下的 team-notice.json。文件只允许服务读取，勿进入仓库、客户端或状态备份。结构如下，session 使用独立签发的原生只读会话，expiresAt 为毫秒，以下占位无效。
+
+```json
+{"version":1,"expiresAt":0,"collector":{"account":"collector","session":"<采集会话>"},"recipients":[{"account":"alice","session":"<接收会话>","expiresAt":0}]}
+```
+
+逐人维护 wecom.json 中的 account、externalId、events、productIds、manages、quiet 和反馈别名。采集身份、接收人和交互登录分开。用 notify-check 和 notify-apply 校验并应用，确认人员、应用及限额后才可另行批准切换 teamNotice=send，切换模式需重启。每分钟扫描，凭据到期前用私有文件原子轮换，过期停用对应身份。观察模式不发送。服务重启保留 core.sqlite 和关联日志，unknown 不重放。
+
+发布核对还需按产品、修复构建与正式发布记录逐条配置 approvedReleases（元素为 productId、buildId、releaseId），订阅 bug_release_check 并在收件人和采集端核实。没有批准时省略此字段及该订阅，D1 保持停发。设计移交仅消费有评审依据的确认记录，原生缺少权威结论时拒绝新移交。

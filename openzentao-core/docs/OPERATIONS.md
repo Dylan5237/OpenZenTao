@@ -2,7 +2,7 @@
 
 ## 使用范围
 
-区分三种运行模式。synthetic 使用合成数据，zentao-22.6 只连隔离回环。production 只接受独立 HTTPS 上游，拒绝实验账号文件和业务写入。员工服务使用本人短期会话，默认停用通知。另行批准的单人通知使用同一运行包及独立状态，见[单人试点](NOTIFICATIONS.md#正式只读单人试点)。三种模式使用不同的私有状态目录。以下示例域名均须替换，真实参数只保存在运维环境。
+区分三种运行模式。synthetic 使用合成数据，zentao-22.6 只连隔离回环。production 只接受独立 HTTPS 上游，拒绝实验账号文件，默认关闭业务写入。员工服务使用本人短期会话，默认停用通知。另行批准的单人通知使用同一运行包及独立状态，见[单人试点](NOTIFICATIONS.md#正式只读单人试点)。三种模式使用不同的私有状态目录。以下示例域名均须替换，真实参数只保存在运维环境。
 
 ## 正式只读接入
 
@@ -98,3 +98,17 @@ node scripts/accept-notifications.mjs
 构建目标须为尚未创建的目录。验收状态和原生库必须处在同一时间点。原生恢复演练应紧接 `accept-lab`，其间不要做其他写入。恢复扫描发现模拟投递时以 `LAB_QUEUE_NOT_QUIET` 失败，按原生动作和原有回执核对新增与重复。通知专项会新增任务、Bug 和原生改期，放在基准计时后运行。已经完成其他写入时，保留原证据，用一组新隔离操作重新形成配对的验收状态，不能用旧备份覆盖新台账。
 
 场景与规模脚本只为锁定的隔离数据库插入合成对照样本。真实写入验收另经个人原生 API，重复运行会新增合成对象。测试与计时分开运行。计时分别覆盖关闭渠道、启用模拟扫描和跨产品分组的情况，个人查询调用数与后台采集调用数分开记录。详见 `ops/lab/README.md`、`ops/lab/FIXTURES.md`。只有明确需要丢弃整个实验环境时才执行专属 `node ops/lab/lab.mjs destroy --yes`，随后单独处理包含测试凭据的私有状态目录。
+
+## 团队名册与授权
+
+新团队使用上方 production 示例，保持 users 和 access.accounts 为空，在 access 中增加 "members":[]。不要覆盖原本人试点。按账号逐份保存私有输入，示例如下。
+
+```json
+{"account":"alice","grants":[{"productId":1,"reads":["product","execution","story","task"],"executionIds":[11,12],"actions":[]},{"productId":2,"reads":["product","story"],"actions":[]}]}
+```
+
+运行 `node dist/main.js member-set --state "$STATE" --input member.json` 新增或完整替换该人的授权。账号必须是本人原生登录名。产品及读取类型受 access.productIds（如设置）和 reads 上限约束。通过 query_executions 按可见 projectId 核对执行编号。executionIds 限制到指定执行，省略则在原生可见产品内授权。交叉职责使用多条 grant。此命令也会恢复该账号的个人接入并更新授权版本，原会话失效，其他员工无需重登。
+
+离职先执行 `node dist/main.js revoke --state "$STATE" --account alice --purpose personal`，再删除该人的通知身份、订阅、反馈别名和管理范围，撤销原生会话。确认旧会话拒绝，保留历史账本。复职须重新核对个人密钥与企微映射。所有变更均使用同一个实例，无需重构建。名册、通知规则和凭据分别管理，停用任一人的通知无需撤销其查询。
+
+写入须同时满足 access.readOnly 为 false、成员有独立 Ed25519 publicKey、同一产品 grant.actions 明列动作以及原生权限。七个值为 task.create、task.reschedule、task.assign、task.relink、story.create、story.edit、story.assign。未授权时保持 readOnly 为 true 和 actions 为空。已获批的代理仅按需增加 POST v2/task/create、v2/story/create、v2/action/comment、v1/stories/{id}/change 或 assign、PUT v1/tasks/{id}，路径前缀 /api.php/。禁止代理自动重试。读扩展不执行写入。停写时先关闭授权，核实未决回执后再变更服务版本。

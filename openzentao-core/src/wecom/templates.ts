@@ -46,12 +46,13 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
   const date=field(f.deadline,40)||"未知";
   const lines:string[]=[];
   const origin=f.readOnly?f.nativeOrigin:undefined;
-  const native=(kind:"task"|"bug",key:number)=>{
+  const native=(kind:"task"|"bug"|"story",key:number)=>{
     if(!Number.isSafeInteger(key) || key<=0)throw Error("原生条目编号不合法");
     return origin+"/index.php?m="+kind+"&f=view&"+kind+"ID="+key;
   };
   const bug=event==="bug_accepted" || event==="bug_release_check";
-  const link=f.omitLink?"":origin?(event==="task_digest"?"":bug?
+  const link=f.omitLink?"":origin?(event==="task_digest"?"":event==="design_handoff"?
+    "\n[查看禅道设计需求]("+native("story",id)+")":bug?
     "\n[查看禅道 Bug]("+native("bug",id)+")":"\n[查看禅道任务]("+native("task",id)+")"):
     url?"\n[打开禅道工作台]("+url.replaceAll("(","%28").replaceAll(")","%29")+")":"";
   switch(event){
@@ -114,7 +115,8 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
     case "design_handoff":
       if(!Number.isSafeInteger(f.featureId)||!f.featureId||f.featureId<1)return null;
       lines.push("**【设计移交】请核对接收**","> 设计需求：#"+id+(name?" "+name:""),
-        "> 研发需求：#"+f.featureId,comment("请进入工作台核对移交内容。"));
+        origin?"> [研发需求 #"+f.featureId+"]("+native("story",f.featureId)+")":"> 研发需求：#"+f.featureId,
+        comment(origin?"请在禅道核对移交内容。":"请进入工作台核对移交内容。"));
       break;
     default:return null;
   }

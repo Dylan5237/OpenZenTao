@@ -23,6 +23,8 @@ const REQUIRED_DIST = [
   "dist/adapters/spec.js",
 ];
 const SHARED_ACCESS_FILES = [
+  "scripts/approve.mjs",
+  "dist/core/signature.js",
   "package.json",
   "CAPABILITIES.md",
   "notification-templates.json",
@@ -278,7 +280,7 @@ async function collectAccess(root, out) {
     entries.set(`${top}/${rel}`, accessFile(root, source));
   }
 
-  // 保留通用 HTTP 客户端供开发者和恢复演练使用，CLI 与 MCP 共用员工查询限制。
+  // 保留通用 HTTP 客户端供开发者和恢复演练使用，CLI 与 MCP 仅提供读取、预览与回执，签名留给独立终端。
   const sharedClientImport = 'from "./client.js";';
   for (const rel of EMPLOYEE_ADAPTERS) {
     const source = accessFile(accessDir, rel).toString("utf8");
@@ -289,15 +291,15 @@ async function collectAccess(root, out) {
 
   const { tools } = await import(pathToFileURL(join(root, "dist/core/catalog.js")).href);
   const { openapi, toolsToMcpTools } = await import(pathToFileURL(join(root, "dist/adapters/spec.js")).href);
-  const mcpTools = toolsToMcpTools(tools).filter((tool) => tool.annotations.readOnlyHint === true);
+  const mcpTools = toolsToMcpTools(tools.filter(t=>t.access==="read" || t.name==="preview_operation"));
   const names = new Set(mcpTools.map((tool) => tool.name));
-  const readTools = tools.filter((tool) => names.has(tool.name));
+  const employeeTools = tools.filter((tool) => names.has(tool.name));
   const examples = Object.fromEntries(Object.entries(readJson(join(accessDir, "examples.json")))
     .filter(([name]) => names.has(name)));
-  for (const [name, value] of Object.entries({ "openapi.json": openapi(readTools), "tools.json": mcpTools, "examples.json": examples })) {
+  for (const [name, value] of Object.entries({ "openapi.json": openapi(employeeTools,true), "tools.json": mcpTools, "examples.json": examples })) {
     entries.set(`${top}/${name}`, Buffer.from(JSON.stringify(value, null, 2) + "\n"));
   }
-  entries.set(`${top}/dist/core/catalog.js`, Buffer.from("export const tools = " + JSON.stringify(readTools) + ";\n"));
+  entries.set(`${top}/dist/core/catalog.js`, Buffer.from("export const tools = " + JSON.stringify(employeeTools) + ";\n"));
   assertEmployeeFiles(top, entries);
   removeCreatedDir(staging,out);
   return { version: pkg.version, top, entries, audience: EMPLOYEE_AUDIENCE };
