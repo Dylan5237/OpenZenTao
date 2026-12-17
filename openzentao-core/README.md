@@ -50,3 +50,7 @@ node ops/package/drill.mjs artifacts/review-41
 ```
 
 构建目标须为未创建目录。上面只使用合成数据。原生集成与规模验收按 [运维说明](docs/OPERATIONS.md) 另行运行。合成服务、测试和运行包均不依赖外层仓库、旧工作台或旧 Agent 配置。
+
+## 项目进度
+
+[综合进度看板](PROGRESS.md) · [本机阅读](http://127.0.0.1:17841/) · [AI 更新协议](docs/progress-protocol.md)
