@@ -1457,6 +1457,7 @@ export class Wecom implements Channel {
         (r.kind!=="member" || r.account===account) && allows(recipientCtx.principal,r));
       const change=state.kind==="task_rescheduled" || state.kind==="manager_rescheduled"?state:undefined;
       const action=change?task?.deadlineEvents?.find(a=>a.actionId===change.actionId):undefined;
+      const restricted=!!action?.actor && action.actor!==row.account && !visible("member",action.actor);
       const outgoing: OutgoingMessage = {
         assertCurrent, minimalOnly:cfg.feedback?.minimalOnly===true,
         approvedProduct:feedback?.name,
@@ -1468,7 +1469,9 @@ export class Wecom implements Channel {
           release:state.kind==="bug_release_check" && !cfg.feedback?.minimalOnly?visible("release")?.title:undefined,
           deadline:change?.deadline??task?.deadline??undefined,previousDeadline:action?.from,
           reason:change?.reason??action?.reason,at:action?.at,
-          operator:action?.actor && (action.actor===row.account || visible("member",action.actor))?action.actor:null,
+          missingHistory:!!change && !action,
+          operatorRestricted:restricted,
+          operator:restricted?undefined:action?.actor,
           featureId:state.kind==="design_handoff"?state.featureId:undefined,
           items:state.kind==="task_digest"?state.items.map(i=>({...i,name:view.task(i.id)?.title})):undefined
         },

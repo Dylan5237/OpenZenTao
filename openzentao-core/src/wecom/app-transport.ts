@@ -194,7 +194,7 @@ export function buildAppPayload(
     const kind=bug?"bug":event==="task_digest"?"digest":event==="design_handoff"?"story":"task";
     if(message.target.kind!==kind || !Number.isSafeInteger(message.target.id) ||
       (kind!=="digest" && message.target.id<1))return null;
-    const fields=bug?{...(message.minimalOnly?{}:message.template),product:label}:message.template!;
+    const fields=bug?{...(message.minimalOnly?{omitLink:true}:message.template),product:label}:message.template!;
     const content=renderNotice(message.event,message.target.id,fields,
       message.minimalOnly?undefined:workbenchBase+"#ref="+ref);
     if(!content)return null;

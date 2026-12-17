@@ -41,7 +41,10 @@ test("纯企微授权不会收到受控文案或链接，核准文案不能有�
   const message={event:"bug_accepted",target:{kind:"bug",id:401},minimalOnly:true,approvedProduct:"协作演示",template:fields};
   const md=buildAppPayload("https://example.invalid/",1,"demo","x".repeat(32),message.event,message).markdown.content;
   assert.match(md,/> 编号：Bug #401/);
-  assert.doesNotMatch(md,/导出表格|报表中心|#ref|https/);
+  assert.doesNotMatch(md,/导出表格|报表中心|#ref|https|工作台/);
+  const release={...message,event:"bug_release_check"};
+  assert.doesNotMatch(buildAppPayload("https://example.invalid/",1,"demo","x".repeat(32),release.event,release)
+    .markdown.content,/工作台|版本名称|#ref|https|演示版本/);
   const cfg=demoSettings(),issue={id:401,title:"对外样例"};
   cfg.feedbackProducts=[{productId:1,name:"协作演示",issues:[issue,issue]}];
   assert.equal(settingsSchema.safeParse(cfg).success,false);
@@ -51,4 +54,20 @@ test("长汇总保持总数、排序、完整字符和受控链接",()=>{
   const text=renderNotice("task_digest",0,{items},link);
   assert.match(text,/已逾期 199 项 · 今日到期 0 项 · 临期 1 项\n> 已逾期 · #2/);
   assert.ok(Buffer.byteLength(text)<=2048 && text.endsWith("("+link+")") && !text.includes("�"));
+});
+
+test("改期只把明确的空值展示为空，区分缺证、不可见和未知",()=>{
+  for(const event of ["manager_rescheduled","task_rescheduled"]){
+    const empty=renderNotice(event,201,{previousDeadline:null,reason:"",operatorRestricted:true,operator:"private"});
+    assert.match(empty,/未设置 →/);
+    assert.match(empty,/原因：未填写/);
+    assert.match(empty,/操作人：无权查看/);
+    assert.doesNotMatch(empty,/private/);
+    for(const missingHistory of [true,false]){
+      const md=renderNotice(event,201,{missingHistory,reason:null,operator:null});
+      assert.doesNotMatch(md,/未设置|未填写|未记录/);
+      assert.match(md,missingHistory?/历史证据缺失 →/:/未知 →/);
+    }
+    assert.match(renderNotice(event,201,{reason:"https://example.invalid"}),/原因：内容不展示/);
+  }
 });

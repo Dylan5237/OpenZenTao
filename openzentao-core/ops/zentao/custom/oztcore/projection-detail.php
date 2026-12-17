@@ -40,7 +40,8 @@ trait OztProjectionDetail
     {
         if ($raw === null) return null;
         $text = trim($raw);
-        if ($text === '') return null;
+        // Empty is proven blank. Null also covers legacy or unrepresentable evidence.
+        if ($text === '') return '';
         if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text)) return null;
         if (str_contains($text, '<') || str_contains($text, '>')) return null;
         if (strip_tags($text) !== $text) return null;

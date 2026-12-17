@@ -4,7 +4,7 @@ import type { Store } from "../core/store.js";
 import { digest } from "../core/trust.js";
 import { deadlineAction } from "../domain/util.js";
 import { ContextView, validateEvent, type ObjectKind } from "./event-view.js";
-import { actionProof, feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
+import { nativeReason, actionProof, feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
 import { dayAt } from "./schedule.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
 
@@ -162,7 +162,7 @@ export class Discovery {
         if((task.assignmentId??0)>event.actionId || this.pin(key,scope)===null){
           this.attention(key,"MANAGER_SCOPE_CHANGED");continue;
         }
-        const reason=core?.reason??event.reason??"未填写（禅道原生修改）";
+        const reason=core?.reason??nativeReason(event);
         const hit=managers.filter(m=>managerMatches(m,task,this.settings));
         this.attention(key,hit.length?undefined:"MANAGER_UNROUTED");
         for(const cfg of hit){

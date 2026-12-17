@@ -28,6 +28,9 @@ export function parseEventState(raw:string):EventState|null{
   try{return eventStateSchema.safeParse(JSON.parse(raw)).data??null;}catch{return null;}
 }
 export type ManagerNotice=z.infer<typeof manager>;
+export function nativeReason(event:DeadlineEvent){
+  return event.reason===""?"未填写（禅道原生修改）":event.reason??"未知（禅道原生修改）";
+}
 export function actionProof(event:DeadlineEvent){
   return digest([event.actionId,event.actor,event.at,event.from,event.to]);
 }

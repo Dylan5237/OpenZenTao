@@ -14,6 +14,8 @@ export interface NoticeFields {
   release?: string;
   items?: readonly {id:number; risk:"overdue"|"today"|"soon"; name?:string; deadline:string}[];
   omitLink?: boolean;
+  missingHistory?: boolean;
+  operatorRestricted?: boolean;
 }
 
 const limit=2048;
@@ -39,7 +41,7 @@ const risks={
 export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:string):string|null {
   const name=field(f.name,240),product=field(f.product),module=field(f.module);
   const task="> 任务：#"+id+(name?" "+name:"");
-  const date=field(f.deadline,40)||"未设置";
+  const date=field(f.deadline,40)||"未知";
   const lines:string[]=[];
   const link=url && !f.omitLink ? "\n[打开禅道工作台]("+url.replaceAll("(","%28").replaceAll(")","%29")+")" : "";
   switch(event){
@@ -51,8 +53,8 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
       lines.push(name?"> 问题：#"+id+" "+name:"> 编号：Bug #"+id);
       if(module)lines.push("> 模块："+module);
       if(accepted)lines.push("> 状态："+info("已受理"),"您反馈的问题已确认为 BUG，已受理。",
-        comment("后续处理进展可在禅道工作台查看。"));
-      else lines.push("> 版本："+info(field(f.release)||"版本名称请到工作台查看"),
+        comment(f.omitLink?"如需了解进展，请通过原反馈渠道联系。":"后续处理进展可在禅道工作台查看。"));
+      else lines.push(...(f.omitLink?[]:["> 版本："+info(field(f.release)||"版本名称请到工作台查看")]),
         comment("请协助验收；如仍有问题请按原渠道反馈。"));
       break;
     }
@@ -60,11 +62,15 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
     case "task_rescheduled":{
       const at=f.at && Number.isFinite(f.at) && f.at>0 && f.at<253402271999000
         ? new Date(f.at+28800000).toISOString().slice(0,16).replace("T"," ") : "时间未知";
+      const unknown=f.missingHistory?"历史证据缺失":"未知";
+      const previous=f.previousDeadline===null?"未设置":field(f.previousDeadline,40)||unknown;
+      const reason=f.reason===""?"未填写":field(f.reason,420)||(f.reason?"内容不展示":unknown);
+      const operator=f.operatorRestricted?"无权查看":field(f.operator,100)||unknown;
       lines.push("**【任务改期】截止日期已调整**",task,
-        "> 归属："+([product,module].filter(Boolean).join(" / ")||"未指定"),
-        "> 截止日："+(field(f.previousDeadline,40)||"未设置")+" → "+warning(date),
-        "> 原因："+(field(f.reason,420)||(f.reason?"详情请在工作台查看":"未填写")),
-        comment("操作人："+(field(f.operator,100)||"未记录")+" · "+at));
+        "> 归属："+([product,module].filter(Boolean).join(" / ")||"未知"),
+        "> 截止日："+previous+" → "+warning(date),
+        "> 原因："+reason,
+        comment("操作人："+operator+" · "+at));
       break;
     }
     case "task_due":case "task_today":case "task_overdue":{

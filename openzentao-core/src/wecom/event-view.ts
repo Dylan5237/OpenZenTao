@@ -3,7 +3,7 @@ import type { Context, Entity } from "../core/model.js";
 import { select } from "../core/policy.js";
 import { query } from "../domain/query.js";
 import { currentReviews, isTaskUnfinished } from "../domain/util.js";
-import { actionProof,feedbackTargets,managerMatches,riskEvent,scopeProof,verifiedRelease,type EventState } from "./facts.js";
+import { nativeReason, actionProof,feedbackTargets,managerMatches,riskEvent,scopeProof,verifiedRelease,type EventState } from "./facts.js";
 import { reminders,type Unit } from "./reminders.js";
 import { dayAt } from "./schedule.js";
 import type { EventKind,RecipientSettings,Settings } from "./settings.js";
@@ -169,7 +169,7 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
       throw new BztError("TASK_DEADLINE_HISTORY_INCOMPLETE","暂时无法核实改期历史",503);
     return !!task.deadlineEvents?.some(e=>e.actionId===state.actionId && e.from===state.previousDeadline && e.to===state.deadline &&
       actionProof(e)===state.actionProof &&
-      (state.source==="core" || (e.reason??"未填写（禅道原生修改）")===state.reason));
+      (state.source==="core" || nativeReason(e)===state.reason));
   }
   if (state.kind === "task_rescheduled") {
     const task = view.task(row.object_id);

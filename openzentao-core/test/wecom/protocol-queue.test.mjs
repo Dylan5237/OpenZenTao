@@ -288,6 +288,6 @@ test("原生管理改期按产品与模块双重匹配核准的归属名称",asy
   await q.tick();edit();await q.tick();
   const md=calls.posts[0].markdown.content;
   assert.match(md,/> 归属：.*报表中心/);
-  assert.match(md,/> 原因：未填写/);
+  assert.match(md,/> 原因：未知/);
   assert.doesNotMatch(md,/其他产品/);
 });

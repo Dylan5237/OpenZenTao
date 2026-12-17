@@ -118,7 +118,7 @@ test("同一轮原生提前与延期，重叠范围去重、全命中、缺原�
   a.manages=[{kind:"people",accounts:["alice"]},{kind:"execution",executionId:11}];
   b.manages=[{kind:"people",accounts:["bob"]}];
   await tick();w.advance(2000);
-  edit(500,"2030-02-03");edit(501,"2030-04-08","上游依赖");
+  edit(500,"2030-02-03","");edit(501,"2030-04-08","上游依赖");
   assert.equal((await tick()).accepted,2);
   const items=await list("alice");
   assert.equal(items.length,2);assert.equal(items.find(r=>r.actionId===500).reason,"未填写（禅道原生修改）");
