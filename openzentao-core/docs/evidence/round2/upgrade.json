@@ -1,0 +1,357 @@
+{
+  "format": 1,
+  "result": "passed",
+  "mode": "synthetic",
+  "channel": "simulated",
+  "networkBlocked": true,
+  "networkAttempts": 0,
+  "fixedSyntheticTime": true,
+  "candidates": {
+    "first": {
+      "version": "1.0.0",
+      "archiveNames": [
+        "openzentao-access-1.0.0.tar.gz",
+        "openzentao-core-1.0.0.tar.gz"
+      ],
+      "coreArchiveSha256": "53d1ec1550ee30197d426838d933b5f2d3f321145daf631572114a3f37ce0d08",
+      "accessArchiveSha256": "9e8336f6776fa4604dfb815370c80e39c08a6056611b7da79e47c78b516429c1",
+      "manifestSha256": "8eb1044a988c0bd9e80e2453e84ab9dec00d8ef4ad7b87cbdfb16ae10eda1b54",
+      "checksumsVerified": true,
+      "licensePathVerified": true,
+      "extractedFiles": {
+        "core": 260,
+        "access": 23
+      },
+      "contract": "legacy"
+    },
+    "second": {
+      "version": "1.0.0",
+      "archiveNames": [
+        "openzentao-access-1.0.0.tar.gz",
+        "openzentao-core-1.0.0.tar.gz"
+      ],
+      "coreArchiveSha256": "af0d2e5eb1af073c5d2438e1236d68be34c64f3a9dfd2e93f882f7e20adf7b1e",
+      "accessArchiveSha256": "09437a4703c3771f8c01c454f30ba3f305f802f98f7cdebd7c7f6de2faa61cfc",
+      "manifestSha256": "09c221cdc2e283f0469299e5ba3acd9d5fce8789b8248a3ad301a7cb54015f8b",
+      "checksumsVerified": true,
+      "licensePathVerified": true,
+      "extractedFiles": {
+        "core": 274,
+        "access": 26
+      },
+      "contract": "current"
+    },
+    "sourceCandidatesUnchanged": true
+  },
+  "settings": {
+    "subscriptions": [
+      "task_rescheduled"
+    ],
+    "quietConfigured": true,
+    "quietActiveAtRun": false,
+    "quotaWindowSafe": true,
+    "quotaInitialMax": 1,
+    "quotaRaisedTo": 2
+  },
+  "round1": {
+    "provisioned": true,
+    "contract": "legacy",
+    "createOperation": {
+      "status": "confirmed",
+      "writes": 1,
+      "stepKind": "task.create"
+    },
+    "rescheduleOperation": {
+      "status": "confirmed",
+      "writes": 1,
+      "stepKind": "task.reschedule",
+      "reasonRequired": false
+    },
+    "receiptVerified": true,
+    "task": {
+      "id": 204,
+      "storyId": 101,
+      "executionId": 11,
+      "deadline": "2030-03-20"
+    },
+    "tick": {
+      "sent": 1,
+      "accepted": 1,
+      "outbound": 1
+    },
+    "messages": 1,
+    "receipts": 1,
+    "quota": 1,
+    "notificationVisible": true,
+    "gracefulClose": true,
+    "stateSummary": {
+      "operations": 2,
+      "operationDigest": "dbc0d2238b095b85dbc6a08dccf6d437a9d9bfaaf40e07758db270a00b7600ca",
+      "messages": 1,
+      "messageDigest": "bf60a18cfe029595dae10bafb8d53408a57d4c047f18e1a1b6b8329f2bc44d7c",
+      "messageStates": [
+        {
+          "event": "task_rescheduled",
+          "status": "accepted",
+          "attempts": 1,
+          "receiptStatus": "accepted"
+        }
+      ],
+      "receipts": 1,
+      "receiptDigest": "eaa4f19efe3b4f4b34a16f5b00371f0364f6e58b23773127c45a23e629a29e53",
+      "quota": 1,
+      "quotaDigest": "c638dbf66fbfd69a1d99a0ba786870732f8acbfdc4fa164143f963f473eb8e37",
+      "outbox": 2,
+      "outboxDigest": "be4d1052c57bcd9b046d82e6d89dd246a74d2caa37d2ca024192eb81f3b5f897",
+      "demoDigest": "16d5c74f4bc0b4faac129e4c769a36b36075f388972d43d05936af6cd3f9ad9b",
+      "taskCount": 4,
+      "createdTaskDeadline": "2030-03-20",
+      "createdTaskDeadlineEvents": 0
+    },
+    "backup": {
+      "verified": true,
+      "appDigest": "4c471937815951fbe6e65ad8c6194fd6b3bcf95015b7e95073d0d8d51fefa7d0",
+      "appFiles": 260,
+      "appBytes": 1959045,
+      "stateDigest": "5ac37d32ae13baecd5d9c6dc9974e4d976f58b6fd9a864a999f31b0265eb543b",
+      "stateFiles": 10,
+      "stateBytes": 145628
+    }
+  },
+  "round2": {
+    "sameStateReused": true,
+    "oldObjects": {
+      "taskMatched": true,
+      "storyMatched": true,
+      "queryIncludesTask": true
+    },
+    "oldOperations": [
+      {
+        "kind": "task.create",
+        "status": "confirmed",
+        "receiptUnchanged": true,
+        "replayStatus": "confirmed",
+        "replayWrites": 0
+      },
+      {
+        "kind": "task.reschedule",
+        "status": "confirmed",
+        "receiptUnchanged": true,
+        "replayStatus": "confirmed",
+        "replayWrites": 0
+      }
+    ],
+    "replayZeroWrite": true,
+    "retained": {
+      "messagesBefore": 1,
+      "messagesAfter": 1,
+      "receiptsBefore": 1,
+      "receiptsAfter": 1,
+      "quotaBefore": 1,
+      "quotaAfter": 1,
+      "messageDigestMatched": true,
+      "receiptDigestMatched": true,
+      "quotaDigestMatched": true,
+      "notificationMatched": true,
+      "oldLinkOpened": true
+    },
+    "repeatedTick": {
+      "runs": 2,
+      "results": [
+        {
+          "sent": 0,
+          "accepted": 0,
+          "generated": 0
+        },
+        {
+          "sent": 0,
+          "accepted": 0,
+          "generated": 0
+        }
+      ],
+      "outbound": 0,
+      "ledgerUnchanged": true
+    },
+    "newContract": {
+      "reasonRequired": true,
+      "missingReasonRejected": true,
+      "missingReasonCode": "INVALID_INPUT",
+      "unauthorizedRejected": true,
+      "unauthorizedCode": "NOT_TASK_OWNER",
+      "actionRevocationRejected": true,
+      "actionRevocationCode": "FORBIDDEN",
+      "actionIdPresent": true,
+      "commentStatus": "accepted"
+    },
+    "newReschedule": {
+      "status": "confirmed",
+      "writes": 1,
+      "deadline": "2030-03-25",
+      "receiptVerified": true
+    },
+    "quotaStop": {
+      "blocked": true,
+      "gaps": [
+        "MANAGER_UNROUTED",
+        "QUOTA_STOPPED"
+      ],
+      "sent": 0,
+      "accepted": 0,
+      "outbound": 0,
+      "pendingMessages": 1,
+      "receiptsAfter": 1,
+      "quotaAfter": 1
+    },
+    "quotaReleased": {
+      "sent": 1,
+      "accepted": 1,
+      "outbound": 1,
+      "messages": 2,
+      "receipts": 2,
+      "quota": 2,
+      "oldNotificationPreserved": true,
+      "newNotificationAccepted": true
+    },
+    "gracefulClose": true
+  },
+  "revocation": {
+    "snapshotHadRecipient": true,
+    "liveHasRecipient": false,
+    "notificationsHidden": true,
+    "gaps": [
+      "RECIPIENT_UNAVAILABLE"
+    ],
+    "tickNoOutbound": true,
+    "businessReadable": true,
+    "ledgerUnchanged": true
+  },
+  "liveState": {
+    "operations": 3,
+    "operationDigest": "b2e97adb2cfd1ee2916515dad1144f72034eed533038ce5b6e934676e52cc57f",
+    "messages": 2,
+    "messageDigest": "1a9bc506b6cb977add4cc15c3ee504686e6cf147ec869680b2bf8a4669c5e6c7",
+    "messageStates": [
+      {
+        "event": "task_rescheduled",
+        "status": "accepted",
+        "attempts": 1,
+        "receiptStatus": "accepted"
+      },
+      {
+        "event": "task_rescheduled",
+        "status": "accepted",
+        "attempts": 1,
+        "receiptStatus": "accepted"
+      }
+    ],
+    "receipts": 2,
+    "receiptDigest": "2b9761667d7404a07364e0f47887453e0393fce15d1ddd0c4bd8d8e4e53c964c",
+    "quota": 2,
+    "quotaDigest": "94526a74dff07dfe3be475595a10cb3c06cb91aea32982971385b180b63a40a9",
+    "outbox": 3,
+    "outboxDigest": "c2c9e73608abfc8cb0e621612c52a557957d0ae5dde75bb6329f8924652fd186",
+    "demoDigest": "0419a9a7c193711f511b29dfb1cb579574f0043d3be3b6c3758ec142b060275e",
+    "taskCount": 4,
+    "createdTaskDeadline": "2030-03-25",
+    "createdTaskDeadlineEvents": 1
+  },
+  "snapshotRestore": {
+    "isolated": true,
+    "snapshotAppDigestMatched": true,
+    "snapshotStateDigestMatched": true,
+    "restoredMatchesRound1": true,
+    "restoredTickNoOutbound": true,
+    "restoredOldOperationsVerified": true,
+    "restoredNotificationPresent": true,
+    "oldSnapshotDirectOverwriteRejected": true,
+    "reasonCode": "LIVE_STATE_HAS_POST_SNAPSHOT_CHANGES",
+    "snapshotLedger": {
+      "operations": 2,
+      "operationDigest": "dbc0d2238b095b85dbc6a08dccf6d437a9d9bfaaf40e07758db270a00b7600ca",
+      "messages": 1,
+      "messageDigest": "bf60a18cfe029595dae10bafb8d53408a57d4c047f18e1a1b6b8329f2bc44d7c",
+      "messageStates": [
+        {
+          "event": "task_rescheduled",
+          "status": "accepted",
+          "attempts": 1,
+          "receiptStatus": "accepted"
+        }
+      ],
+      "receipts": 1,
+      "receiptDigest": "eaa4f19efe3b4f4b34a16f5b00371f0364f6e58b23773127c45a23e629a29e53",
+      "quota": 1,
+      "quotaDigest": "c638dbf66fbfd69a1d99a0ba786870732f8acbfdc4fa164143f963f473eb8e37",
+      "outbox": 2,
+      "outboxDigest": "be4d1052c57bcd9b046d82e6d89dd246a74d2caa37d2ca024192eb81f3b5f897",
+      "demoDigest": "16d5c74f4bc0b4faac129e4c769a36b36075f388972d43d05936af6cd3f9ad9b",
+      "taskCount": 4,
+      "createdTaskDeadline": "2030-03-20",
+      "createdTaskDeadlineEvents": 0
+    },
+    "liveLedger": {
+      "operations": 3,
+      "operationDigest": "b2e97adb2cfd1ee2916515dad1144f72034eed533038ce5b6e934676e52cc57f",
+      "messages": 2,
+      "messageDigest": "1a9bc506b6cb977add4cc15c3ee504686e6cf147ec869680b2bf8a4669c5e6c7",
+      "messageStates": [
+        {
+          "event": "task_rescheduled",
+          "status": "accepted",
+          "attempts": 1,
+          "receiptStatus": "accepted"
+        },
+        {
+          "event": "task_rescheduled",
+          "status": "accepted",
+          "attempts": 1,
+          "receiptStatus": "accepted"
+        }
+      ],
+      "receipts": 2,
+      "receiptDigest": "2b9761667d7404a07364e0f47887453e0393fce15d1ddd0c4bd8d8e4e53c964c",
+      "quota": 2,
+      "quotaDigest": "94526a74dff07dfe3be475595a10cb3c06cb91aea32982971385b180b63a40a9",
+      "outbox": 3,
+      "outboxDigest": "c2c9e73608abfc8cb0e621612c52a557957d0ae5dde75bb6329f8924652fd186",
+      "demoDigest": "0419a9a7c193711f511b29dfb1cb579574f0043d3be3b6c3758ec142b060275e",
+      "taskCount": 4,
+      "createdTaskDeadline": "2030-03-25",
+      "createdTaskDeadlineEvents": 1
+    },
+    "delta": {
+      "newReceipt": true,
+      "newQuota": true,
+      "newMessage": true,
+      "newOperation": true,
+      "newBusinessWrite": true,
+      "revocationPresent": true
+    }
+  },
+  "rollback": {
+    "scope": "synthetic-only",
+    "latestStatePreserved": true,
+    "oldAppMatchesRound1": true,
+    "opened": true,
+    "latestBusinessReadable": true,
+    "oldOperationsReadable": true,
+    "newOperationReadable": false,
+    "newOperationErrorCode": "OUTPUT_SCHEMA",
+    "limitationCode": "OLD_PACKAGE_RESULT_SCHEMA",
+    "revocationEnforced": true,
+    "tickNoOutbound": true,
+    "ledgerPreserved": true
+  },
+  "safety": {
+    "wroteOutsideWorker": false,
+    "usedExistingState": false,
+    "nativeAccess": false,
+    "networkAccess": false,
+    "externalAccess": false,
+    "artifactsModified": false,
+    "sourceCandidatesUnchanged": true,
+    "oldSnapshotAssetsPreserved": true,
+    "liveStatePreserved": true,
+    "tempCopiesCleaned": true
+  }
+}

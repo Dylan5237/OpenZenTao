@@ -1,0 +1,160 @@
+{
+  "scope": "Independent agents working only from access kits, short-lived loopback credentials and synthetic data. No service source or signing keys supplied to clients.",
+  "localDate": "2026-12-16",
+  "timeZone": "Asia/Shanghai",
+  "initialSynthetic": {
+    "firstResultSeconds": 25,
+    "verifiedSeconds": 47,
+    "matchedPageSizes": [
+      1,
+      50
+    ],
+    "missingStagePreserved": true,
+    "missingAssigneePreserved": true,
+    "emptyResultVerified": true
+  },
+  "firstNative": {
+    "firstTotalsSeconds": 23,
+    "allPagesSeconds": 81,
+    "scenarioSeconds": 226,
+    "matchedPageSizes": [
+      137,
+      200
+    ],
+    "rows": 1212,
+    "initialDeadlineWithinReminderWindow": true
+  },
+  "nativeConsumer": {
+    "access": "public HTTP",
+    "start": "18:59:50",
+    "elapsedSeconds": {
+      "identity": 28,
+      "products": 54,
+      "allPagesAndIdRecheck": 215,
+      "desktopHttpAndHtml": 420,
+      "repeatOpenAndDenial": 459,
+      "clientsRerun": 527
+    },
+    "visibleProducts": 2,
+    "counts": [
+      1214,
+      0
+    ],
+    "pages": [
+      7,
+      1
+    ],
+    "idsRechecked": 1214,
+    "unknownOwnerRows": 3,
+    "missingStages": 0,
+    "write": {
+      "confirmation": "two separate approvals in the isolated trusted terminal",
+      "story": 1,
+      "execution": 2,
+      "task": 2432,
+      "estimatedHours": 2,
+      "originalDeadline": "2027-01-15",
+      "messagesBeforeMove": 0,
+      "newDeadline": "2026-12-18",
+      "statuses": [
+        "confirmed",
+        "confirmed"
+      ],
+      "accepted": [
+        "task_due",
+        "task_rescheduled"
+      ],
+      "sameAccountOpens": 4,
+      "otherAccountDenials": 2,
+      "delivery": "unverified"
+    }
+  },
+  "finalKit": {
+    "core": "53d1ec1550ee30197d426838d933b5f2d3f321145daf631572114a3f37ce0d08",
+    "access": "9e8336f6776fa4604dfb815370c80e39c08a6056611b7da79e47c78b516429c1",
+    "originalClientRerun": {
+      "unchangedSource": true,
+      "skillSecondsWithIdRecheck": 12.653,
+      "skillCounts": [
+        1214,
+        0
+      ],
+      "workbenchHttp": 200,
+      "htmlRows": [
+        1214,
+        0
+      ],
+      "unknownOwnerRows": 3
+    },
+    "independentRecheck": {
+      "elapsedSeconds": 8.458,
+      "contractSeconds": 1.431,
+      "inventoryAndControlsSeconds": 7.022,
+      "phasesOverlap": true,
+      "transport": [
+        "runtime OpenAPI",
+        "packaged tools.json",
+        "stdio MCP tools/list and tools/call",
+        "CLI whoami"
+      ],
+      "tools": 18,
+      "firstAttempt": "Self-imposed 100-page limit reached at 2 rows/page, no partial result accepted.",
+      "pageSize": 100,
+      "pages": [
+        13,
+        1
+      ],
+      "counts": [
+        1214,
+        0
+      ],
+      "uniqueIdsVerified": true,
+      "missingStamp": "PAGE_STAMP_REQUIRED",
+      "unknownOwnerRows": 3,
+      "stages": [
+        "planned",
+        "projected",
+        "wait"
+      ],
+      "explicitActor": "INVALID_INPUT",
+      "machineReadableEventCount": 4,
+      "taskDeadline": "2026-12-18",
+      "fromStructuredField": true,
+      "actorReceipts": 2,
+      "actorOpens": 2,
+      "otherAccountReceiptDenials": 2,
+      "otherAccountLinkDenials": 2,
+      "denial": "403 NOT_VISIBLE",
+      "detailsOnDenial": false,
+      "limits": [
+        "No closed or cancelled story by this actor in the final sample",
+        "No handoff in this actor's inbox",
+        "Event-specific date nullability described in ACCESS.md"
+      ]
+    }
+  },
+  "desktop": {
+    "source": "synthetic demo",
+    "viewportPixels": [
+      [
+        1450,
+        787
+      ],
+      [
+        860,
+        780
+      ]
+    ],
+    "horizontalOverflow": false,
+    "refFragmentRemoved": true,
+    "deniedAfterAccountSwitch": true,
+    "unverifiedReleaseShown": true,
+    "browserTested": "bundled workbench",
+    "independentWorkbenchTested": "HTTP and HTML self-check only"
+  },
+  "exclusions": [
+    "Real users and real feedback acceptance",
+    "Actual WeCom delivery or read receipts",
+    "Production data, permissions and performance"
+  ]
+}

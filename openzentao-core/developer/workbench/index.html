@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="ozt-csrf" content="{{OZT_CSRF}}" />
+  <title>OpenZenTao Core 1.0 · 个人工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      --bg: #f3f6f7;
+      --card: #ffffff;
+      --surface: #f8fafc;
+      --border: #d5dee0;
+      --text: #1f2328;
+      --muted: #59636e;
+      --accent: #006b68;
+      --warn-bg: #fff8c5;
+      --warn-border: #d4a72c;
+      --err-bg: #ffebe9;
+      --err-border: #cf222e;
+      --err-text: #82071e;
+      --info-bg: #ddf4ff;
+      --info-border: #54aeff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); line-height: 1.45; }
+    main { max-width: 1380px; margin: 0 auto; display: grid; gap: 14px; }
+    .banner { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:8px 0; }
+    .brand { color:var(--accent); font-size:22px; letter-spacing:-.8px; padding-right:12px; }
+    .version { font-size:12px; font-weight:600; color:var(--muted); letter-spacing:1.5px; }
+    main, main > *, .card > *, .row > *, .workspace-grid { min-width:0; }
+    button:hover:enabled { filter:brightness(.94); }
+    :focus-visible { outline:3px solid #5bc4be; outline-offset:2px; }
+    details summary { cursor:pointer; color:var(--accent); font-size:13px; }
+    details[open] summary { margin-bottom:8px; }
+    .row select { max-width:230px; }
+    td { overflow-wrap:anywhere; }
+    tbody tr:hover { background:var(--surface); }
+    .status { font-variant-numeric:tabular-nums; }
+    .alert {
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .alert[hidden] { display: none; }
+    .alert.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+    .alert.error { background: var(--err-bg); border-color: var(--err-border); color: var(--err-text); }
+    .alert.info { background: var(--info-bg); border-color: var(--info-border); }
+    .card {
+      min-width: 0;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+    }
+    .workspace-grid {
+      display: grid;
+      gap: 14px;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+    }
+    @media (min-width: 1080px) {
+      .workspace-grid {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      }
+    }
+    h1, h2, h3 { margin: 0; font-size: 16px; }
+    h1 { font-size: 18px; }
+    h3 { font-size: 14px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    label[hidden] { display: none; }
+    label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    input, select, button {
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      max-width: 100%;
+    }
+    input, select { background: #fff; color: var(--text); }
+    button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; white-space: nowrap; }
+    button.secondary { background: #fff; color: var(--text); border-color: var(--border); }
+    button.danger { background: #fff; color: var(--err-text); border-color: var(--err-border); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .sub-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding-top: 8px; border-top: 1px dashed var(--border); }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f0f3f6; white-space: nowrap; }
+    td.title-col { min-width: 160px; word-break: break-word; }
+    .detail-box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+      padding: 10px;
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .detail-box[hidden] { display: none; }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 6px 12px;
+    }
+    .detail-kv { display: grid; gap: 2px; }
+    .detail-k { color: var(--muted); font-size: 11px; }
+    .detail-v { font-weight: 500; word-break: break-word; }
+    pre {
+      margin: 0;
+      padding: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 12px;
+      max-height: 220px;
+    }
+    .status { font-size: 12px; color: var(--muted); word-break: break-word; }
+    .muted-note { font-size: 12px; color: var(--muted); margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="banner">
+      <h1><span class="brand">OpenZenTao</span> 个人工作台</h1>
+      <span class="version">CORE 1.0　/　只读验收</span>
+    </header>
+
+    <section class="card">
+      <h2>连接与自主授权</h2>
+      <p class="muted-note">请先核对服务地址再授权。支持绑定本机个人会话、输入本人禅道账号密码自主登录或填入个人业务令牌；令牌与密码均不落盘，切换服务会清除授权。当前入口只读，此处无需确认私钥。</p>
+      <div class="row">
+        <label>服务地址
+          <input id="baseUrl" type="url" size="30" value="http://127.0.0.1:7819" autocomplete="off" />
+        </label>
+        <label>个人业务令牌
+          <input id="tokenInput" type="password" size="30" placeholder="输入个人令牌授权" autocomplete="off" />
+        </label>
+        <button id="saveTokenBtn" type="button">令牌授权</button>
+        <button id="clearTokenBtn" type="button" class="secondary">清空本页凭据</button>
+        <button id="logoutSessionBtn" type="button" class="danger" hidden>退出并撤销会话</button>
+        <button id="connectBtn" type="button" class="secondary">检查服务</button>
+      </div>
+      <div id="passwordLoginRow" class="sub-row">
+        <label>禅道账号（自主登录）
+          <input id="accountInput" type="text" size="20" maxlength="60" placeholder="本人禅道账号" autocomplete="off" />
+        </label>
+        <label>密码（仅发往本页选定 Core）
+          <input id="passwordInput" type="password" size="22" maxlength="1024" placeholder="输入后立即清空输入框" autocomplete="off" />
+        </label>
+        <button id="loginPasswordBtn" type="button">账号密码登录</button>
+      </div>
+      <div aria-live="polite" id="connStatus" class="status">尚未连接。当前内存令牌：未设置。</div>
+      <div aria-live="polite" id="capsStatus" class="status" hidden></div>
+    </section>
+
+    <div id="pendingRefBanner" class="alert info" hidden>
+      <span id="pendingRefText"></span>
+      <div class="row">
+        <button id="openPendingRefBtn" type="button">以本人凭据鉴权打开</button>
+        <button id="dismissPendingRefBtn" type="button" class="secondary">丢弃引用</button>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>指派给我的未关闭工作（my_work）</h2>
+      <div class="row">
+        <label>对象类型
+          <select id="myWorkKindSelect">
+            <option value="">全部类型</option>
+            <option value="story">需求</option>
+            <option value="task">任务</option>
+            <option value="bug">Bug</option>
+          </select>
+        </label>
+        <label>筛选产品
+          <select id="myWorkProductSelect">
+            <option value="">全部可见产品</option>
+          </select>
+        </label>
+        <button id="queryMyWorkBtn" type="button">查询我的工作</button>
+        <button id="loadNextMyWorkBtn" type="button" class="secondary" disabled>加载下一批</button>
+      </div>
+      <div aria-live="polite" id="myWorkSummary" class="status">授权后可查询指派给本人的未关闭需求、任务与 Bug。</div>
+      <div id="myWorkAlert" class="alert" hidden>
+        <span id="myWorkAlertText"></span>
+        <button id="requeryMyWorkBtn" type="button" hidden>丢弃旧数据并重新查询</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>类型 / ID</th>
+              <th>产品</th>
+              <th>标题</th>
+              <th>状态 / 环节</th>
+              <th>截止日</th>
+              <th>缺口</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="myWorkTbody"></tbody>
+        </table>
+      </div>
+      <div id="itemDetailBox" class="detail-box" hidden>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h3 id="itemDetailTitle">对象详情</h3>
+          <button id="closeItemDetailBtn" type="button" class="secondary">关闭</button>
+        </div>
+        <div id="itemDetailStatus" class="status"></div>
+        <div id="itemDetailGrid" class="detail-grid"></div>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="card">
+        <h2>我提出的未关闭需求</h2>
+        <div class="row">
+          <label>可见产品
+            <select id="productSelect">
+              <option value="">选择产品或输入编号</option>
+            </select>
+          </label>
+          <button id="loadProductsBtn" type="button" class="secondary">拉取产品</button>
+          <label>产品编号
+            <input id="storyProductId" type="number" min="1" value="1" style="width: 90px;" />
+          </label>
+          <label>每批条数
+            <input id="storyLimit" type="number" min="1" max="200" value="20" style="width: 84px;" />
+          </label>
+          <button id="queryStoriesBtn" type="button">查询第 1 批</button>
+          <button id="loadNextStoriesBtn" type="button" class="secondary" disabled>加载下一批</button>
+        </div>
+
+        <div aria-live="polite" id="storiesSummary" class="status">等待查询。</div>
+        <div id="storiesAlert" class="alert" hidden>
+          <span id="storiesAlertText"></span>
+          <button id="requeryStoriesBtn" type="button" hidden>丢弃旧数据并重新查询</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>标题</th>
+                <th>状态</th>
+                <th>当前环节</th>
+                <th>责任人</th>
+                <th>有效叶子进度</th>
+                <th>证据缺口</th>
+              </tr>
+            </thead>
+            <tbody id="storiesTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>我的企微通知</h2>
+        <div class="row">
+          <button id="loadNotificationsBtn" type="button">查询通知</button>
+          <button id="loadNextNotificationsBtn" type="button" class="secondary" disabled>更多通知</button>
+          <label>消息引用
+            <input id="manualRefInput" type="text" size="26" placeholder="粘贴 24-128 位 ref" autocomplete="off" />
+          </label>
+          <button id="openManualRefBtn" type="button" class="secondary">鉴权打开</button>
+        </div>
+        <p class="muted-note">仅展示结构化字段、不解析正文；每次打开均重新核对本人当前权限；通知按本人授权和订阅显示，渠道受理回执不代表真人收到或验收。</p>
+
+        <div id="notificationsStatus" class="status">未拉取通知。</div>
+        <div id="notificationsAlert" class="alert" hidden>
+          <span id="notificationsAlertText"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>对象</th>
+                <th>事件与标题</th>
+                <th>结构化信息</th>
+                <th>状态 / 回执</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="notificationsTbody"></tbody>
+          </table>
+        </div>
+
+        <div id="openLinkAlert" class="alert" hidden>
+          <span id="openLinkAlertText"></span>
+        </div>
+
+        <div id="openLinkDetail" class="detail-box" hidden>
+          <h3>最新详情</h3>
+          <div id="openLinkDetailGrid" class="detail-grid"></div>
+        </div>
+
+        <details><summary>查看接口回执</summary><pre id="openLinkOutput">等待鉴权</pre></details>
+      </section>
+    </div>
+    <p class="muted-note">业务文本仅供查看。写入请通过 HTTP、CLI 或 MCP 发起预览，并由本人在独立确认端核对。</p>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.local/
+artifacts/
+coverage/
+*.tsbuildinfo
+.env*
+*.sqlite*
+*.db*
+*.log
+*.tgz
+*.zip

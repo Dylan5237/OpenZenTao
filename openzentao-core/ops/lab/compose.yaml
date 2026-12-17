@@ -1,0 +1,91 @@
+name: oztcorelab
+
+# Dedicated, isolated ZenTao 22.6 lab for openzentao-core.
+# - Only 127.0.0.1 on a random host port is published (ZenTao HTTP).
+# - The lab network has IP masquerading disabled, and both containers delete
+#   their default route at startup, so they have no outbound network path.
+# - The controller-owned extension source ops/zentao/custom is mounted
+#   read-only at /apps/zentao/extension/custom.
+# - All secrets come from env files under ../../.local/lab (mode 600, untracked).
+# - Do not reuse this project prefix for anything else.
+services:
+  db:
+    image: mariadb:10.6.20
+    container_name: oztcorelab-db
+    restart: unless-stopped
+    env_file:
+      - ../../.local/lab/db.env
+    entrypoint: ["/bin/bash", "/lab/db-entrypoint.sh"]
+    command:
+      - mariadbd
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - oztcorelab-db-data:/var/lib/mysql
+      - ./db-entrypoint.sh:/lab/db-entrypoint.sh:ro
+    networks:
+      - oztcorelab-net
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+    labels:
+      oztcorelab.lab: "true"
+
+  zentao:
+    image: hub.zentao.net/app/zentao:22.6
+    container_name: oztcorelab-zentao
+    restart: unless-stopped
+    env_file:
+      - ../../.local/lab/zentao.env
+    entrypoint: ["/bin/bash", "/lab/zentao-entrypoint.sh"]
+    cap_add:
+      - NET_ADMIN
+    environment:
+      IS_CONTAINER: "true"
+      IN_CONTAINER: "true"
+      MYSQL_INTERNAL: "false"
+      REDIS_INTERNAL: "false"
+      RR_INTERNAL: "false"
+      ZT_ADMINER_ENABLE: "false"
+      ZT_CHECK_OWNER: "true"
+      ZT_AUTO_UPGRADE: "false"
+      ZT_INSTALLED: "false"
+      ZT_REQUEST_TYPE: "GET"
+      ZT_DEFAULT_LANG: "zh-cn"
+      PHP_SESSION_TYPE: "files"
+      TZ: "Asia/Shanghai"
+    volumes:
+      - oztcorelab-zentao-data:/data
+      - ../zentao/custom:/apps/zentao/extension/custom:ro
+      - ./zentao-entrypoint.sh:/lab/zentao-entrypoint.sh:ro
+      - ./drop-default-route.pl:/lab/drop-default-route.pl:ro
+    ports:
+      - "127.0.0.1::80"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - oztcorelab-net
+    labels:
+      oztcorelab.lab: "true"
+
+volumes:
+  oztcorelab-db-data:
+    name: oztcorelab-db-data
+  oztcorelab-zentao-data:
+    name: oztcorelab-zentao-data
+
+networks:
+  oztcorelab-net:
+    name: oztcorelab-net
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config:
+        - subnet: 192.0.2.0/24

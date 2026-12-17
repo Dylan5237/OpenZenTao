@@ -1,0 +1,457 @@
+{
+  "scope": "isolated synthetic users and products only",
+  "versions": {
+    "node": "v24.11.0",
+    "php": "8.1.31",
+    "zentao": "hub.zentao.net/app/zentao@sha256:01fe3eeaa4c174c12bcbd3a6a969bf7bc4283c2adc5ab0c6f64fd69dc38e3204",
+    "db": "mariadb@sha256:0ba11696aa4be8d463eaf2316212ffb1e0fb4a4430b2fff076eb518c8a1328e1"
+  },
+  "baseline": {
+    "verifiedAt": "2026-12-16T10:55:13.928Z",
+    "total": 93,
+    "passed": 93,
+    "failed": 0,
+    "verified": [
+      "alice.nativeLogin",
+      "alice.tokenProfile",
+      "alice.nonAdminRole",
+      "alice.rolePrivileges",
+      "alice.sharedProductInList",
+      "alice.privateProductInList",
+      "alice.privateProductDetail",
+      "alice.sharedProductDetail",
+      "alice.projectVisible",
+      "alice.executionVisible",
+      "alice.executionEndFuture",
+      "alice.executionTeamMembers",
+      "alice.executionLinkedProduct",
+      "alice.executionLinkedStoryVisible",
+      "alice.executionUnlinkedStoryAbsent",
+      "alice.storyActive",
+      "alice.storyUnlinked",
+      "alice.storyClosed",
+      "alice.requirementType",
+      "alice.storyOpenedByAlice",
+      "alice.unlinkedStoryOpenedByAlice",
+      "alice.requirementOpenedByAlice",
+      "alice.atLeastTwoUnclosedStories",
+      "alice.taskLinked",
+      "alice.bugVisible",
+      "alice.planVisible",
+      "alice.buildVisible",
+      "alice.releaseVisible",
+      "bob.nativeLogin",
+      "bob.tokenProfile",
+      "bob.nonAdminRole",
+      "bob.rolePrivileges",
+      "bob.sharedProductInList",
+      "bob.privateProductHiddenFromList",
+      "bob.privateProductDenied",
+      "bob.sharedProductDetail",
+      "bob.projectVisible",
+      "bob.executionVisible",
+      "bob.executionEndFuture",
+      "bob.executionTeamMembers",
+      "bob.executionLinkedProduct",
+      "bob.executionLinkedStoryVisible",
+      "bob.executionUnlinkedStoryAbsent",
+      "bob.storyActive",
+      "bob.storyUnlinked",
+      "bob.storyClosed",
+      "bob.requirementType",
+      "bob.taskLinked",
+      "bob.bugVisible",
+      "bob.planVisible",
+      "bob.buildVisible",
+      "bob.releaseVisible",
+      "outsider.nativeLogin",
+      "outsider.tokenProfile",
+      "outsider.nonAdminRole",
+      "outsider.rolePrivileges",
+      "outsider.sharedProductInList",
+      "outsider.privateProductHiddenFromList",
+      "outsider.privateProductDenied",
+      "outsider.sharedProductDetail",
+      "outsider.projectVisible",
+      "outsider.executionVisible",
+      "outsider.executionEndFuture",
+      "outsider.executionTeamMembers",
+      "outsider.executionLinkedProduct",
+      "outsider.executionLinkedStoryVisible",
+      "outsider.executionUnlinkedStoryAbsent",
+      "outsider.storyActive",
+      "outsider.storyUnlinked",
+      "outsider.storyClosed",
+      "outsider.requirementType",
+      "outsider.taskLinked",
+      "outsider.bugVisible",
+      "outsider.planVisible",
+      "outsider.buildVisible",
+      "outsider.releaseVisible",
+      "alice.storyDetail",
+      "alice.unlinkedStoryDetail",
+      "alice.closedStoryDetail",
+      "alice.requirementDetail",
+      "alice.taskDetail",
+      "alice.bugDetail",
+      "alice.planDetail",
+      "alice.buildDetail",
+      "alice.releaseDetail",
+      "alice.reviewStoryDetail",
+      "executionProductBranchLink",
+      "handover.designLinkedToStory",
+      "handover.bidirectionalLinkedTo",
+      "handover.completedReviewRecord",
+      "isolation.zentao.noDefaultRoute",
+      "isolation.db.noDefaultRoute",
+      "isolation.localhostBaseUrl"
+    ]
+  },
+  "onboarding": [
+    "native identity mismatch and inaccessible product rejected",
+    "read-only grant allowed stories, refused tasks and writes",
+    "rotation invalidated the first token and page continuation",
+    "live revocation isolated to the selected personal identity"
+  ],
+  "flow": {
+    "runtime": "ZenTao OSS 22.6",
+    "source": "isolated",
+    "channel": "simulated",
+    "sample": "6bd7f544-b",
+    "actions": [
+      {
+        "steps": [
+          {
+            "kind": "task.create",
+            "status": "confirmed",
+            "id": 2428
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "task.reschedule",
+            "status": "confirmed",
+            "id": 2428
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "task.create",
+            "status": "confirmed",
+            "id": 2429
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "task.create",
+            "status": "confirmed",
+            "id": 2430
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "task.create",
+            "status": "confirmed",
+            "id": 2431
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "task.relink",
+            "status": "confirmed",
+            "id": 2431
+          },
+          {
+            "kind": "task.assign",
+            "status": "confirmed",
+            "id": 2430
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "story.create",
+            "status": "confirmed",
+            "id": 1219
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "story.edit",
+            "status": "confirmed",
+            "id": 1219
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "story.assign",
+            "status": "confirmed",
+            "id": 1219
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "story.assign",
+            "status": "confirmed",
+            "id": 10
+          }
+        ],
+        "status": "confirmed"
+      },
+      {
+        "steps": [
+          {
+            "kind": "story.handoff",
+            "status": "confirmed",
+            "id": 12
+          }
+        ],
+        "status": "confirmed"
+      }
+    ],
+    "checks": [
+      "account and native product ACL differences",
+      "personal query HTTP CLI MCP parity and domain lists",
+      "unlinked, user requirement, design, closed, wrong actor, forged confirmation and revoked request refused",
+      "live scope and snapshot agree, native task creation invalidates earlier object digest",
+      "native create, repeated click, readback, reschedule and cross-client receipt",
+      "native child, template, batch relink and assignment",
+      "native partial batch preserves assignment, refuses old owner reschedule and does not repeat",
+      "personal native story draft, change, assign and reviewed design handoff",
+      "resolved bug and verified release drill-down vs missing publication evidence",
+      "simulated due, reschedule, handoff, release evidence, reopen, replay and recipient revocation"
+    ],
+    "partial": {
+      "steps": [
+        {
+          "kind": "task.assign",
+          "status": "confirmed",
+          "id": 2431
+        },
+        {
+          "kind": "task.reschedule",
+          "status": "not_executed",
+          "code": "NOT_TASK_OWNER"
+        }
+      ],
+      "status": "partial",
+      "dispatches": 1,
+      "replayedWithoutWrite": true
+    },
+    "channelEvidence": {
+      "events": [
+        "bug_release_check",
+        "design_handoff",
+        "task_due",
+        "task_rescheduled"
+      ],
+      "card": "offline-textcard",
+      "accepted": 12,
+      "replayed": 0,
+      "delivered": "unverified"
+    },
+    "audit": 149,
+    "ok": true
+  },
+  "freshInstall": {
+    "archiveSHA256": "53d1ec1550ee30197d426838d933b5f2d3f321145daf631572114a3f37ce0d08",
+    "verifiedFilesAfterRun": 260,
+    "changedRuntimeFiles": 0,
+    "harness": "Only Docker resource prefixes in disposable lab helpers were replaced to avoid collisions. The original lab was kept.",
+    "verifiedAt": "2026-12-16T11:29:27.710Z",
+    "total": 93,
+    "passed": 93,
+    "failed": 0,
+    "sameBaselineChecks": true,
+    "sameOnboardingChecks": true,
+    "flow": {
+      "runtime": "ZenTao OSS 22.6",
+      "source": "isolated",
+      "channel": "simulated",
+      "sample": "8381b827-e",
+      "actions": [
+        {
+          "steps": [
+            {
+              "kind": "task.create",
+              "status": "confirmed",
+              "id": 3
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "task.reschedule",
+              "status": "confirmed",
+              "id": 3
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "task.create",
+              "status": "confirmed",
+              "id": 4
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "task.create",
+              "status": "confirmed",
+              "id": 5
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "task.create",
+              "status": "confirmed",
+              "id": 6
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "task.relink",
+              "status": "confirmed",
+              "id": 6
+            },
+            {
+              "kind": "task.assign",
+              "status": "confirmed",
+              "id": 5
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "story.create",
+              "status": "confirmed",
+              "id": 9
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "story.edit",
+              "status": "confirmed",
+              "id": 9
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "story.assign",
+              "status": "confirmed",
+              "id": 9
+            }
+          ],
+          "status": "confirmed"
+        },
+        {
+          "steps": [
+            {
+              "kind": "story.handoff",
+              "status": "confirmed",
+              "id": 8
+            }
+          ],
+          "status": "confirmed"
+        }
+      ],
+      "checks": [
+        "account and native product ACL differences",
+        "personal query HTTP CLI MCP parity and domain lists",
+        "unlinked, user requirement, design, closed, wrong actor, forged confirmation and revoked request refused",
+        "same-session cached continuation refused after data change with exactly one live check",
+        "live scope and snapshot agree, native task creation invalidates earlier object digest",
+        "native create, repeated click, readback, reschedule and cross-client receipt",
+        "native child, template, batch relink and assignment",
+        "native partial batch preserves assignment, refuses old owner reschedule and does not repeat",
+        "personal native story draft, change, assign and reviewed design handoff",
+        "resolved bug and verified release drill-down vs missing publication evidence",
+        "simulated due, reschedule, handoff, release evidence, reopen, replay and recipient revocation"
+      ],
+      "cachedContinuation": {
+        "reads": 0,
+        "checks": 1,
+        "code": "RESULT_CHANGED",
+        "returnedRows": 0
+      },
+      "partial": {
+        "steps": [
+          {
+            "kind": "task.assign",
+            "status": "confirmed",
+            "id": 6
+          },
+          {
+            "kind": "task.reschedule",
+            "status": "not_executed",
+            "code": "NOT_TASK_OWNER"
+          }
+        ],
+        "status": "partial",
+        "dispatches": 1,
+        "replayedWithoutWrite": true
+      },
+      "channelEvidence": {
+        "events": [
+          "bug_release_check",
+          "design_handoff",
+          "task_due",
+          "task_rescheduled"
+        ],
+        "card": "offline-textcard",
+        "accepted": 5,
+        "replayed": 0,
+        "delivered": "unverified"
+      },
+      "audit": 145,
+      "ok": true
+    }
+  }
+}

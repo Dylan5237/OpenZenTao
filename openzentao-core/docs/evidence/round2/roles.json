@@ -1,0 +1,2851 @@
+{
+  "context": "Isolated, synthetic accounts and business objects. Read-only credentials for A, personal preview with a separate signing terminal for B, restricted lab controls for C/D. No production channel.",
+  "consumerOnly": true,
+  "A": {
+    "mode": "ZenTao OSS 22.6",
+    "host": "Windows Forms + Node 24",
+    "timingScope": "access folder created to last original readme update, includes other work",
+    "elapsedSeconds": 992,
+    "products": [
+      {
+        "pages": 7,
+        "rows": 1216,
+        "withGaps": 126
+      },
+      {
+        "pages": 1,
+        "rows": 0,
+        "withGaps": 0
+      }
+    ],
+    "initialUiVerificationMs": 8431,
+    "crossCheckMs": 9917,
+    "fieldsCompared": [
+      "id",
+      "title",
+      "stage",
+      "assignedTo",
+      "leafTaskCount",
+      "doneLeafTaskCount",
+      "openLeafTaskCount"
+    ],
+    "desktopChecks": [
+      "product selection",
+      "7 rendered columns",
+      "search",
+      "gaps only",
+      "filter reset",
+      "empty list"
+    ],
+    "offlineTests": 4,
+    "manualVisualAcceptance": false
+  },
+  "B": {
+    "mode": "ZenTao OSS 22.6",
+    "timingScope": "first to last recorded attempt",
+    "elapsedSeconds": 384,
+    "confirmation": "separate interactive test terminal, no signing key in client",
+    "nativeCommentChecked": true,
+    "observations": [
+      {
+        "time": "2026-12-16T13:25:21.343Z",
+        "event": "check_failed",
+        "reason": "IDENTITY_EXPIRED"
+      },
+      {
+        "time": "2026-12-16T13:25:52.333Z",
+        "event": "discovery_and_my_tasks",
+        "advertisedTools": 18,
+        "readTools": [
+          "whoami",
+          "capabilities",
+          "query_products",
+          "query_members",
+          "query_executions",
+          "query_stories",
+          "query_tasks",
+          "query_plans",
+          "query_bugs",
+          "query_releases",
+          "query_builds",
+          "my_work",
+          "get_detail",
+          "get_operation",
+          "list_notifications",
+          "open_link"
+        ],
+        "localCatalogMatches": true,
+        "authenticated": true,
+        "mode": "zentao-22.6",
+        "expirationInFuture": true,
+        "capabilitiesModeMatches": true,
+        "createAccess": "confirmation_required",
+        "rescheduleAccess": "confirmation_required",
+        "products": 1,
+        "myWorkTasks": 1212,
+        "assignedToMeTasks": 1212,
+        "observedPages": {
+          "myWork": 61,
+          "queryTasks": 61
+        },
+        "returnedTasksBelongToActor": true,
+        "taskSetsMatch": true,
+        "gaps": [
+          "TASK_CLOSE_REASON_UNKNOWN",
+          "STORY_UNLINKED"
+        ]
+      },
+      {
+        "time": "2026-12-16T13:27:11.240Z",
+        "event": "eligible_create_target",
+        "activeFeatureStory": true,
+        "sameProduct": true,
+        "bidirectionalExecutionLink": true,
+        "ownExecutionMembership": true,
+        "twoDatesWithinExecution": true,
+        "gaps": [
+          "ASSIGNED_TO_UNKNOWN",
+          "TASK_CLOSE_REASON_UNKNOWN"
+        ]
+      },
+      {
+        "time": "2026-12-16T13:27:11.729Z",
+        "event": "positive_preview",
+        "kind": "task.create",
+        "http": 200,
+        "ownAccount": true,
+        "echoedIntentMatches": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:28:17.154Z",
+        "event": "operation_readback",
+        "kind": "task.create",
+        "operationStatus": "confirmed",
+        "stepStatus": "confirmed",
+        "stepCode": null,
+        "commentStatus": null,
+        "actionIdPresent": false,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:28:17.799Z",
+        "event": "create_detail_and_my_list",
+        "ownAssignee": true,
+        "originalStory": true,
+        "originalExecution": true,
+        "titleMatches": true,
+        "developmentType": true,
+        "openLeafTask": true,
+        "estimateMatches": true,
+        "deadlineMatches": true,
+        "sameTaskInMyList": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:28:18.366Z",
+        "event": "positive_preview",
+        "kind": "task.reschedule",
+        "http": 200,
+        "ownAccount": true,
+        "echoedIntentMatches": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:29:23.827Z",
+        "event": "operation_readback",
+        "kind": "task.reschedule",
+        "operationStatus": "confirmed",
+        "stepStatus": "confirmed",
+        "stepCode": null,
+        "commentStatus": "accepted",
+        "actionIdPresent": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:29:24.253Z",
+        "event": "reschedule_detail_and_my_list",
+        "ownAssignee": true,
+        "originalStory": true,
+        "originalExecution": true,
+        "titleMatches": true,
+        "developmentType": true,
+        "openLeafTask": true,
+        "estimateMatches": true,
+        "deadlineMatches": true,
+        "sameTaskInMyList": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:29:25.358Z",
+        "event": "negative_preview",
+        "label": "create_without_story",
+        "http": 400,
+        "code": "INVALID_INPUT",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:29:37.476Z",
+        "event": "negative_preview",
+        "label": "create_with_unlinked_story_execution",
+        "http": 409,
+        "code": "NO_EXECUTION_LINK",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:29:55.357Z",
+        "event": "check_failed",
+        "reason": "PAGE_LIMIT_REACHED"
+      },
+      {
+        "time": "2026-12-16T13:30:27.769Z",
+        "event": "negative_preview",
+        "label": "create_without_story",
+        "http": 400,
+        "code": "INVALID_INPUT",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:30:40.422Z",
+        "event": "negative_preview",
+        "label": "create_with_unlinked_story_execution",
+        "http": 409,
+        "code": "NO_EXECUTION_LINK",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:30:43.292Z",
+        "event": "negative_preview",
+        "label": "reschedule_another_assignees_task",
+        "http": 409,
+        "code": "NOT_TASK_OWNER",
+        "rejected": false
+      },
+      {
+        "time": "2026-12-16T13:30:43.807Z",
+        "event": "foreign_task_readback",
+        "unchanged": true
+      },
+      {
+        "time": "2026-12-16T13:30:43.812Z",
+        "event": "negative_preview",
+        "label": "reschedule_without_reason",
+        "http": 400,
+        "code": "INVALID_INPUT",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:30:43.817Z",
+        "event": "negative_preview",
+        "label": "unsupported_task_finish",
+        "http": 422,
+        "code": "UNSUPPORTED",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:30:44.294Z",
+        "event": "own_task_unchanged_after_negative_previews",
+        "ownAssignee": true,
+        "originalStory": true,
+        "originalExecution": true,
+        "titleMatches": true,
+        "developmentType": true,
+        "openLeafTask": true,
+        "estimateMatches": true,
+        "deadlineMatches": true,
+        "sameTaskInMyList": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:30:44.295Z",
+        "event": "negative_summary",
+        "expected": 5,
+        "passed": 4
+      },
+      {
+        "time": "2026-12-16T13:30:44.296Z",
+        "event": "check_failed",
+        "reason": "NEGATIVE_CHECKS_INCOMPLETE"
+      },
+      {
+        "time": "2026-12-16T13:31:29.214Z",
+        "event": "negative_preview",
+        "label": "create_without_story",
+        "http": 400,
+        "code": "INVALID_INPUT",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:31:41.570Z",
+        "event": "negative_preview",
+        "label": "create_with_unlinked_story_execution",
+        "http": 409,
+        "code": "NO_EXECUTION_LINK",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:31:44.175Z",
+        "event": "negative_preview",
+        "label": "reschedule_another_assignees_task",
+        "http": 409,
+        "code": "NOT_TASK_OWNER",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:31:44.646Z",
+        "event": "foreign_task_readback",
+        "unchanged": true
+      },
+      {
+        "time": "2026-12-16T13:31:44.651Z",
+        "event": "negative_preview",
+        "label": "reschedule_without_reason",
+        "http": 400,
+        "code": "INVALID_INPUT",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:31:44.655Z",
+        "event": "negative_preview",
+        "label": "unsupported_task_finish",
+        "http": 422,
+        "code": "UNSUPPORTED",
+        "rejected": true
+      },
+      {
+        "time": "2026-12-16T13:31:45.202Z",
+        "event": "own_task_unchanged_after_negative_previews",
+        "ownAssignee": true,
+        "originalStory": true,
+        "originalExecution": true,
+        "titleMatches": true,
+        "developmentType": true,
+        "openLeafTask": true,
+        "estimateMatches": true,
+        "deadlineMatches": true,
+        "sameTaskInMyList": true,
+        "gaps": []
+      },
+      {
+        "time": "2026-12-16T13:31:45.203Z",
+        "event": "negative_summary",
+        "expected": 5,
+        "passed": 5
+      }
+    ]
+  },
+  "C": {
+    "mode": "ZenTao OSS 22.6, controlled clock, simulated channel",
+    "initialRun": {
+      "elapsedSeconds": 450,
+      "observations": 53,
+      "problems": [
+        "owner receipt vs native scope",
+        "recipient rejection code"
+      ]
+    },
+    "recheck": [
+      {
+        "label": "plan",
+        "result": {
+          "clock": "2026-12-16T22:14:12.541+08:00",
+          "productId": 1,
+          "executionId": 2,
+          "node": "v24.11.0",
+          "before": {
+            "alice": {
+              "who": {
+                "http": 200,
+                "ok": true,
+                "gaps": [],
+                "accountMatches": true,
+                "mode": "zentao-22.6"
+              },
+              "task": {
+                "http": 200,
+                "ok": true,
+                "gaps": [],
+                "id": 2448,
+                "deadline": "2026-12-23",
+                "assignedTo": "alice",
+                "status": "wait"
+              }
+            },
+            "bob": {
+              "who": {
+                "http": 200,
+                "ok": true,
+                "gaps": [],
+                "accountMatches": true,
+                "mode": "zentao-22.6"
+              },
+              "task": {
+                "http": 200,
+                "ok": true,
+                "gaps": [],
+                "id": 2449,
+                "deadline": "2026-12-23",
+                "assignedTo": "bob",
+                "status": "wait"
+              }
+            }
+          }
+        }
+      },
+      {
+        "label": "setup-check",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "mode": "zentao-22.6",
+          "simulated": true,
+          "recipientCount": 2,
+          "gaps": [],
+          "visibleTasks": 2449,
+          "recipients": [
+            {
+              "account": "alice",
+              "manager": {
+                "tasks": 2441,
+                "events": 19
+              },
+              "risk": {
+                "today": 0,
+                "overdue": 0,
+                "soon": 12
+              },
+              "digest": {
+                "ready": false,
+                "items": 0,
+                "overdue": 0,
+                "today": 0,
+                "soon": 0
+              },
+              "policyConflicts": 0,
+              "gaps": []
+            },
+            {
+              "account": "bob",
+              "manager": {
+                "tasks": 2441,
+                "events": 19
+              },
+              "risk": {
+                "today": 0,
+                "overdue": 0,
+                "soon": 2
+              },
+              "digest": {
+                "ready": false,
+                "items": 0,
+                "overdue": 0,
+                "today": 0,
+                "soon": 0
+              },
+              "policyConflicts": 0,
+              "gaps": []
+            }
+          ]
+        }
+      },
+      {
+        "label": "evening-before",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 0,
+            "hasMore": false,
+            "rows": []
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 0,
+            "hasMore": false,
+            "rows": []
+          }
+        }
+      },
+      {
+        "label": "core-earlier",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "gaps": [],
+          "commentStatus": "accepted",
+          "hasActionId": true,
+          "id": 2448,
+          "counts": {},
+          "sections": {}
+        }
+      },
+      {
+        "label": "core-task-personal-readback",
+        "result": {
+          "http": 200,
+          "ok": true,
+          "gaps": [],
+          "id": 2448,
+          "deadline": "2026-12-17",
+          "assignedTo": "alice",
+          "status": "wait"
+        }
+      },
+      {
+        "label": "tick-after-core-quiet",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 2,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "runner-error",
+        "result": {
+          "kind": "TypeError",
+          "code": "ECONNRESET"
+        }
+      },
+      {
+        "label": "evening-after-core",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 1,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 1,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-17",
+                "direction": "earlier",
+                "hasReason": true,
+                "sameActionGroup": 1,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "native-later",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "gaps": [],
+          "hasActionId": false,
+          "id": 2449,
+          "deadline": "2026-12-24",
+          "counts": {},
+          "sections": {}
+        }
+      },
+      {
+        "label": "native-task-personal-readback",
+        "result": {
+          "http": 200,
+          "ok": true,
+          "gaps": [],
+          "id": 2449,
+          "deadline": "2026-12-24",
+          "assignedTo": "bob",
+          "status": "wait"
+        }
+      },
+      {
+        "label": "tick-after-native-quiet",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 2,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "repeat-tick-quiet",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 0,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "evening-after-both",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 2,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 2,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-17",
+                "direction": "earlier",
+                "hasReason": true,
+                "sameActionGroup": 2,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 4
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "pre-morning",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 2,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 2,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-17",
+                "direction": "earlier",
+                "hasReason": true,
+                "sameActionGroup": 2,
+                "status": "pending",
+                "linkPresent": true,
+                "distinctLinkGroup": 4
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "clock-morning-result",
+        "result": {
+          "exit": 0,
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {},
+          "sections": {}
+        }
+      },
+      {
+        "label": "clock-morning-readback",
+        "result": {
+          "day": "2026-12-16",
+          "now": "2026-12-17T09:05:00.280+08:00"
+        }
+      },
+      {
+        "label": "morning-tick",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 2,
+            "sent": 6,
+            "accepted": 6,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "morning-delivery",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 4
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 5
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-17",
+                "direction": "earlier",
+                "hasReason": true,
+                "sameActionGroup": 2,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 6
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "morning-repeat-tick-1",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 0,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "morning-repeat-tick-2",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "status": "simulated",
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {
+            "generated": 0,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "morning-after-repeat",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 4
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 5
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-17",
+                "direction": "earlier",
+                "hasReason": true,
+                "sameActionGroup": 2,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 6
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "morning-rule-and-risk-preview",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "mode": "zentao-22.6",
+          "simulated": true,
+          "recipientCount": 2,
+          "gaps": [],
+          "visibleTasks": 2449,
+          "recipients": [
+            {
+              "account": "alice",
+              "manager": {
+                "tasks": 2441,
+                "events": 21
+              },
+              "risk": {
+                "today": 1,
+                "overdue": 0,
+                "soon": 12
+              },
+              "digest": {
+                "ready": true,
+                "items": 13,
+                "overdue": 0,
+                "today": 1,
+                "soon": 12
+              },
+              "policyConflicts": 0,
+              "gaps": []
+            },
+            {
+              "account": "bob",
+              "manager": {
+                "tasks": 2441,
+                "events": 21
+              },
+              "risk": {
+                "today": 0,
+                "overdue": 0,
+                "soon": 2
+              },
+              "digest": {
+                "ready": true,
+                "items": 2,
+                "overdue": 0,
+                "today": 0,
+                "soon": 2
+              },
+              "policyConflicts": 0,
+              "gaps": []
+            }
+          ]
+        }
+      },
+      {
+        "label": "same-links-after-repeat",
+        "result": {
+          "alice": true,
+          "bob": true
+        }
+      },
+      {
+        "label": "old-links-before-revoke",
+        "result": {
+          "alice-manager-2448": {
+            "linkAvailable": false
+          },
+          "alice-manager-2449": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "id": 2449,
+            "deadline": "2026-12-24",
+            "assignedTo": "bob",
+            "status": "wait"
+          },
+          "alice-digest": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "kind": "digest",
+            "day": "2026-12-17",
+            "overdue": 0,
+            "today": 1,
+            "soon": 12
+          },
+          "bob-manager-2448": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "id": 2448,
+            "deadline": "2026-12-17",
+            "assignedTo": "alice",
+            "status": "wait"
+          },
+          "bob-manager-2449": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "id": 2449,
+            "deadline": "2026-12-24",
+            "assignedTo": "bob",
+            "status": "wait"
+          },
+          "bob-digest": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "kind": "digest",
+            "day": "2026-12-17",
+            "overdue": 0,
+            "today": 0,
+            "soon": 2
+          },
+          "alice-core-receipt": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "id": 2448,
+            "deadline": "2026-12-17",
+            "assignedTo": "alice",
+            "status": "wait"
+          },
+          "aliceOpeningBobsManagerLink": {
+            "linkAvailable": true,
+            "http": 403,
+            "ok": false,
+            "code": "NOT_VISIBLE",
+            "gaps": [
+              "NOT_VISIBLE"
+            ]
+          },
+          "bobOpeningAlicesDigest": {
+            "linkAvailable": true,
+            "http": 403,
+            "ok": false,
+            "code": "NOT_VISIBLE",
+            "gaps": [
+              "NOT_VISIBLE"
+            ]
+          }
+        }
+      },
+      {
+        "label": "bob-revoke-receiving",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "gaps": [],
+          "hasActionId": false,
+          "counts": {},
+          "sections": {}
+        }
+      },
+      {
+        "label": "tick-after-revoke",
+        "result": {
+          "exit": 1,
+          "ok": false,
+          "status": "simulated",
+          "gaps": [
+            "RECIPIENT_UNAVAILABLE",
+            "MANAGER_UNAUTHORIZED"
+          ],
+          "hasActionId": false,
+          "counts": {
+            "generated": 0,
+            "sent": 0,
+            "accepted": 0,
+            "failed": 0,
+            "canceled": 0,
+            "expired": 0
+          },
+          "sections": {}
+        }
+      },
+      {
+        "label": "personal-lists-after-revoke",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [
+              "RECIPIENT_UNAVAILABLE"
+            ],
+            "total": 0,
+            "hasMore": false,
+            "rows": []
+          }
+        }
+      },
+      {
+        "label": "old-links-and-identity-after-revoke",
+        "result": {
+          "bobManager": {
+            "linkAvailable": true,
+            "http": 403,
+            "ok": false,
+            "code": "RECIPIENT_UNAUTHORIZED",
+            "gaps": [
+              "RECIPIENT_UNAUTHORIZED"
+            ]
+          },
+          "bobDigest": {
+            "linkAvailable": true,
+            "http": 403,
+            "ok": false,
+            "code": "RECIPIENT_UNAUTHORIZED",
+            "gaps": [
+              "RECIPIENT_UNAUTHORIZED"
+            ]
+          },
+          "aliceManager": {
+            "linkAvailable": false
+          },
+          "aliceDigest": {
+            "linkAvailable": true,
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "kind": "digest",
+            "day": "2026-12-17",
+            "overdue": 0,
+            "today": 1,
+            "soon": 12
+          },
+          "bobPersonalTask": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "id": 2449,
+            "deadline": "2026-12-24",
+            "assignedTo": "bob",
+            "status": "wait"
+          },
+          "bobPersonalIdentity": {
+            "http": 200,
+            "ok": true,
+            "gaps": []
+          }
+        }
+      },
+      {
+        "label": "readback-after-revoke",
+        "result": {
+          "alice": {
+            "http": 200,
+            "ok": true,
+            "gaps": [],
+            "total": 3,
+            "hasMore": false,
+            "rows": [
+              {
+                "event": "task_digest",
+                "kind": "digest",
+                "objectId": null,
+                "productId": null,
+                "deadline": null,
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 1
+              },
+              {
+                "event": "manager_rescheduled",
+                "kind": "task",
+                "objectId": 2449,
+                "productId": 1,
+                "previousDeadline": "2026-12-23",
+                "deadline": "2026-12-24",
+                "direction": "later",
+                "hasReason": true,
+                "nativeWithoutComment": true,
+                "sameActionGroup": 1,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 2
+              },
+              {
+                "event": "task_rescheduled",
+                "kind": "task",
+                "objectId": 2448,
+                "productId": 1,
+                "deadline": "2026-12-17",
+                "hasReason": false,
+                "status": "accepted",
+                "receiptStatus": "accepted",
+                "linkPresent": true,
+                "distinctLinkGroup": 3
+              }
+            ]
+          },
+          "bob": {
+            "http": 200,
+            "ok": true,
+            "gaps": [
+              "RECIPIENT_UNAVAILABLE"
+            ],
+            "total": 0,
+            "hasMore": false,
+            "rows": []
+          }
+        }
+      },
+      {
+        "label": "alice-native-manager-readback-after-bob-revoke",
+        "result": {
+          "linkAvailable": true,
+          "http": 200,
+          "ok": true,
+          "gaps": [],
+          "id": 2449,
+          "deadline": "2026-12-24",
+          "assignedTo": "bob",
+          "status": "wait"
+        }
+      },
+      {
+        "label": "independent-personal-task-query-for-digest",
+        "result": {
+          "day": "2026-12-17",
+          "dueTo": "2026-12-22",
+          "accounts": {
+            "alice": {
+              "pages": 1,
+              "eligible": 13,
+              "taskMatchesHorizon": true,
+              "overdue": 0,
+              "today": 1,
+              "soon": 12
+            },
+            "bob": {
+              "pages": 1,
+              "eligible": 2,
+              "taskMatchesHorizon": false,
+              "overdue": 0,
+              "today": 0,
+              "soon": 2
+            }
+          }
+        }
+      },
+      {
+        "label": "notify-status-after-revoke",
+        "result": {
+          "exit": 0,
+          "ok": true,
+          "messages": {
+            "total": 6,
+            "byStatus": {
+              "pending": 0,
+              "retry": 0,
+              "accepted": 6,
+              "failed": 0,
+              "unknown": 0,
+              "expired": 0,
+              "canceled": 0
+            },
+            "byErrorCode": {},
+            "references": {
+              "items": 0
+            },
+            "referencesTotal": 0,
+            "referencesTruncated": false
+          },
+          "remediation": {
+            "items": 1,
+            "statuses": []
+          },
+          "attention": {
+            "total": 2,
+            "unresolved": 2,
+            "byCode": {
+              "items": 1,
+              "statuses": []
+            },
+            "unresolvedRefs": {
+              "items": 2,
+              "statuses": []
+            },
+            "refsTruncated": false
+          }
+        }
+      }
+    ]
+  },
+  "D": {
+    "mode": "synthetic, simulated channel",
+    "initialRun": {
+      "elapsedSeconds": 128,
+      "passedAssertions": [
+        121,
+        26
+      ],
+      "missingProof": "Direct reopen after recipient revocation was not captured. Rechecked below."
+    },
+    "recheck": {
+      "startedAt": "2026-12-16T13:58:25.851Z",
+      "environment": {
+        "platform": "win32",
+        "node": "v24.11.0"
+      },
+      "transport": "HTTP /v1",
+      "stages": [
+        {
+          "phase": "reported",
+          "elapsedMs": 793,
+          "commands": [
+            {
+              "command": "open",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 249
+            },
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 237
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "active",
+            "resolution": null,
+            "resolved": false,
+            "hasResolvedBuild": false,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "active",
+            "resolution": null,
+            "resolved": false,
+            "hasResolvedBuild": false,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 0,
+            "followsResolvedBuild": false
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 0,
+            "listedAsVerifiedWithSameBuildProductProject": false,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 1,
+            "events": {
+              "bug_accepted": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ],
+              "bug_release_check": []
+            }
+          },
+          "acceptedLink": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "active",
+            "resolution": null,
+            "resolved": false,
+            "hasResolvedBuild": false,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "acceptanceNoticeHasCaption": true
+        },
+        {
+          "phase": "fixed",
+          "elapsedMs": 1281,
+          "commands": [
+            {
+              "command": "resolve",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 236
+            },
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 235
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": false,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": false,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 0,
+            "followsResolvedBuild": false
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 0,
+            "listedAsVerifiedWithSameBuildProductProject": false,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 1,
+            "events": {
+              "bug_accepted": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ],
+              "bug_release_check": []
+            }
+          }
+        },
+        {
+          "phase": "built",
+          "elapsedMs": 1858,
+          "commands": [
+            {
+              "command": "build",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 224
+            },
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 342
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "followsResolvedBuild": true
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 0,
+            "listedAsVerifiedWithSameBuildProductProject": false,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 1,
+            "events": {
+              "bug_accepted": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ],
+              "bug_release_check": []
+            }
+          }
+        },
+        {
+          "phase": "published",
+          "elapsedMs": 2420,
+          "commands": [
+            {
+              "command": "publish",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 223
+            },
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 328
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "followsResolvedBuild": true
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "listedAsVerifiedWithSameBuildProductProject": true,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 2,
+            "events": {
+              "bug_accepted": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ],
+              "bug_release_check": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ]
+            }
+          },
+          "bobLinks": {
+            "bug_accepted": {
+              "http": 200,
+              "ok": true,
+              "code": null,
+              "gaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": true,
+              "openedByAlice": true,
+              "status": "resolved",
+              "resolution": "fixed",
+              "resolved": true,
+              "hasResolvedBuild": true,
+              "officiallyReleased": true,
+              "releaseVerified": true,
+              "verifiedReleaseCount": 1,
+              "acceptance": "unverified",
+              "acceptedIsNull": true,
+              "rowGaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ]
+            },
+            "bug_release_check": {
+              "http": 200,
+              "ok": true,
+              "code": null,
+              "gaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": true,
+              "openedByAlice": true,
+              "status": "resolved",
+              "resolution": "fixed",
+              "resolved": true,
+              "hasResolvedBuild": true,
+              "officiallyReleased": true,
+              "releaseVerified": true,
+              "verifiedReleaseCount": 1,
+              "acceptance": "unverified",
+              "acceptedIsNull": true,
+              "rowGaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ]
+            }
+          },
+          "aliceLinks": {
+            "bug_accepted": {
+              "http": 403,
+              "ok": false,
+              "code": "NOT_VISIBLE",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            },
+            "bug_release_check": {
+              "http": 403,
+              "ok": false,
+              "code": "NOT_VISIBLE",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            }
+          }
+        },
+        {
+          "phase": "repeated scans",
+          "elapsedMs": 2899,
+          "commands": [
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 228
+            },
+            {
+              "command": "tick",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 232
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "followsResolvedBuild": true
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "listedAsVerifiedWithSameBuildProductProject": true,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 2,
+            "events": {
+              "bug_accepted": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ],
+              "bug_release_check": [
+                {
+                  "status": "accepted",
+                  "receipt": "accepted",
+                  "validReferenceFormat": true
+                }
+              ]
+            }
+          },
+          "bobLinks": {
+            "bug_accepted": {
+              "http": 200,
+              "ok": true,
+              "code": null,
+              "gaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": true,
+              "openedByAlice": true,
+              "status": "resolved",
+              "resolution": "fixed",
+              "resolved": true,
+              "hasResolvedBuild": true,
+              "officiallyReleased": true,
+              "releaseVerified": true,
+              "verifiedReleaseCount": 1,
+              "acceptance": "unverified",
+              "acceptedIsNull": true,
+              "rowGaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ]
+            },
+            "bug_release_check": {
+              "http": 200,
+              "ok": true,
+              "code": null,
+              "gaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": true,
+              "openedByAlice": true,
+              "status": "resolved",
+              "resolution": "fixed",
+              "resolved": true,
+              "hasResolvedBuild": true,
+              "officiallyReleased": true,
+              "releaseVerified": true,
+              "verifiedReleaseCount": 1,
+              "acceptance": "unverified",
+              "acceptedIsNull": true,
+              "rowGaps": [
+                "ACCEPTANCE_UNVERIFIED"
+              ]
+            }
+          }
+        },
+        {
+          "phase": "recipient use revoked",
+          "elapsedMs": 3475,
+          "commands": [
+            {
+              "command": "revoke",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 326
+            },
+            {
+              "command": "tick",
+              "exitCode": 1,
+              "json": true,
+              "ok": false,
+              "elapsedMs": 233
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": true,
+            "releaseVerified": true,
+            "verifiedReleaseCount": 1,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "followsResolvedBuild": true
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "listedAsVerifiedWithSameBuildProductProject": true,
+            "inactiveCandidateCount": 0
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "RECIPIENT_UNAVAILABLE"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobLinks": {
+            "bug_accepted": {
+              "http": 403,
+              "ok": false,
+              "code": "RECIPIENT_UNAUTHORIZED",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            },
+            "bug_release_check": {
+              "http": 403,
+              "ok": false,
+              "code": "RECIPIENT_UNAUTHORIZED",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            }
+          }
+        },
+        {
+          "phase": "release withdrawn",
+          "elapsedMs": 4067,
+          "commands": [
+            {
+              "command": "withdraw",
+              "exitCode": 0,
+              "json": true,
+              "ok": true,
+              "elapsedMs": 233
+            },
+            {
+              "command": "tick",
+              "exitCode": 1,
+              "json": true,
+              "ok": false,
+              "elapsedMs": 344
+            }
+          ],
+          "aliceDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobDetail": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "sameBug": true,
+            "openedByAlice": true,
+            "status": "resolved",
+            "resolution": "fixed",
+            "resolved": true,
+            "hasResolvedBuild": true,
+            "officiallyReleased": false,
+            "releaseVerified": false,
+            "verifiedReleaseCount": 0,
+            "acceptance": "unverified",
+            "acceptedIsNull": true,
+            "rowGaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ]
+          },
+          "bobBugQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "ACCEPTANCE_UNVERIFIED",
+              "RELEASE_UNVERIFIED"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "found": true
+          },
+          "buildQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "followsResolvedBuild": true
+          },
+          "releaseQuery": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "count": 1,
+            "listedAsVerifiedWithSameBuildProductProject": false,
+            "inactiveCandidateCount": 1
+          },
+          "aliceInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [],
+            "completeness": "complete",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobInbox": {
+            "http": 200,
+            "ok": true,
+            "code": null,
+            "gaps": [
+              "RECIPIENT_UNAVAILABLE"
+            ],
+            "completeness": "partial",
+            "transportError": null,
+            "complete": true,
+            "total": 0,
+            "events": {
+              "bug_accepted": [],
+              "bug_release_check": []
+            }
+          },
+          "bobLinks": {
+            "bug_accepted": {
+              "http": 403,
+              "ok": false,
+              "code": "RECIPIENT_UNAUTHORIZED",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            },
+            "bug_release_check": {
+              "http": 403,
+              "ok": false,
+              "code": "RECIPIENT_UNAUTHORIZED",
+              "gaps": [
+                "OTHER_GAP"
+              ],
+              "completeness": "partial",
+              "transportError": null,
+              "sameBug": false,
+              "openedByAlice": false,
+              "status": null,
+              "resolution": null,
+              "resolved": null,
+              "hasResolvedBuild": false,
+              "officiallyReleased": null,
+              "releaseVerified": null,
+              "verifiedReleaseCount": null,
+              "acceptance": null,
+              "acceptedIsNull": false,
+              "rowGaps": []
+            }
+          }
+        }
+      ],
+      "checks": {
+        "filedByAliceAndRoutedOnlyToBob": true,
+        "noEarlyReleaseNotice": true,
+        "fixedBeforeBuild": true,
+        "buildBeforeRelease": true,
+        "releaseSupportedByNativeRelation": true,
+        "twoChannelReceipts": true,
+        "acceptanceNeverInferred": true,
+        "sameTwoLinksOpenBeforeRevocation": true,
+        "recorderCannotOpenFeedbackRefs": true,
+        "duplicateScansKeepOneOfEachNoticeAndSameRefs": true,
+        "recipientRevocationEmptiesInbox": true,
+        "recipientRevocationDeniesBothOldRefs": true,
+        "recipientRevocationPreservesPersonalAccess": true,
+        "withdrawalRemovesReleaseNotFixOrBuild": true
+      },
+      "firstContact": {
+        "aliceIdentityVerified": true,
+        "bobIdentityVerified": true,
+        "aliceSessionCurrent": true,
+        "bobSessionCurrent": true,
+        "runtimeMode": "synthetic",
+        "serviceVersion": "1.0.0",
+        "channel": "simulated",
+        "unsupportedBugAcceptance": true,
+        "visibleProductCount": 1,
+        "aliceWhoami": {
+          "http": 200,
+          "ok": true,
+          "code": null,
+          "gaps": [],
+          "completeness": "complete",
+          "transportError": null
+        },
+        "bobWhoami": {
+          "http": 200,
+          "ok": true,
+          "code": null,
+          "gaps": [],
+          "completeness": "complete",
+          "transportError": null
+        },
+        "capabilities": {
+          "http": 200,
+          "ok": true,
+          "code": null,
+          "gaps": [],
+          "completeness": "complete",
+          "transportError": null
+        }
+      },
+      "baselineScan": {
+        "command": "tick",
+        "exitCode": 0,
+        "json": true,
+        "ok": true,
+        "elapsedMs": 242
+      },
+      "openAction": {
+        "command": "open",
+        "exitCode": 0,
+        "json": true,
+        "ok": true,
+        "elapsedMs": 249
+      },
+      "elapsedMs": 4071,
+      "finishedAt": "2026-12-16T13:58:29.922Z",
+      "followup": {
+        "cliAfterRecipientRevocation": {
+          "exitCode": 0,
+          "elapsedMs": 163,
+          "accountVerified": true,
+          "currentSession": true,
+          "code": null,
+          "dataCode": null,
+          "hasErrorText": false,
+          "hasDiagnosticsList": false
+        },
+        "scanAfterRecipientRevocationAndReleaseWithdrawal": {
+          "exitCode": 1,
+          "elapsedMs": 326,
+          "json": true,
+          "ok": false,
+          "code": null,
+          "dataCode": null,
+          "hasErrorText": false,
+          "hasDiagnosticsList": false
+        }
+      }
+    }
+  }
+}

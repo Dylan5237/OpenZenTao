@@ -1,0 +1,59 @@
+{
+  "runtime": "ZenTao OSS 22.6",
+  "mode": "isolated",
+  "wecom": "simulated",
+  "checks": [
+    "effective leaves, canceled/closed reason gaps, parallel and sequential owners across 4 views",
+    "native feedbackBy, two recipients including minimal, distinct opener, release and re-authentication",
+    "two direct native PUTs between scans, four independently authorized manager receipts, no replay",
+    "signed Core and native paths share action identity, no double send, reason and revocation checked"
+  ],
+  "fixtures": "insert-only synthetic data, not native write evidence",
+  "writes": "personal API, lab only",
+  "progress": {
+    "story": [
+      1,
+      1,
+      0
+    ],
+    "detailRows": 4,
+    "deltaExecutionPlanAliceBob": [
+      [
+        3,
+        1,
+        2
+      ],
+      [
+        1,
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1
+      ],
+      [
+        2,
+        0,
+        2
+      ]
+    ]
+  },
+  "feedbackApi": "exact",
+  "feedback": {
+    "accepted": 5,
+    "verifiedReleaseSimulation": 1,
+    "unverifiedAcceptance": true,
+    "noCreatorFallback": true
+  },
+  "reschedule": {
+    "nativeChanges": 2,
+    "managerReceipts": 4,
+    "coreChanges": 1,
+    "coreSelf": 1,
+    "coreManager": 1,
+    "duplicateDeliveries": 0
+  },
+  "ok": true
+}

@@ -1,0 +1,668 @@
+{
+  "scope": "Intermediate runs kept apart from final benchmark. Independent projects shared one development host. Times in milliseconds. Earlier archive and service snapshots retained locally.",
+  "corrections": [
+    {
+      "source": "c949859",
+      "stage": "restore after new native actions",
+      "outcome": "rejected",
+      "observed": "3 new manager receipts in copied state; original receipts remained",
+      "rechecked": "LAB_QUEUE_NOT_QUIET",
+      "guard": "Restore only a stopped state with the matching upstream time. No overwrite of newer state."
+    },
+    {
+      "source": "98c79c5",
+      "stage": "fresh build",
+      "passed": 383,
+      "total": 385,
+      "observed": "catalog call failed; local 18 entries returned for a server with 4. Two stdio MCP tests failed. Standalone rerun could not reproduce the transient fault. Injected connection reset reproduced fallback.",
+      "repair": "04c64f0"
+    },
+    {
+      "source": "04c64f0",
+      "stage": "fresh build",
+      "passed": 393,
+      "total": 394,
+      "observed": "one HTTP test failed before reaching its handler with bad port. Separately reproduced on loopback port 10080. The randomly selected failed port was not recorded.",
+      "repair": "76d5375"
+    },
+    {
+      "source": "76d5375",
+      "stage": "fresh build",
+      "passed": 395,
+      "total": 395,
+      "skipped": 0,
+      "coverage": {
+        "line": 91.82,
+        "branch": 89.32,
+        "function": 95.81
+      },
+      "sameArchivesAsCI": true
+    }
+  ],
+  "reports": [
+    {
+      "source": "c949859",
+      "preliminary": true,
+      "groups": [
+        {
+          "group": "package",
+          "background": {
+            "mode": "simulated",
+            "rounds": 29,
+            "errors": 0,
+            "upstream": 174
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1536,
+                "p95": 1653.7,
+                "max": 1683.1
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2439.4,
+                "p95": 2636.5,
+                "max": 2675.9
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2051.5,
+                "p95": 2271.6,
+                "max": 2354.2
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 462.4,
+                "p95": 555.1,
+                "max": 576.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2430.6,
+                "p95": 2857.6,
+                "max": 2858.2
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1561.2,
+                "p95": 1718.9,
+                "max": 1763.1
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "portfolio",
+          "background": {
+            "mode": "simulated",
+            "rounds": 7,
+            "errors": 0,
+            "upstream": 42
+          },
+          "runs": [
+            {
+              "name": "all_products_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2078.5,
+                "p95": 2259.6,
+                "max": 2473.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "off",
+          "background": {
+            "mode": "disabled",
+            "rounds": 0,
+            "errors": 0,
+            "upstream": 0
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1541.3,
+                "p95": 1771.2,
+                "max": 2004.4
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2468.9,
+                "p95": 2749,
+                "max": 2785
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1950.2,
+                "p95": 2171.4,
+                "max": 2174.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 486.2,
+                "p95": 684.2,
+                "max": 697.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2322.3,
+                "p95": 2574.8,
+                "max": 2603.1
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1505.8,
+                "p95": 1744.4,
+                "max": 1771.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": "98c79c5",
+      "preliminary": true,
+      "groups": [
+        {
+          "group": "package",
+          "background": {
+            "mode": "simulated",
+            "rounds": 28,
+            "errors": 0,
+            "upstream": 168
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1537.9,
+                "p95": 1689.1,
+                "max": 1747.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2415.9,
+                "p95": 2744,
+                "max": 2751.4
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1876.2,
+                "p95": 2216.5,
+                "max": 2278.3
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 387.1,
+                "p95": 535.2,
+                "max": 545.4
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2313.6,
+                "p95": 2564.8,
+                "max": 2564.9
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1406.1,
+                "p95": 1729.2,
+                "max": 1729.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "portfolio",
+          "background": {
+            "mode": "simulated",
+            "rounds": 7,
+            "errors": 0,
+            "upstream": 42
+          },
+          "runs": [
+            {
+              "name": "all_products_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2035.4,
+                "p95": 2148.2,
+                "max": 2160.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "off",
+          "background": {
+            "mode": "disabled",
+            "rounds": 0,
+            "errors": 0,
+            "upstream": 0
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1468.1,
+                "p95": 1761.6,
+                "max": 1794
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2280.9,
+                "p95": 2622.8,
+                "max": 2743.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1858,
+                "p95": 2161.7,
+                "max": 2231.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 387.7,
+                "p95": 508,
+                "max": 520.9
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2135.4,
+                "p95": 2354.7,
+                "max": 2354.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1442.7,
+                "p95": 1656,
+                "max": 1741.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": "04c64f0",
+      "preliminary": true,
+      "groups": [
+        {
+          "group": "package",
+          "background": {
+            "mode": "simulated",
+            "rounds": 29,
+            "errors": 0,
+            "upstream": 174
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1599.3,
+                "p95": 2272.3,
+                "max": 2567
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2605.6,
+                "p95": 2769.9,
+                "max": 2863.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2110.7,
+                "p95": 2534.2,
+                "max": 2637
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 448.4,
+                "p95": 540,
+                "max": 572.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2303.7,
+                "p95": 2571.5,
+                "max": 2587.1
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1449.4,
+                "p95": 1632.1,
+                "max": 1777.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "portfolio",
+          "background": {
+            "mode": "simulated",
+            "rounds": 8,
+            "errors": 0,
+            "upstream": 48
+          },
+          "runs": [
+            {
+              "name": "all_products_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2443.9,
+                "p95": 2836.9,
+                "max": 3222.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        },
+        {
+          "group": "off",
+          "background": {
+            "mode": "disabled",
+            "rounds": 0,
+            "errors": 0,
+            "upstream": 0
+          },
+          "runs": [
+            {
+              "name": "query_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1873,
+                "p95": 2122.9,
+                "max": 2124.5
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 1,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2430.2,
+                "p95": 2702.5,
+                "max": 2932.9
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "my_work",
+              "concurrency": 1,
+              "rows": 1805,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2120.4,
+                "p95": 2316.3,
+                "max": 2324.8
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_plans",
+              "concurrency": 1,
+              "rows": 1,
+              "samples": 20,
+              "fullMs": {
+                "p50": 465.9,
+                "p95": 553.5,
+                "max": 563.7
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "query_tasks",
+              "concurrency": 2,
+              "rows": 2406,
+              "samples": 20,
+              "fullMs": {
+                "p50": 2463.2,
+                "p95": 2684.9,
+                "max": 2685
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            },
+            {
+              "name": "skill_my_open_stories",
+              "concurrency": 1,
+              "rows": 1207,
+              "samples": 20,
+              "fullMs": {
+                "p50": 1458.7,
+                "p95": 1722.5,
+                "max": 1779.4
+              },
+              "over6s": 0,
+              "slowSamplesMs": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

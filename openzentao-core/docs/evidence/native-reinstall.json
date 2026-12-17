@@ -1,0 +1,34 @@
+{
+  "mode": "isolated OSS 22.6",
+  "archive": "53d1ec1550ee30197d426838d933b5f2d3f321145daf631572114a3f37ce0d08",
+  "stateDigest": "4c97ec4441241fd74d6480b1c47f01b9792f7374ba2db3a04d0fe12a88362bed",
+  "retainedChannelReceipts": 5,
+  "retainedQuota": 5,
+  "scope": "same build, read-only verification, no post-backup native writes or external sends",
+  "phases": [
+    {
+      "phase": "reinstall",
+      "filesMatched": 260,
+      "stateMatched": true,
+      "receiptsVerified": 11,
+      "partialPreserved": true,
+      "taskMatched": true,
+      "channel": "simulated",
+      "recipientRemainedRevoked": true,
+      "dispatched": 0,
+      "sent": 0
+    },
+    {
+      "phase": "restore",
+      "filesMatched": 260,
+      "stateMatched": true,
+      "receiptsVerified": 11,
+      "partialPreserved": true,
+      "taskMatched": true,
+      "channel": "simulated",
+      "recipientRemainedRevoked": true,
+      "dispatched": 0,
+      "sent": 0
+    }
+  ]
+}

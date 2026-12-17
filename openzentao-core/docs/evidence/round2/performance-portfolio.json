@@ -1,0 +1,442 @@
+{
+  "background": {
+    "mode": "simulated",
+    "rounds": 6,
+    "errors": 0,
+    "upstream": 36
+  },
+  "mode": "isolated OSS 22.6",
+  "node": "v24.11.0",
+  "createdAt": "2026-12-16T14:58:10.714Z",
+  "quick": false,
+  "limit": 200,
+  "cold": {
+    "samples": 5,
+    "healthMs": {
+      "p50": 284.8,
+      "p95": 305.9,
+      "max": 305.9
+    },
+    "firstPageMs": {
+      "p50": 771.2,
+      "p95": 820.3,
+      "max": 820.3
+    },
+    "raw": [
+      {
+        "healthMs": 305.9,
+        "first": 820.3
+      },
+      {
+        "healthMs": 265.3,
+        "first": 721.2
+      },
+      {
+        "healthMs": 293.7,
+        "first": 732.6
+      },
+      {
+        "healthMs": 284.8,
+        "first": 778
+      },
+      {
+        "healthMs": 282.9,
+        "first": 771.2
+      }
+    ]
+  },
+  "runs": [
+    {
+      "name": "all_products_my_open_stories",
+      "samples": 20,
+      "concurrency": 1,
+      "rows": 1207,
+      "pages": 7,
+      "firstMs": {
+        "p50": 863.4,
+        "p95": 1036.2,
+        "max": 1078.3
+      },
+      "fullMs": {
+        "p50": 1821.8,
+        "p95": 2206.8,
+        "max": 2261.1
+      },
+      "gaps": [
+        "ASSIGNED_TO_UNKNOWN",
+        "REVIEW_UNVERIFIED",
+        "TASK_CLOSE_REASON_UNKNOWN"
+      ],
+      "rowsWithGaps": 124,
+      "upstream": {
+        "p50": 10,
+        "p95": 10,
+        "max": 10
+      },
+      "over6s": 0,
+      "raw": [
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1078.3,
+          "fullMs": 2261.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1005.6,
+          "fullMs": 1875.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 761.9,
+          "fullMs": 1695.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 907,
+          "fullMs": 1875.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 753.5,
+          "fullMs": 1586.3,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 807.2,
+          "fullMs": 1814.4,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 726.2,
+          "fullMs": 1444.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 984.4,
+          "fullMs": 2206.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 865.7,
+          "fullMs": 1626.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 798.1,
+          "fullMs": 1821.8,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 931.2,
+          "fullMs": 1836.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 772.9,
+          "fullMs": 1740.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 1036.2,
+          "fullMs": 1913.9,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 813.5,
+          "fullMs": 1755.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 979.4,
+          "fullMs": 2030.2,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 771.7,
+          "fullMs": 1559,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 974.9,
+          "fullMs": 1987.3,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 948.2,
+          "fullMs": 2034.7,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 863.4,
+          "fullMs": 1988.1,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        },
+        {
+          "rows": 1207,
+          "pages": 7,
+          "firstMs": 736.1,
+          "fullMs": 1558.6,
+          "gaps": [
+            "ASSIGNED_TO_UNKNOWN",
+            "REVIEW_UNVERIFIED",
+            "TASK_CLOSE_REASON_UNKNOWN"
+          ],
+          "rowsWithGaps": 124,
+          "productRows": [
+            1207,
+            0
+          ],
+          "productPages": 1,
+          "callsPerRequest": 10
+        }
+      ]
+    }
+  ],
+  "complete": true
+}
