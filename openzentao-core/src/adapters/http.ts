@@ -53,6 +53,7 @@ const CREDENTIAL_QUERY_KEYS = new Set([
 
 export interface HttpServerOptions {
   sessions?: Invoke;
+  demoCard?: (ref:string)=>Promise<unknown>;
   origin?: string;
   tools?: readonly Tool[];
   maxBodyBytes?: number;
@@ -395,6 +396,22 @@ export function createHttpServer(invoke: Invoke, options: HttpServerOptions = {}
 
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? "GET").toUpperCase();
+
+      if(pathname==="/demo/card" && options.demoCard){
+        const ref=extractBearerToken(req.rawHeaders);
+        if(!ownPage || !ref || !/^[A-Za-z0-9_-]{32}$/.test(ref) ||
+           hasHeader(req,"transfer-encoding") || (req.headers["content-length"]??"0")!=="0"){
+          sendFailure(res,403,"NOT_VISIBLE","演示链接无效",opId,true);
+          return;
+        }
+        try{
+          const data=await options.demoCard(ref);
+          sendJson(res,200,{ok:true,data});
+        }catch{
+          sendFailure(res,403,"NOT_VISIBLE","演示链接已过期或当前不可用",opId);
+        }
+        return;
+      }
 
       if (pathname === "/healthz") {
         if (method !== "GET") {

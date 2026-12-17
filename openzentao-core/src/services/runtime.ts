@@ -62,6 +62,9 @@ export function openService(dir:string) {
     }
     channel?.recoverInterrupted();
     const app=new Application(store,auth,channel,sessions);
-    return {conf,gateway,app,auth,store,channel,sessions};
+    const demo=pilot?.demo;
+    const demoCard=demo && conf.selfNotice==="send" && channel
+      ?(ref:string)=>channel.demoCard(ref,demo.prefix):undefined;
+    return {conf,gateway,app,auth,store,channel,sessions,demoCard};
   }catch(error){store.close();throw error;}
 }

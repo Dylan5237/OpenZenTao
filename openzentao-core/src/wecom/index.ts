@@ -589,6 +589,38 @@ export class Wecom implements Channel {
     );
   }
 
+  // Only wired by a separately authorized demo deployment. A receipt link can
+  // show one demo card, never a personal session, arbitrary detail, or a list.
+  async demoCard(ref:string,prefix:string) {
+    if(this.auth.gateway.mode!=="production" || !/^[A-Za-z0-9_-]{32}$/.test(ref))denied();
+    const settings=this.currentSettings();
+    if(!settings || settings.channel!=="wecom")denied();
+    const raw=this.store.db.prepare("SELECT * FROM wecom_messages WHERE ref=? AND status='accepted' AND receipt_status='accepted'").get(ref);
+    if(!raw)denied();
+    const row=toMessageRow(raw);
+    const cfg=this.subscription(settings,row.account,row.event_kind,row.product_id);
+    const state=parseEventState(row.event_state);
+    if(!cfg || !state || cfg.externalId!==row.external_id || cfg.feedback?.minimalOnly ||
+       !this.inSource(row,settings) || this.auth.time()>=Math.min(row.link_expires_at,row.expires_at))denied();
+    const runtime=await this.loadRecipientRuntime(cfg);
+    if(!runtime.ctx || !runtime.sessionId || row.recipient_session!==runtime.sessionId)denied();
+    const view=this.runtimeView(runtime);
+    if(!view.hasVisible(row.object_kind,row.object_id,row.product_id) ||
+       !validateEvent(view,row,state,settings,this.auth.time()))denied();
+    const item=row.object_kind==="task"?view.task(row.object_id):row.object_kind==="bug"?view.rawBug(row.object_id):null;
+    if(item && (item.assignedTo!==row.account || item.openedBy!==row.account || !item.title.startsWith(prefix)))denied();
+    const data=state.kind==="task_digest"?digestDetail(state):item?{
+      kind:item.kind,id:item.id,title:item.title.slice(prefix.length),status:item.status,
+      ...(item.kind==="task"?{deadline:item.deadline}:{}),
+      ...(item.kind==="task" && state.kind==="task_rescheduled"
+        ?{previous:item.deadlineEvents?.find(a=>a.actionId===state.actionId)?.from}:{}),
+    }:denied();
+    await this.auth.recheck(runtime.ctx,true);
+    const current=this.attachDeliveryAssertion({data},JSON.stringify(settings),row.account,runtime.ctx,runtime.sessionId,[row]);
+    current.assertDelivery?.();
+    return {event:row.event_kind,at:row.created_at,...data};
+  }
+
   async open(ctx: Context, ref: string): Promise<Output> {
     const settings = this.currentSettings();
     if (!settings || settings.channel === "disabled") {

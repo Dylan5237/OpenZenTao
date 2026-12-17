@@ -4,9 +4,11 @@ import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
+import {createHttpServer,listenLoopback} from "../../dist/adapters/http.js";
 import {openService} from "../../dist/services/runtime.js";
 import {configSchema} from "../../dist/config.js";
 
+const localFetch=globalThis.fetch;
 const minute=60000,day=1440*minute;
 function pilot(t,mode="send"){
   const dir=mkdtempSync(join(tmpdir(),"ozt-notice-"));
@@ -200,6 +202,8 @@ test("未知回执不重发，跨午夜按滚动 24 小时计数，重启后保�
 
 test("经单独批准的测试账号只投本轮记录给原唯一收件人，不继承其权限或累计上限",async t=>{
   const w=pilot(t);
+  w.start();
+  assert.equal(w.service.demoCard,undefined);
   w.settings.limits.quota.max="unlimited";
   assert.throws(()=>w.start());
   w.ticket.maximum="unlimited";
@@ -222,7 +226,36 @@ test("经单独批准的测试账号只投本轮记录给原唯一收件人，�
   assert.ok(w.posts.every(p=>p.touser==="test-id"));
   assert.equal(w.service.store.db.prepare("select count(*) n from wecom_quota").get().n,7);
   w.start();await w.tick();assert.equal(w.posts.length,7);
+  const {demoCard,sessions,app,store}=w.service;
+  const refFor=id=>store.db.prepare("select ref from wecom_messages where object_id=?").get(id).ref;
+  const ref=refFor(37);
+  const card=await demoCard(ref);
+  assert.deepEqual(card,{event:"task_assigned",at:w.now,kind:"task",id:37,title:"验收",status:"doing",deadline:"2026-12-22"});
+  assert.equal((await demoCard(refFor(68))).event,"bug_accepted");
+  await assert.rejects(demoCard("A".repeat(32)));
+  const origin=w.server.access.origin;
+  const server=createHttpServer(app.invoke,{sessions:sessions.invoke,origin,demoCard});
+  t.after(()=>server.close());
+  const base="http://127.0.0.1:"+await listenLoopback(server);
+  const headers={origin,"sec-fetch-site":"same-origin",Authorization:"Bearer "+ref};
+  const request=(path,opts={})=>localFetch(base+path,{method:"POST",headers,...opts});
+  const ok=await request("/demo/card");
+  assert.equal(ok.status,200);
+  assert.deepEqual((await ok.json()).data,card);
+  assert.equal((await request("/demo/card",{headers:{...headers,origin:"https://other.invalid"}})).status,403);
+  assert.equal((await request("/demo/card",{body:"{}"})).status,403);
+  assert.equal((await request("/demo/card",{headers:{origin}})).status,403);
+  const denied=await request("/v1/open_link",{headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({ref})});
+  assert.notEqual(denied.status,200);
+  const then=w.now;
+  w.now+=day;
+  await assert.rejects(demoCard(ref));
+  w.now=then;
+  store.db.prepare("update wecom_messages set status='unknown' where ref=?").run(ref);
+  await assert.rejects(demoCard(ref));
+  store.db.prepare("update wecom_messages set status='accepted' where ref=?").run(ref);
   w.policy.access.revoked=["receiver"];w.save();
+  await assert.rejects(demoCard(ref));
   w.now+=minute;w.rows.push({...task,id:65,assignmentId:165,assignmentAt:w.now});await w.tick();
   assert.equal(w.posts.length,7);
 });

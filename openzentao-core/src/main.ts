@@ -42,7 +42,7 @@ async function start() {
     return;
   }
   if(positionals[0]!=="serve")throw new Error("命令无效");
-  const {conf,gateway,app,channel,sessions}=openService(dir);
+  const {conf,gateway,app,channel,sessions,demoCard}=openService(dir);
   let stopped=false;
   let timer:NodeJS.Timeout|undefined;
   let running:Promise<void>=Promise.resolve();
@@ -55,8 +55,10 @@ async function start() {
       if(!stopped)timer=setTimeout(scan,conf.selfNotice?60_000-Date.now()%60_000:5000);
     });
   }
-  const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin});
+  const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin,demoCard});
   if(conf.selfNotice)server.on("request",(req,res)=>{
+    if(req.method==="POST" && req.url==="/demo/card")
+      res.once("finish",()=>console.log(JSON.stringify({demoCardStatus:res.statusCode})));
     if(req.method==="POST" && req.url==="/v1/open_link")
       res.once("finish",()=>console.log(JSON.stringify({noticeDetailStatus:res.statusCode})));
   });

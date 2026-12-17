@@ -198,6 +198,8 @@ function collectCore(root) {
   add("ops/zentao/switch.sh");
   add("ops/production/index.html");
   add("ops/production/access.js");
+  add("ops/production/demo.html");
+  add("ops/production/demo.js");
   add("docs/CAPABILITIES.md");
   add("docs/NOTIFICATIONS.md");
   add("docs/rules.md");
