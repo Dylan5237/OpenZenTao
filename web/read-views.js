@@ -39,6 +39,21 @@ const taskStatus = {
   cancel: "已取消",
 };
 const bugStatus = { active: "待处理", resolved: "已解决", closed: "已关闭" };
+const lifecycleStepNames = {
+  raised: "提报",
+  handoff: "移交或接收",
+  decompose: "拆解",
+  finish: "实际完工",
+  acceptance: "验收",
+  close: "关闭",
+};
+const lifecycleStateLabels = {
+  done: "已核实",
+  pending: "未完成",
+  unverified: "待核实",
+  not_required: "无需",
+  cancelled: "已取消",
+};
 const scopeLabels = {
   product: "产品",
   module: "模块",
@@ -227,7 +242,9 @@ function taskRow(out, task) {
     itemLink(out, task),
     inferred(label(stages, task.stage), task.stageLevel),
     person(task.assignedTo),
-    label(taskStatus, task.status),
+    task.cancelled && task.status === "closed"
+      ? "取消关闭"
+      : label(taskStatus, task.status),
     timing && task.overdueDays
       ? `${timing} ${task.overdueDays} 工作日`
       : timing,
@@ -518,6 +535,18 @@ function showStory(out, data) {
     ],
   ]);
   if (data.progress?.basis) add(out, "p", data.progress.basis, "muted");
+  if (data.lifecycle?.length)
+    table(
+      out,
+      "生命周期核对",
+      ["环节", "状态", "事实", "待核实 / 原因"],
+      data.lifecycle.map((entry) => [
+        lifecycleStepNames[entry.step] ?? entry.step,
+        lifecycleStateLabels[entry.state] ?? entry.state,
+        entry.fact,
+        entry.reason,
+      ]),
+    );
   const people = data.people ?? {};
   metrics(out, [
     ["提出人", people.raisedBy],
@@ -549,10 +578,17 @@ function showStory(out, data) {
   );
   table(
     out,
-    "任务",
+    data.unclassifiedTasks?.length ? "已归入阶段的任务" : "任务",
     taskColumns,
     steps.flatMap(({ tasks }) => tasks.map((task) => taskRow(out, task))),
   );
+  if (data.unclassifiedTasks?.length)
+    table(
+      out,
+      "阶段待核实",
+      taskColumns,
+      data.unclassifiedTasks.map((task) => taskRow(out, task)),
+    );
   const related = data.related ?? {};
   metrics(out, [
     [

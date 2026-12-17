@@ -331,6 +331,14 @@ function fakeZentao() {
         return Response.json({ bugs: [], total: 0 });
       case "/api.php/v1/executions":
         return Response.json({ executions: [], total: 0 });
+      case "/api.php/v2/my/bztquery":
+        if (url.searchParams.get("part") !== "activity")
+          return rejectRequest(path);
+        // 该旧原生夹具直接提供投影，批次信封另由 database-query.test 验证。
+        return pauseResponse(
+          path,
+          Response.json({ activity: [{ digest: "a".repeat(64) }], blocks: [] }),
+        );
       case "/api.php/v2/my/contribute":
       case "/api.php/v2/my/work":
         return pauseResponse(

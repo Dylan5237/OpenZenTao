@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// 旧版集中 MCP 严格校验输出。用传输层协商，保持工具输入和旧服务端兼容。
+export const storyProgressHeader = "x-bzt-story-progress";
+export const storyProgressVersion = "lifecycle-v1";
+
 export const centralReadTools: ReadonlySet<string> = new Set([
   "get_my_work",
   "query_stories",

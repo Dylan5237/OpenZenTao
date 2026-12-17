@@ -7,18 +7,22 @@ trait BztQueryTasks
      * 任务从可见执行出发。不能用需求内连接丢掉独立任务，也不能从项目余下的一个
      * 可见产品推断任务归属。多人待办以 taskteam 步骤为准，保留原生直接指派。
      */
-    private function taskRows(bool $personal = false, array $onlyIds = []): array
+    private function taskRows(bool $personal = false, array $onlyIds = [], bool $activity = false): array
     {
         if (!$this->can('task', 'view')) $this->fail(403, 'task_denied');
         $sprints = $this->ids($this->scope('sprints'));
         $products = array_flip($this->scope('products'));
         $filter = $personal ? ' AND (t.openedBy=? OR t.assignedTo=? OR t.finishedBy=? OR EXISTS
             (SELECT 1 FROM ' . TABLE_TASKTEAM . ' mt WHERE mt.task=t.id AND mt.account=?))' : '';
+        if ($activity) $filter = ' AND (t.assignedTo=? OR EXISTS
+            (SELECT 1 FROM ' . TABLE_TASKTEAM . ' mt WHERE mt.task=t.id AND mt.account=?))';
+        $taskText = $activity ? "'' name" : 't.name,t.`desc`';
+        $storyText = $activity ? "''" : 's.title';
         if ($onlyIds) $filter .= ' AND t.id IN (' . $this->ids($onlyIds) . ')';
-        $rows = $this->rows('SELECT t.id,t.project,t.execution,t.module,t.story,t.parent,t.isParent,t.name,t.`desc`,t.type,t.mode,
+        $rows = $this->rows('SELECT t.id,t.project,t.execution,t.module,t.story,t.parent,t.isParent,' . $taskText . ',t.type,t.mode,
             t.status,t.pri,t.assignedTo,t.openedBy,t.finishedBy,t.closedReason,t.estStarted,t.deadline,t.estimate,
             t.consumed,t.left,t.openedDate,t.assignedDate,t.realStarted,t.finishedDate,t.closedDate,t.lastEditedDate,t.deleted,
-            e.project owner,e.status executionStatus,p.status projectStatus,s.product,s.type storyType,s.title storyTitle,
+            e.project owner,e.status executionStatus,p.status projectStatus,s.product,s.type storyType,' . $storyText . ' storyTitle,
             s.deleted storyDeleted,s.vision storyVision,m.root moduleProduct,mp.deleted moduleProductDeleted,
             t.storyVersion,s.status storyStatus,s.version latestStoryVersion
             FROM ' . TABLE_TASK . ' t JOIN ' . TABLE_PROJECT . ' e ON e.id=t.execution
@@ -26,7 +30,7 @@ trait BztQueryTasks
             LEFT JOIN ' . TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
             LEFT JOIN " . TABLE_PRODUCT . " mp ON mp.id=m.root
             WHERE t.execution IN ($sprints) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' $filter
-            ORDER BY t.id DESC", $personal ? array_fill(0, 4, $this->account) : []);
+            ORDER BY t.id DESC", $personal ? array_fill(0, $activity ? 2 : 4, $this->account) : []);
         $tasks = [];
         $incomplete = [];
         $today = date('Y-m-d');
@@ -156,6 +160,12 @@ trait BztQueryTasks
         return ['details' => $rows];
     }
 
+    private function assignedTask(array $task, array $steps): bool
+    {
+        return !$task['suspended'] && !in_array($task['status'], ['closed', 'cancel'], true)
+            && ($task['assignedTo'] === $this->account || ($task['mode'] === 'multi' && array_diff(array_keys($steps), ['done'])));
+    }
+
     private function mine(): array
     {
         $account = $this->account;
@@ -181,10 +191,9 @@ trait BztQueryTasks
                     $task['unverifiedParent'] = true;
                 }
                 $steps = $mine[$task['id']] ?? [];
-                $suspended = $task['suspended'];
+                $isAssigned = $this->assignedTask($task, $steps);
                 unset($task['suspended']);
-                if (!$suspended && !in_array($task['status'], ['closed', 'cancel'], true)
-                    && ($task['assignedTo'] === $account || ($task['mode'] === 'multi' && array_diff(array_keys($steps), ['done'])))) {
+                if ($isAssigned) {
                     $assigned[] = $task;
                     if (!empty($task['unverifiedParent'])) $gaps['task_assignedTo'] = true;
                 }

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/access.php';
+require_once __DIR__ . '/activity.php';
 require_once __DIR__ . '/catalog.php';
 require_once __DIR__ . '/stories.php';
 require_once __DIR__ . '/tasks.php';
@@ -12,9 +13,9 @@ final class BztQueryDenied extends RuntimeException {}
 /** CR-025. 所有查询都在禅道的当前会话内，禁止传账号、SQL、表名或任意筛选字段。 */
 final class BztQuery
 {
-    use BztQueryAccess, BztQueryCatalog, BztQueryStories, BztQueryTasks, BztQueryQuality;
+    use BztQueryAccess, BztQueryCatalog, BztQueryStories, BztQueryTasks, BztQueryQuality, BztQueryActivity;
 
-    private const PARTS = ['overview', 'progress', 'check', 'catalog', 'directory', 'plans', 'stories', 'details', 'tasks', 'taskDetails', 'bugs', 'releases', 'mine'];
+    private const PARTS = ['overview', 'progress', 'check', 'catalog', 'directory', 'plans', 'stories', 'details', 'tasks', 'taskDetails', 'bugs', 'releases', 'mine', 'activity'];
     private readonly string $account;
     private array $scopes = [];
     private array $privileges = [];
@@ -103,6 +104,18 @@ final class BztQuery
             ];
             return [$matches[1], 0];
         }
+        if (str_starts_with($query, 'part=hints&blocks=')) {
+            if (strlen($query) > 1041 || !preg_match('/\Apart=hints&blocks=([1-9][0-9]{0,6}(?:\.[1-9][0-9]{0,6}){0,127})\z/', $query, $matches)) {
+                $this->fail(400, 'invalid_request');
+            }
+            $prior = 0;
+            foreach (explode('.', $matches[1]) as $value) {
+                $block = (int)$value;
+                if ($block <= $prior || $block > 8388608) $this->fail(400, 'invalid_request');
+                $this->hintBlocks[] = $prior = $block;
+            }
+            return ['hints', 0];
+        }
         if (strlen($query) > 64 || !preg_match('/\Apart=([a-zA-Z]+)(?:&product=([1-9][0-9]{0,9}))?\z/', $query, $matches)
             || !in_array($matches[1], self::PARTS, true)
             || ($matches[1] !== 'details' && isset($matches[2]))
@@ -169,6 +182,8 @@ final class BztQuery
                 'overview'    => $this->grouped(['directory', 'catalog', 'plans', 'stories', 'details']),
                 'progress'    => $this->grouped(['tasks', 'bugs']),
                 'check'       => [],
+                'activity'    => $this->activity(),
+                'hints'       => ['hints' => $this->indexRows(false)],
                 'catalog'     => $this->catalog(),
                 'directory'   => $this->directory(),
                 'plans'       => $this->plans(),

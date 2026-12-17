@@ -1,6 +1,11 @@
 import { currentReadSignal } from "../../services/read-concurrency.ts";
 import { z } from "zod";
-import { agentLoginSchema, agentPaths } from "../../contracts/central-agent.ts";
+import {
+  agentLoginSchema,
+  agentPaths,
+  storyProgressHeader,
+  storyProgressVersion,
+} from "../../contracts/central-agent.ts";
 import {
   toolErrorMessages,
   toolErrorSchema,
@@ -79,6 +84,9 @@ export function createCentralAgentClient(
         headers: {
           Origin: origin,
           "Content-Type": "application/json",
+          ...(path === agentPaths.call && {
+            [storyProgressHeader]: storyProgressVersion,
+          }),
           ...(session
             ? { Cookie: session.cookie, "X-Bzt-Csrf": session.csrf }
             : {}),

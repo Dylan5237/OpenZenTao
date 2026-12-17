@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FILES = (
     "bztquery/access.php", "bztquery/catalog.php", "bztquery/stories.php",
-    "bztquery/tasks.php", "bztquery/quality.php", "bztquery/read.php",
+    "bztquery/tasks.php", "bztquery/quality.php", "bztquery/activity.php", "bztquery/read.php",
     "my/ext/control/bztquery.php", "my/ext/control/bztcollect.php",
     "common/ext/config/bztquery.php",
 )

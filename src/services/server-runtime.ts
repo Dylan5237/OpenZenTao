@@ -13,7 +13,7 @@ import {
   withZentaoWriteAuthorization,
   type ZentaoReadClient,
 } from "../api/client.ts";
-import { sampleMyActivity } from "../api/my.ts";
+import { syncMyActivity } from "./portal-activity.ts";
 import { createWecomApplicationChannel } from "../api/wecom-application.ts";
 import { getCurrentUser, getInstanceWebRoute, listUsers } from "../api/org.ts";
 import { getTaskDetail } from "../api/task.ts";
@@ -2311,12 +2311,11 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
       const scope = deadlineScope(session, team.config);
       const { instanceId } = scope;
       // 合读时固定本次采集身份。状态证据不能退到管理员本人的读取范围。
-      const shared =
-        action === "state-catalog"
-          ? await collectorScope(instanceId)
-          : undefined;
+      const withCatalog =
+        action === "state-catalog" || action === "state-directory";
+      const shared = withCatalog ? await collectorScope(instanceId) : undefined;
       const collectorReader = async () =>
-        action === "state-catalog" ? shared : collectorScope(instanceId);
+        withCatalog ? shared : collectorScope(instanceId);
       const reader = async () => (await collectorReader()) ?? scope;
       const adminScanScope = (
         target: TaskDeadlineAdjustScope,
@@ -2344,14 +2343,13 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         };
       };
       const launchStore =
-        (action === "state" ||
-          action === "state-catalog" ||
-          action === "bugs") &&
+        (action === "state" || withCatalog || action === "bugs") &&
         existsSync(join(config.dataDir, "bug-lifecycle.db"))
           ? openBugLifecycleStore(databaseOptions)
           : undefined;
       try {
         const launches = launchStore?.listLaunchBoundaries(instanceId) ?? [];
+        const history = new Map<string, Map<number, boolean>>();
         const runAdmin = () =>
           service(
             {
@@ -2365,18 +2363,35 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
               ],
               launches,
               bug: bugSettings,
-              bugPreLaunchExcluded: (scopeKey, bugId) =>
-                launchStore?.get(scopeKey, bugId)?.preLaunchExcluded,
+              bugPreLaunchExcluded: (scopeKey, bugId) => {
+                if (!launchStore) return undefined;
+                let exclusions = history.get(scopeKey);
+                if (!exclusions) {
+                  exclusions = new Map(
+                    launchStore
+                      .list(scopeKey)
+                      .map((row) => [row.bugId, row.preLaunchExcluded]),
+                  );
+                  history.set(scopeKey, exclusions);
+                }
+                return exclusions.get(bugId);
+              },
               reportDelivery: (() => {
                 const cached = new Map<
                   number,
-                  ReturnType<
-                    NonNullable<typeof launchStore>["listReporterNotifications"]
+                  Map<
+                    number,
+                    ReturnType<
+                      NonNullable<
+                        typeof launchStore
+                      >["listReporterNotifications"]
+                    >
                   >
                 >();
                 return (productId, bugId) => {
+                  const known = cached.get(productId);
+                  if (known) return known.get(bugId) ?? [];
                   const rows =
-                    cached.get(productId) ??
                     launchStore?.listReporterNotifications(
                       [
                         instanceId,
@@ -2384,10 +2399,10 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
                         productId,
                         ...(bugSettings.mode === "dry-run" ? ["dry-run"] : []),
                       ].join(":"),
-                    ) ??
-                    [];
-                  cached.set(productId, rows);
-                  return rows.filter((row) => row.bugId === bugId);
+                    ) ?? [];
+                  const grouped = Map.groupBy(rows, (row) => row.bugId);
+                  cached.set(productId, grouped);
+                  return grouped.get(bugId) ?? [];
                 };
               })(),
               wecomChannelConfigured: channel.configured(),
@@ -2478,6 +2493,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         const result = await ([
           "state",
           "state-catalog",
+          "state-directory",
           "catalog",
           "catalog-basic",
           "bugs",
@@ -2486,7 +2502,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         ].includes(action)
           ? withDatabaseQuery(runAdmin)
           : runAdmin());
-        if (action === "state-catalog") {
+        if (withCatalog || action === "bugs") {
           getActiveSession(sessionId, false, "portal");
           team.assertUnchanged();
           if (shared && !shared.isAuthorized())
@@ -2577,7 +2593,7 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
         ? { notificationPreview: true, homePreviewBatch: true }
         : {}),
       ...(admins.includes(session.account)
-        ? { notificationAdmin: true, stateCatalog: true }
+        ? { notificationAdmin: true, stateCatalog: true, stateDirectory: true }
         : {}),
       ...(deadlineAllowed(session.instanceId, session.account)
         ? { taskDeadlineAdjust: true }
@@ -3718,7 +3734,14 @@ export function createServerRuntime(options: ServerRuntimeOptions) {
           request.role,
           request.acknowledge,
           request.section,
-          () => sampleMyActivity(session.client),
+          (verify) =>
+            syncMyActivity(
+              session.client,
+              session.userContext.store.storyIndex,
+              session.viewer.id,
+              verify,
+            ),
+          () => authorization.assertCurrent(),
         );
         authorization.assertCurrent();
         return result;

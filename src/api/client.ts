@@ -31,8 +31,9 @@ export function withDatabaseQuery<T>(run: () => Promise<T>): Promise<T> {
 }
 export function withIsolatedDatabaseQuery<T>(
   run: () => Promise<T>,
+  expectedViewer?: number,
 ): Promise<T> {
-  return runIsolatedQuery(run);
+  return runIsolatedQuery(run, expectedViewer);
 }
 export function verifyDatabaseQuery(): Promise<void> {
   return verifyQuery();

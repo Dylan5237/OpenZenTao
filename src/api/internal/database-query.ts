@@ -127,12 +127,17 @@ class Query {
     part: Part | Group,
     boundary: Boundary,
     product?: number,
+    blocks?: string,
   ) {
     this.assertCurrent(boundary);
     const answer = await this.transport(
       {
         pathTemplate: "/api.php/v2/my/bztquery",
-        query: { part, ...(product !== undefined && { product }) },
+        query: {
+          part,
+          ...(product !== undefined && { product }),
+          ...(blocks !== undefined && { blocks }),
+        },
         ...boundary,
         schemaFields: [
           "version",
@@ -159,6 +164,15 @@ class Query {
       throw this.failure ?? error;
     });
     this.assertCurrent(boundary);
+    // 自动重新认证可能发生在第一批响应之前，不能仅比较批次内的用户编号。
+    const expectedViewer = context.getStore()?.expectedViewer;
+    if (expectedViewer !== undefined && answer.viewer !== expectedViewer) {
+      this.failure = new BztError(
+        "AUTH_FAILED",
+        "禅道登录身份已变化，请重新登录。",
+      );
+      throw this.failure;
+    }
     if (
       answer.part !== part ||
       answer.account !== this.account ||
@@ -183,9 +197,14 @@ class Query {
     this.revision = answer.revision;
     return answer.payload;
   }
-  private async load(part: Part, boundary: Boundary, product?: number) {
+  private async load(
+    part: Part,
+    boundary: Boundary,
+    product?: number,
+    blocks?: string,
+  ) {
     const payload = databasePayload[part].safeParse(
-      await this.request(part, boundary, product),
+      await this.request(part, boundary, product, blocks),
     );
     if (!payload.success) mismatch();
     return new Projection(payload.data);
@@ -265,12 +284,19 @@ class Query {
         this.storyProducts.add(product);
         if (this.storyProducts.size > 1) product = undefined;
       }
-      const key = (group ?? "") + "." + kind + "." + (product ?? "");
+      const blocks =
+        kind === "hints" ? String(request.query?.blocks ?? "") : undefined;
+      if (
+        blocks !== undefined &&
+        !/^[1-9][0-9]{0,6}(?:\.[1-9][0-9]{0,6}){0,127}$/u.test(blocks)
+      )
+        mismatch();
+      const key = (group ?? "") + "." + kind + "." + (blocks ?? product ?? "");
       let pending = this.data.get(key);
       if (!pending) {
         pending = group
           ? this.loadMember(group, kind, boundary)
-          : this.load(kind, boundary, product);
+          : this.load(kind, boundary, product, blocks);
         this.data.set(key, pending);
       }
       return pending;
@@ -300,6 +326,7 @@ class Query {
   }
 }
 const context = new AsyncLocalStorage<{
+  expectedViewer?: number;
   queries: Map<Transport, Query>;
   pending: Array<() => void>;
   active: boolean;
@@ -332,8 +359,10 @@ export function withDatabaseQuery<T>(run: () => Promise<T>): Promise<T> {
 }
 export function withIsolatedDatabaseQuery<T>(
   run: () => Promise<T>,
+  expectedViewer?: number,
 ): Promise<T> {
   const batch = {
+    expectedViewer,
     queries: new Map<Transport, Query>(),
     pending: new Array<() => void>(),
     active: true,

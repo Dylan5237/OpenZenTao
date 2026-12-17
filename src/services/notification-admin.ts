@@ -73,6 +73,7 @@ import {
 export const notificationAdminActions = [
   "state",
   "state-catalog",
+  "state-directory",
   "catalog",
   "catalog-basic",
   "bugs",
@@ -271,6 +272,7 @@ export function createNotificationAdmin(options: {
     ) =>
       notificationCatalog(scope, {
         basic,
+        skipTaskSamples: action === "state-directory",
         taskScope,
         cachedInventory:
           cached && cached.inventory.gaps.length === 0
@@ -394,6 +396,7 @@ export function createNotificationAdmin(options: {
             : "unknown_ack",
         );
       }
+      case "state-directory":
       case "state-catalog":
       case "state": {
         const policy =
@@ -403,7 +406,7 @@ export function createNotificationAdmin(options: {
           capabilities(),
         ]);
         const catalog =
-          action === "state-catalog"
+          action !== "state"
             ? await readCatalog(await context.catalogReader(), evidence, false)
             : undefined;
         assertAdmin();

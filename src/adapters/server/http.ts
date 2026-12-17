@@ -10,7 +10,10 @@ import {
   agentCallSchema,
   agentLoginSchema,
   agentPaths,
+  storyProgressHeader,
+  storyProgressVersion,
 } from "../../contracts/central-agent.ts";
+import { legacyStoryProgress } from "../../contracts/tools/get_story_progress.ts";
 import { notificationAdminActions } from "../../services/notification-admin.ts";
 import { peopleAdminRoutes } from "../../services/people-admin.ts";
 import {
@@ -259,6 +262,7 @@ export async function startServer(options: StartServerOptions) {
     const adminGet =
       adminAction === "state" ||
       adminAction === "state-catalog" ||
+      adminAction === "state-directory" ||
       adminAction === "catalog" ||
       adminAction === "catalog-basic" ||
       adminAction === "bugs" ||
@@ -610,10 +614,20 @@ export async function startServer(options: StartServerOptions) {
       return failure(res, 400, "INVALID_INPUT", "表单参数不合法。");
     }
     try {
-      const invoke = () =>
-        batch
-          ? runtime.invokeReads(sessionId, batch.reads, batch.homePreview)
-          : runtime.invokeTool(sessionId, fields!, agent ? "agent" : "portal");
+      const invoke = async () => {
+        if (batch)
+          return runtime.invokeReads(sessionId, batch.reads, batch.homePreview);
+        const result = await runtime.invokeTool(
+          sessionId,
+          fields!,
+          agent ? "agent" : "portal",
+        );
+        return agent &&
+          fields!.tool === "get_story_progress" &&
+          req.headers[storyProgressHeader] !== storyProgressVersion
+          ? legacyStoryProgress(result)
+          : result;
+      };
       if (fields && !portalBatchTools.has(fields.tool))
         return reply(res, 200, await invoke());
       const controller = new AbortController();

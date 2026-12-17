@@ -4,7 +4,7 @@ import {
   createZentaoReadClient,
   withNativeWriteChecks,
 } from "../api/client.ts";
-import { sampleMyActivity } from "../api/my.ts";
+import { syncMyActivity } from "./portal-activity.ts";
 import { getStoryDetail } from "../api/story.ts";
 import {
   operationPlanSchema,
@@ -384,7 +384,20 @@ function assembleFromParts({
     portalReadSources: {
       cache: store.cache,
       currentMonth: () => formatLocalDate(clock(), config.timezone).slice(0, 7),
-      sampleActivity: () => sampleMyActivity(client),
+      sampleActivity: (
+        verify: () => void,
+        recheckLocalConfig?: () => Promise<void>,
+      ) => {
+        if (!viewer)
+          throw new BztError("AUTH_FAILED", "请先核对禅道登录身份。");
+        return syncMyActivity(
+          client,
+          store.storyIndex,
+          viewer.id,
+          verify,
+          recheckLocalConfig,
+        );
+      },
       instance: () => getInstanceWebRoute(client),
       baseUrl,
       freshTracking,

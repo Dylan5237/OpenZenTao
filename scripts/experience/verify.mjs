@@ -104,6 +104,14 @@ async function user(account) {
         { cookie, "X-Bzt-Csrf": result.csrfToken },
       )
     ).result;
+  call.activity = async () =>
+    (
+      await post(
+        "updates",
+        { role: account.toUpperCase(), section: "home" },
+        { cookie, "X-Bzt-Csrf": result.csrfToken },
+      )
+    ).result;
   call.adjust = (body) =>
     post("tasks/deadline-adjust", body, {
       cookie,
@@ -185,6 +193,14 @@ try {
   const ds = await user("ds"),
     rm = await user("rm"),
     qa = await user("qa");
+  const initialActivity = await ds.activity();
+  assert.equal(
+    initialActivity.available,
+    true,
+    "本人增量同步必须有完整的变化摘要",
+  );
+  assert.equal(initialActivity.changed, false);
+  assert.deepEqual(await ds.activity(), initialActivity);
   const home = await ds("get_my_work", { markSeen: false, homeView: "full" });
   assert.equal(home.completeness, "complete");
   const intakeCatalog = await ds.read("intake/catalog");
@@ -321,7 +337,12 @@ try {
   assert.ok(!refreshed.data.action.overdue.some(({ id }) => id === 1182));
   const source = async () =>
     (await ds("get_story_progress", { storyId: 116 })).data;
-  assert.equal((await source()).progress.value, "待移交");
+  const beforeHandoff = await source();
+  assert.equal(beforeHandoff.progress.value, "待移交");
+  assert.equal(
+    beforeHandoff.lifecycle.find((row) => row.step === "handoff").state,
+    "pending",
+  );
   const request = { storyId: 116, mode: "from_design", notify: false };
   assert.equal((await qa("handoff_story", request)).ok, false);
   const preview = await ds("handoff_story", request);
@@ -349,7 +370,12 @@ try {
     receipt.created,
   );
   assert.deepEqual((await source()).related.features, [id]);
-  assert.equal((await source()).progress.value, "已移交");
+  const afterHandoff = await source();
+  assert.equal(afterHandoff.progress.value, "已移交");
+  assert.equal(
+    afterHandoff.lifecycle.find((row) => row.step === "handoff").state,
+    "done",
+  );
   const target = await rm("get_story_progress", { storyId: id });
   assert.equal(target.data.people.currentOwner, "rm");
   const tasks = await rm("decompose_stories", {
@@ -379,6 +405,13 @@ try {
   assert.equal(created.status, "confirmed", created.code);
   const follow = await ds("get_story_progress", { storyId: id });
   assert.equal(follow.completeness, "complete");
+  const phases = Object.fromEntries(
+    follow.data.lifecycle.map((row) => [row.step, row.state]),
+  );
+  assert.equal(phases.decompose, "done");
+  assert.equal(phases.finish, "pending");
+  assert.equal(phases.acceptance, "pending");
+  assert.equal(phases.close, "pending");
   assert.deepEqual(
     follow.data.stages.filter((row) => row.required).map((row) => row.state),
     ["not_started", "not_started", "not_started"],
@@ -493,7 +526,9 @@ try {
       ).content[0].text,
     );
   assert.deepEqual((await query(116)).data.related.features, [id]);
-  assert.deepEqual((await query(id)).data.stages, follow.data.stages);
+  const fromAgent = await query(id);
+  assert.deepEqual(fromAgent.data.stages, follow.data.stages);
+  assert.deepEqual(fromAgent.data.lifecycle, follow.data.lifecycle);
   assert.equal((await query(201)).ok, false);
   console.log(
     JSON.stringify({

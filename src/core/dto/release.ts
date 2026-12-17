@@ -50,6 +50,9 @@ export const releaseDetailDto = z
         releasedDate: release.releasedDate ?? null,
         status: release.status ?? null,
         deleted: release.deleted ?? false,
+        ...(release.deleted === undefined && {
+          unverifiedDeletion: true as const,
+        }),
         buildIds: [...new Set(buildIds)].sort((left, right) => left - right),
       },
       releaseDetailBrand,

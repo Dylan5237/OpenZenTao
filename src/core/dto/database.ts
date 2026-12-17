@@ -79,7 +79,31 @@ const taskDetail = row("id story execution desc", {
   actions: list(action),
 });
 
+const digest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const storyHint = z.strictObject({
+  id: z.int().positive().max(4294967295),
+  product: z.int().positive().max(4294967295),
+  design: z.boolean(),
+  stamp: digest,
+});
+export type StoryHint = z.infer<typeof storyHint>;
+const hintBlock = z.strictObject({
+  block: z.int().positive().max(8388608),
+  digest,
+});
+export type HintBlock = z.infer<typeof hintBlock>;
+
 export const databasePayload = {
+  activity: z.strictObject({
+    activity: z.array(z.strictObject({ digest })).length(1),
+    blocks: z
+      .array(hintBlock)
+      .max(100000)
+      .refine((rows) =>
+        rows.every((r, i) => !i || r.block > rows[i - 1]!.block),
+      ),
+  }),
+  hints: z.strictObject({ hints: z.array(storyHint).max(65536) }),
   catalog: z.object({
     products: list(row("id name status deleted")),
     productScopes: list(row("id")),

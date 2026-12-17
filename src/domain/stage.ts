@@ -185,7 +185,7 @@ export function groupStageLeaves(tasks: readonly StageLeaf[]) {
 
     const stage = ancestorStage ?? detectStage(task, task.evidence).stage;
     if (stage === "unknown") {
-      hasUnknownTasks = true;
+      hasUnknownTasks ||= !isCancelledTask(task);
       continue;
     }
     const group = groups.get(stage);
@@ -201,9 +201,18 @@ export function groupStageLeaves(tasks: readonly StageLeaf[]) {
   return { groups, hasUnknownTasks };
 }
 
-export function summarizeStages(tasks: readonly StageLeaf[]): StageSummary {
-  const { groups, hasUnknownTasks } = groupStageLeaves(tasks);
+export function summarizeStages(
+  tasks: readonly StageLeaf[],
+  category?: "design" | "feature",
+): StageSummary {
+  const grouped = groupStageLeaves(tasks);
+  let { hasUnknownTasks } = grouped;
   const summary: Partial<Record<Stage, StageState>> = {};
-  for (const [stage, leaves] of groups) summary[stage] = summarizeStage(leaves);
+  for (const [stage, leaves] of grouped.groups) {
+    summary[stage] = summarizeStage(leaves);
+    // docs/04 §4.11 识别出的阶段也可能不属于当前需求类型。保留原明细，只有有效叶子影响完成证据。
+    if (category && designStages.includes(stage) !== (category === "design"))
+      hasUnknownTasks ||= leaves.some((task) => !isCancelledTask(task));
+  }
   return { stages: summary, hasUnknownTasks };
 }

@@ -1209,6 +1209,8 @@ export function createPortalSession(send = fetch) {
         canManageNotifications,
         basicCatalog: initial?.serverMode === true,
         stateCatalog: canManageNotifications && initial?.stateCatalog === true,
+        stateDirectory:
+          canManageNotifications && initial?.stateDirectory === true,
         peopleDirectory:
           people && initial?.serverMode === true
             ? () => request("/api/admin/people/directory")

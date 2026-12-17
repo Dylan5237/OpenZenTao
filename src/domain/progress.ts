@@ -51,7 +51,8 @@ function classifyFeature(input: FeatureInput): FeatureProgress {
   if (isDraft(status)) return "未就绪";
   if (status === "closed") {
     if (closedReason && cancelledReasons.has(closedReason)) return "已取消";
-    if (input.tasksComplete === false) return "已关闭·证据缺失";
+    if (input.tasksComplete === false || hasUnknownTasks)
+      return "已关闭·证据缺失";
     const required = featureStages.filter(isRequired);
     const allRequiredCompleted = required.every(completed);
     return allRequiredCompleted && featureStages.some(completed)
@@ -74,7 +75,9 @@ function classifyFeature(input: FeatureInput): FeatureProgress {
   const allRequiredCompleted = featureStages
     .filter(isRequired)
     .every(completed);
-  return allRequiredCompleted && featureStages.some(completed)
+  return !hasUnknownTasks &&
+    allRequiredCompleted &&
+    featureStages.some(completed)
     ? "可关闭"
     : "无法判断";
 }
@@ -130,6 +133,7 @@ export function completionRate(numerator: number, denominator: number) {
 
 interface DesignInput extends ProgressInput {
   readonly hasRelatedFeature?: boolean;
+  readonly relationsComplete?: boolean;
 }
 
 // docs/04 §4.5 草稿已有任务时，按设计阶段证据判断。
@@ -144,6 +148,9 @@ export function designProgress(input: DesignInput) {
     return { progress: "待评审", flags: [] };
   if (stages.handoff?.status !== "completed")
     return { progress: "待传递", flags: [] };
+  // 关联缺口只影响移交结论，不能抹去已经核实的设计、评审和传递状态。
+  if (input.hasUnknownTasks || input.relationsComplete === false)
+    return { progress: "无法判断", flags: [] };
   if (!hasRelatedFeature) return { progress: "待移交", flags: ["R07"] };
   return { progress: "已移交", flags: [] };
 }

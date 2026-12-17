@@ -530,6 +530,7 @@ class SnapshotCapture {
           isParent: task.isParent || parents.has(task.id),
           evidence: { prefixes: this.config.naming.taskPrefix },
         })),
+        "feature",
       ),
     };
   }

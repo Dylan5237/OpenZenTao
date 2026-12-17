@@ -30,6 +30,60 @@ const checks = [
   ["minimalDisclosureApproved", "最小披露授权"],
   ["productAllowed", "产品权限"],
 ];
+const releaseCheckStates = {
+  verified: "已核实",
+  unlinked: "未关联",
+  pending: "待核实",
+};
+const releaseCheckTones = {
+  verified: "success",
+  unlinked: "muted",
+  pending: "warn",
+};
+const releaseCheckReasons = {
+  bug_list_incomplete: "Bug 列表不完整，无法完成核对",
+  bug_detail_unavailable: "无法读取 Bug 详情",
+  bug_detail_mismatch: "Bug 详情与列表不一致",
+  bug_deleted: "Bug 已删除",
+  bug_not_fixed: "Bug 未标记为已修复",
+  missing_resolved_build: "缺少正整数修复构建",
+  release_list_unavailable: "无法读取正式发布列表",
+  release_list_incomplete: "正式发布列表不完整",
+  release_list_mismatch: "发布列表包含其他产品记录",
+  release_detail_unavailable: "无法读取发布详情",
+  release_detail_mismatch: "发布明细与列表不一致",
+  release_not_found: "未找到包含该构建的发布",
+  release_not_published: "没有有效的正式发布记录",
+  release_verified: "正式发布记录已核对",
+};
+
+function releaseCheckLabel(check) {
+  return releaseCheckStates[check?.status] ?? "待核实";
+}
+
+function releaseCheckCell(bug) {
+  const check = bug.releaseCheck;
+  const state = releaseCheckStates[check?.status] ? check.status : "pending";
+  return el(
+    "td",
+    { class: "na-cell-wrap" },
+    badge(releaseCheckLabel(check), releaseCheckTones[state] ?? "warn"),
+    check?.reasonCode && releaseCheckReasons[check.reasonCode]
+      ? el("p", { class: "na-muted" }, releaseCheckReasons[check.reasonCode])
+      : null,
+    state === "verified" && typeof check.releaseId === "number"
+      ? el(
+          "p",
+          { class: "na-muted" },
+          typeof check.resolvedBuildId === "number"
+            ? "修复构建 #" + check.resolvedBuildId + " · "
+            : "",
+          "正式发布 #" + check.releaseId,
+          check.releaseName ? " · " + check.releaseName : "",
+        )
+      : null,
+  );
+}
 
 function table(headings, body) {
   return el(
@@ -251,6 +305,40 @@ export async function renderBugsPage(container, ctx) {
   const products = new Map(
     (data.products ?? []).map((product) => [product.id, product.name]),
   );
+  const releaseSummary = data.releaseSummary ?? {
+    total: (data.bugs ?? []).length,
+    verified: (data.bugs ?? []).filter(
+      (bug) => bug.releaseCheck?.status === "verified",
+    ).length,
+    unlinked: (data.bugs ?? []).filter(
+      (bug) => bug.releaseCheck?.status === "unlinked",
+    ).length,
+    pending: (data.bugs ?? []).filter(
+      (bug) =>
+        bug.releaseCheck?.status !== "verified" &&
+        bug.releaseCheck?.status !== "unlinked",
+    ).length,
+  };
+  const releaseSummaryCard = el(
+    "section",
+    { class: "na-card" },
+    el("h2", null, "发布核对"),
+    el(
+      "p",
+      null,
+      "已核实 " + (releaseSummary.verified ?? 0),
+      " · 未关联 " + (releaseSummary.unlinked ?? 0),
+      " · 待核实 " + (releaseSummary.pending ?? 0),
+      (data.completeness === "partial" ? "（已读取 " : "（共 ") +
+        (releaseSummary.total ?? 0) +
+        " 条）",
+    ),
+    el(
+      "p",
+      { class: "na-muted" },
+      "仅按禅道正式发布记录与修复构建逐条核对，发布验收通知保持停发。",
+    ),
+  );
   const launches = (data.launches ?? []).map((launch) =>
     el(
       "tr",
@@ -292,21 +380,30 @@ export async function renderBugsPage(container, ctx) {
       : el("p", { class: "na-muted" }, "暂无上线基线记录。"),
   );
   const body = el("tbody");
+  const pager = el("div", { class: "na-actions" });
   const toolbar = createFilterToolbar({
-    placeholder: "搜索 BUG 编号、产品、模块或反馈人",
+    placeholder: "搜索 BUG、产品、模块、反馈人、发布或构建编号",
     chips: [
       { value: "all", label: "全部" },
       { value: "missing", label: "未填写反馈人" },
       { value: "historical", label: "历史静默" },
+      { value: "verified", label: "发布已核实" },
+      { value: "pending", label: "发布待核实" },
+      { value: "unlinked", label: "发布未关联" },
     ],
-    onFilterChange: draw,
+    onFilterChange: (filters) => draw(filters),
   });
-  function draw({ query, chip }) {
+  function draw({ query, chip }, pageNo = 1) {
     const needle = escapeSearch(query);
     const matches = (data.bugs ?? []).filter((bug) => {
       if (chip === "missing" && bug.hasStructuredFeedback !== false)
         return false;
       if (chip === "historical" && !bug.preLaunchExcluded) return false;
+      if (
+        Object.hasOwn(releaseCheckStates, chip) &&
+        (bug.releaseCheck?.status ?? "pending") !== chip
+      )
+        return false;
       const tokens = bug.hasStructuredFeedback
         ? (bug.feedbackByTokens ?? [])
         : [];
@@ -316,6 +413,9 @@ export async function renderBugsPage(container, ctx) {
           bug.productName,
           bug.moduleName,
           bug.title,
+          bug.releaseCheck?.releaseName,
+          bug.releaseCheck?.releaseId,
+          bug.releaseCheck?.resolvedBuildId,
           ...tokens.flatMap((token) => [
             token.rawToken,
             token.resolvedAccount,
@@ -324,9 +424,38 @@ export async function renderBugsPage(container, ctx) {
         ].join(" "),
       ).includes(needle);
     });
+    const size = 20;
+    const pages = Math.max(1, Math.ceil(matches.length / size));
+    const showPage = (label, target) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: "btn-secondary btn-sm",
+          disabled: target < 1 || target > pages,
+          onclick: () => {
+            if (ctx.current() && target >= 1 && target <= pages)
+              draw({ query, chip }, target);
+          },
+        },
+        label,
+      );
+    pager.replaceChildren(
+      ...(pages > 1
+        ? [
+            showPage("上一页", pageNo - 1),
+            el(
+              "span",
+              { role: "status" },
+              `第 ${pageNo} / ${pages} 页，匹配 ${matches.length} 条`,
+            ),
+            showPage("下一页", pageNo + 1),
+          ]
+        : []),
+    );
     body.replaceChildren(
       ...(matches.length
-        ? matches.map((bug) =>
+        ? matches.slice((pageNo - 1) * size, pageNo * size).map((bug) =>
             el(
               "tr",
               null,
@@ -346,6 +475,7 @@ export async function renderBugsPage(container, ctx) {
                   ? el("p", null, badge("上线前永久静默", "warn"))
                   : null,
               ),
+              releaseCheckCell(bug),
               el(
                 "td",
                 { class: "na-cell-wrap" },
@@ -365,7 +495,7 @@ export async function renderBugsPage(container, ctx) {
               ),
             ),
           )
-        : [el("tr", null, el("td", { colspan: 6 }, "没有符合条件的 BUG。"))]),
+        : [el("tr", null, el("td", { colspan: 7 }, "没有符合条件的 BUG。"))]),
     );
   }
   draw(toolbar.getFilters());
@@ -404,14 +534,24 @@ export async function renderBugsPage(container, ctx) {
             ),
           )
         : null,
+      releaseSummaryCard,
       baseline,
       el(
         "section",
         { class: "na-card" },
         el("h2", null, "BUG 反馈人识别诊断"),
         toolbar.element,
+        pager,
         table(
-          ["BUG 编号", "产品", "模块", "脱敏标题", "状态", "逐位反馈人诊断"],
+          [
+            "BUG 编号",
+            "产品",
+            "模块",
+            "脱敏标题",
+            "状态",
+            "发布核对",
+            "逐位反馈人诊断",
+          ],
           body,
         ),
       ),

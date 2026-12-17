@@ -965,7 +965,10 @@ async function storyEvidence(
     [...(config.roles.PM ?? []), roles.maintainer],
   );
   const stageTasks = stageInputs(rows, config);
-  const stages = summarizeStages(stageTasks);
+  const stages = summarizeStages(
+    stageTasks,
+    candidate.category === "design" ? "design" : "feature",
+  );
   const summary = {
     ...stages,
     tasksComplete: tasksComplete && !incompleteTree,

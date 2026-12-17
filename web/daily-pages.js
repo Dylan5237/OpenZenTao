@@ -64,6 +64,21 @@ const taskStates = {
   cancel: "已取消",
   pause: "已暂停",
 };
+const lifecycleStepNames = {
+  raised: "提报",
+  handoff: "移交或接收",
+  decompose: "拆解",
+  finish: "实际完工",
+  acceptance: "验收",
+  close: "关闭",
+};
+const lifecycleStateLabels = {
+  done: ["已核实", "success"],
+  pending: ["未完成", "warn"],
+  unverified: ["待核实", "warn"],
+  not_required: ["无需", "muted"],
+  cancelled: ["已取消", "danger"],
+};
 const recordStates = {
   draft: "草稿",
   active: "激活",
@@ -2182,7 +2197,11 @@ export async function renderStories(container, ctx, initial = {}) {
 function tasks(parent, items) {
   const list = put(parent, "ul", undefined, "drawer-task-list");
   for (const task of items) {
-    const state = Object.hasOwn(taskStates, task.status) ? task.status : "wait";
+    const state = task.cancelled
+      ? "cancel"
+      : Object.hasOwn(taskStates, task.status)
+        ? task.status
+        : "wait";
     const row = put(list, "li", undefined, `drawer-task-row is-${state}`);
     const name = put(row, "div", undefined, "drawer-task-name");
     safeLink(name, `#${task.id} ${task.name}`, task.url);
@@ -2190,7 +2209,9 @@ function tasks(parent, items) {
     const meta = put(row, "div", undefined, "drawer-task-right");
     pill(
       meta,
-      taskStates[task.status] ?? task.status,
+      task.cancelled && task.status === "closed"
+        ? "取消关闭"
+        : (taskStates[task.status] ?? task.status),
       state === "done" || state === "closed"
         ? "success"
         : state === "doing"
@@ -2321,6 +2342,36 @@ function stagePipeline(parent, stages) {
   }
 }
 
+function lifecycle(parent, data) {
+  const steps = data.lifecycle;
+  if (!Array.isArray(steps) || !steps.length) return;
+  const section = put(
+    parent,
+    "section",
+    undefined,
+    "drawer-section lifecycle-section",
+  );
+  put(section, "h4", "生命周期核对");
+  const list = put(section, "ul", undefined, "lifecycle-list");
+  for (const entry of steps) {
+    const row = put(list, "li", undefined, `lifecycle-row is-${entry.state}`);
+    const head = put(row, "div", undefined, "lifecycle-row-head");
+    put(
+      head,
+      "span",
+      lifecycleStepNames[entry.step] ?? entry.step,
+      "lifecycle-step",
+    );
+    const [text, tone] = lifecycleStateLabels[entry.state] ?? [
+      entry.state,
+      "muted",
+    ];
+    pill(head, text, tone);
+    put(row, "span", entry.fact, "lifecycle-fact");
+    if (entry.reason) put(row, "span", entry.reason, "lifecycle-reason");
+  }
+}
+
 function overview(parent, ctx, data, result) {
   const { story, progress: stage, people, stages, related, risks } = data;
   const items = [
@@ -2328,9 +2379,18 @@ function overview(parent, ctx, data, result) {
       stages.flatMap(({ tasks }) => tasks.map((task) => [task.id, task])),
     ).values(),
   ];
-  const leaves = items.filter(
-    ({ isParent, status }) => !isParent && status !== "cancel",
+  const unclassified = data.unclassifiedTasks ?? [];
+  const leaves = [
+    ...new Map(
+      [...items, ...unclassified].map((task) => [task.id, task]),
+    ).values(),
+  ].filter(
+    ({ isParent, status, cancelled }) =>
+      !isParent && status !== "cancel" && !cancelled,
   );
+  const finishState = data.lifecycle?.find(
+    (entry) => entry.step === "finish",
+  )?.state;
   const done = leaves.filter(
     ({ status }) => status === "done" || status === "closed",
   ).length;
@@ -2356,7 +2416,12 @@ function overview(parent, ctx, data, result) {
     .map((entry) => stageNames[entry.stage] ?? entry.stage);
   ring(
     main,
-    complete && leaves.length && !(done === leaves.length && missing.length)
+    complete &&
+      leaves.length &&
+      !(
+        done === leaves.length &&
+        (missing.length || (finishState && finishState !== "done"))
+      )
       ? Math.round((100 * done) / leaves.length)
       : undefined,
   );
@@ -2385,7 +2450,9 @@ function overview(parent, ctx, data, result) {
     complete
       ? leaves.length
         ? `已完成 ${done} / ${leaves.length} 项任务`
-        : "尚未读到任务"
+        : items.length || unclassified.length
+          ? "没有有效叶子任务"
+          : "尚未读到任务"
       : `当前已读取 ${leaves.length} 项任务`,
   );
   if (stage?.basis) put(text, "div", stage.basis, "drawer-progress-sub");
@@ -2457,11 +2524,16 @@ function overview(parent, ctx, data, result) {
     put(cell, "span", label);
     ownerChip(put(cell, "div"), value, tone);
   }
+  lifecycle(parent, data);
   const phase = put(parent, "section", undefined, "drawer-section");
-  put(phase, "h4", `阶段进度（${leaves.length} 项任务）`);
+  put(phase, "h4", `阶段进度（${leaves.length} 项有效叶子任务）`);
   if (stages.length) stagePipeline(phase, stages);
   if (items.length) tasks(phase, items);
-  else put(phase, "p", "当前可读阶段内暂无关联任务。", "empty-inline");
+  if (unclassified.length) {
+    put(phase, "h4", "阶段待核实");
+    tasks(phase, unclassified);
+  } else if (!items.length)
+    put(phase, "p", "当前可读阶段内暂无关联任务。", "empty-inline");
   const referenceIds = (ids = []) => [
     ...new Set(
       ids

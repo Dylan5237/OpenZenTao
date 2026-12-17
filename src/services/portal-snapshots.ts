@@ -12,7 +12,13 @@ import {
 const ttlMs = 7 * 24 * 60 * 60 * 1000;
 const checkIntervalMs = 5 * 60 * 1000;
 const prefix = "portal-report-v1:";
-const aclCachePrefixes = [prefix, ...storyCachePrefixes, "resolve_context:"];
+const aclCachePrefixes = [
+  prefix,
+  ...storyCachePrefixes,
+  "resolve_context:",
+  "portal-activity-",
+];
+type ActivitySampler = (assertCurrent: () => void) => Promise<unknown>;
 const report = z.looseObject({
   ok: z.literal(true),
   completeness: z.enum(["complete", "partial"]),
@@ -85,6 +91,7 @@ function isAccessDenial(error: unknown): boolean {
 }
 
 export interface PortalSnapshotOptions {
+  readonly assertSession?: () => void;
   readonly ttlMs?: number;
   readonly bypassTools?: ReadonlySet<string>;
   readonly disableReportCache?: boolean;
@@ -95,7 +102,7 @@ export function createPortalSnapshots(
   cache: Pick<CacheRepository, "get" | "set" | "pruneExpired" | "trimPrefix"> &
     Partial<Pick<CacheRepository, "delete">>,
   clock: () => number,
-  sampleActivity: () => Promise<unknown>,
+  sampleActivity: ActivitySampler,
   options: PortalSnapshotOptions = {},
 ) {
   const effectiveTtlMs = options.ttlMs ?? ttlMs;
@@ -206,7 +213,11 @@ export function createPortalSnapshots(
           if (!stories.disabled) clearCache([prefix]);
         }
       } catch (error) {
-        if (isAccessDenial(error)) invalidateAfterDenial();
+        if (isAccessDenial(error)) {
+          options.assertSession?.();
+          assertCurrentAcl(aclStamp);
+          invalidateAfterDenial();
+        }
         throw error;
       }
       assertCurrentAcl(aclStamp);
@@ -279,30 +290,52 @@ export function createPortalSnapshots(
     role: string,
     acknowledge?: string,
     section = "workbench",
-    sampleOverride?: () => Promise<unknown>,
+    sampleOverride?: ActivitySampler,
+    assertSession?: () => void,
   ) {
-    const key = "portal-activity-v1";
-    const baselineKey = "portal-activity-base-v1:" + role + ":" + section;
-    const previous = load(key, probeRow);
-    if (!previous || clock() - previous.checkedAt >= checkIntervalMs) {
-      probe ??= (async () => {
+    const key = "portal-activity-v2";
+    const baselineKey = "portal-activity-base-v2:" + role + ":" + section;
+    const stamp = aclGeneration;
+    const verify = () => {
+      assertCurrentAcl(stamp);
+      assertSession?.();
+    };
+    verify();
+    const previous = cacheDisabled ? undefined : load(key, probeRow);
+    if (
+      !probe &&
+      (!previous || clock() - previous.checkedAt >= checkIntervalMs)
+    ) {
+      const pending = (async () => {
         const checkedAt = clock();
+        let revision: string | undefined;
         try {
-          const sampler = sampleOverride ?? sampleActivity;
-          const current = { checkedAt, revision: hash(await sampler()) };
-          save(key, current);
-          return current;
-        } catch {
-          const failure = { checkedAt };
-          save(key, failure);
-          return failure;
+          revision = hash(await (sampleOverride ?? sampleActivity)(verify));
+        } catch (error) {
+          if (isAccessDenial(error)) {
+            // 同账号重登会复用数据库，但有独立会话。旧拒绝也不能清除新基线。
+            verify();
+            if (
+              error instanceof BztError &&
+              error.details?.reasonCode !== "read_snapshot_changed"
+            )
+              invalidateAfterDenial();
+            throw error;
+          }
+          // 网络故障只记录本轮不可用，不重复使用上一轮摘要。
         }
+        verify();
+        const current = { checkedAt, revision };
+        save(key, current);
+        return current;
       })().finally(() => {
-        probe = undefined;
+        if (probe === pending) probe = undefined;
       });
+      probe = pending;
     }
     const activity = (await probe) ?? previous;
-    let baseline = load(baselineKey, z.string());
+    verify();
+    let baseline = cacheDisabled ? undefined : load(baselineKey, z.string());
     const revision = activity?.revision;
     if (revision && (!baseline || acknowledge === revision)) {
       baseline = revision;
@@ -340,6 +373,7 @@ export function createPortalSnapshots(
 
   function invalidate() {
     aclGeneration++;
+    probe = undefined;
     stories.generation++;
     clearCache(aclCachePrefixes, stories);
   }
