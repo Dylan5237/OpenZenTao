@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { schemas, type Change, type Input } from "../core/catalog.js";
-import { nativeReason, digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
+import { digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
 import { ContextView, validateEvent, type EventRow, type ObjectKind } from "./event-view.js";
 import { Discovery, initDiscovery, type Candidate, type Destination } from "./discovery.js";
 import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
@@ -591,7 +591,7 @@ export class Wecom implements Channel {
           item.previousDeadline=event.from;
           if(event.from && event.from!==state.deadline)item.direction=state.deadline<event.from?"earlier":"later";
           if(state.reason!==undefined)item.reason=state.reason;
-          else if(event.reason===recipient.reason)item.reason=nativeReason(event);
+          else if(event.reason?.trim() && event.reason===recipient.reason)item.reason=event.reason;
         }
       }
       items.push(item);

@@ -88,6 +88,20 @@ test("纯企微身份只接收无深链文本，别名授权到期或冲突时�
   a.feedback.verifiedAliases.pop();w.advance(2000);
   assert.equal((await tick()).sent,0);
 });
+test("旧本人改期回执未保存签名原因时，不把缺失备注解释成未填写",async t=>{
+  const {w,task,tick,list}=world(t,["task_rescheduled"]);
+  await w.reschedule(201,"2030-03-12");
+  await tick();
+  const db=w.store.db;
+  db.exec("UPDATE wecom_messages SET event_state=json_remove(event_state,'$.reason') WHERE event_kind='task_rescheduled'");
+  for(const reason of [null,"","  ","核实原因"]){
+    task.deadlineEvents.at(-1).reason=reason;
+    const [item]=await list("alice");
+    assert.equal(item.actionId,task.deadlineEvents.at(-1).actionId);
+    if(reason?.trim())assert.equal(item.reason,reason);
+    else assert.equal(Object.hasOwn(item,"reason"),false);
+  }
+});
 test("首次采集前已签名改期仍需通知，本人同时命中管理范围不重复",async t=>{
   const {w,a,tick,sent,list}=world(t,["task_rescheduled","manager_rescheduled"]);
   a.manages=[{kind:"product",productId:1}];
