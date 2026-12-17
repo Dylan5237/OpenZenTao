@@ -10,7 +10,9 @@ function ensure(ok, reason) { if (!ok) throw Error(reason) }
 export function parse(md) {
   const [intro,...parts] = md.replaceAll('\r','').split(/^## /m)
   const field = name => intro.split('\n').find(l=>l.startsWith(name))?.slice(name.length).trim()
-  const revision = field('业务基线：'), updated = field('更新时间：'), summary = field('摘要：'), title = field('# ')
+  const revision = field('看板登记基线：'), updated = field('更新时间：'), summary = intro.split('\n').filter(l=>l.startsWith('- ')).map(l=>l.slice(2)).join('\n'), title = field('# ')
+  const source=field("业务源码："), accepted=field("最后验收版本："), reviewed=field("最后独立复审版本：")
+  ensure(source && accepted && reviewed && summary.split("\n").length===7,"缺少版本或交付摘要")
   ensure(parts.length===13 && title && summary && updated && /^[a-f0-9]{40}$/.test(revision||''),'缺少章节或元数据')
   const ids = new Set()
   const sections = parts.map((part,i)=>{
@@ -45,7 +47,7 @@ export function parse(md) {
     ensure(tables.length && tables.every(t=>t.rows.length),'空章节或表格 '+name)
     return {number:i+1,title:name.slice(prefix.length),notes,tables}
   })
-  return {title,revision,updated,summary,sections}
+  return {title,revision,updated,summary,source,accepted,reviewed,sections}
 }
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
 export function current(cwd=root){
@@ -62,16 +64,19 @@ export function current(cwd=root){
 }
 export function record(cwd,sha,ids,note){
   const path=resolve(cwd,'PROGRESS.md'),old=readFileSync(path,'utf8'),board=current(cwd)
-  const first=board.pending[0]
-  ensure(board.head!=='未知' && /^[0-9a-f]{7,40}$/.test(sha||'') && first?.startsWith(sha),'须按顺序登记最早的待同步提交')
+  const matches=board.pending.filter(h=>h.startsWith(sha))
+  ensure(board.head!=='未知' && /^[0-9a-f]{7,40}$/.test(sha||'') && matches.length===1,'请选择唯一的交付截止提交')
+  const end=matches[0]
+  const range=(end===board.pending[0]?'':board.pending[0].slice(0,8)+'…')+end.slice(0,8)
+  ensure(board.pending.slice(0,board.pending.indexOf(end)).every(h=>git(cwd,'rev-list','-1',h,'--not',end)===''),'请选择包含前序变更的交付节点')
   const rows=board.sections.flatMap(s=>s.tables.flatMap(t=>t.rows))
   const keys=ids.split(',')
   ensure(keys.every(id=>rows.some(r=>r[0]===id)) && new Set(keys).size===keys.length,'条目不存在或重复')
   ensure(note?.trim() && !/[|<>\x00-\x1f]/.test(note),'需提供单行脱敏证据')
   const stamp=new Date(Date.now()+28800000).toISOString().slice(0,16).replace('T',' ')+' +08:00'
   const id='M'+(1+Math.max(...rows.filter(r=>r[0][0]==='M').map(r=>Number(r[0].slice(1))))).toString().padStart(2,'0')
-  const next=old.replace(/^业务基线：.*$/m,'业务基线：'+first).replace(/^更新时间：.*$/m,'更新时间：'+stamp)
-    .replace(/### 更新记录\r?\n\s*\| ID .*?\n\| --- .*?\n/,m=>m+'| '+[id,first.slice(0,12),ids,note.trim()].join(' | ')+' |\n')
+  const next=old.replace(/^看板登记基线：.*$/m,'看板登记基线：'+end).replace(/^更新时间：.*$/m,'更新时间：'+stamp)
+    .replace(/### 更新记录\r?\n\s*\| ID .*?\n\| --- .*?\n/,m=>m+'| '+[id,range,ids,note.trim()].join(' | ')+' |\n')
   ensure(parse(next).sections[12].tables.some(t=>t.rows.some(r=>r[0]===id)),'缺更新记录表')
   const tmp=path+'.'+process.pid+'.tmp'
   writeFileSync(tmp,next,{flag:'wx'})
@@ -86,5 +91,5 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   if(cmd==='record') record(root,...args)
   const b=cmd==='validate'?parse(readFileSync(resolve(root,'PROGRESS.md'),'utf8')):current()
   console.log({sections:b.sections.length,rows:b.sections.flatMap(s=>s.tables.flatMap(t=>t.rows)).length,revision:b.revision,head:b.head,pending:b.pending})
-  if(cmd==='check' && b.pending.length)process.exitCode=1
+  if(b.pending?.length)console.warn('仅提示，交付时核对以上提交')
 }

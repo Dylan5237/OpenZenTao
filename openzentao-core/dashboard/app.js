@@ -539,6 +539,7 @@
       summary: String(payload.summary == null ? '' : payload.summary).trim(),
       updated: String(payload.updated == null ? '' : payload.updated).trim(),
       revision: String(payload.revision == null ? '' : payload.revision).trim(),
+      source: payload.source, accepted: payload.accepted, reviewed: payload.reviewed,
       head: String(payload.head == null ? '' : payload.head).trim(),
       pending: pending,
       sections: normalizedSections
@@ -853,31 +854,30 @@
 
     document.title = board.title;
     dom.boardTitle.textContent = board.title;
-    dom.boardSubtitle.textContent =
-      '覆盖提交 ' +
-      (board.revision || '-') +
-      ' · 本地 HEAD ' +
-      (board.head || '-') +
-      ' · 更新于 ' +
-      (board.updated || '-');
+    dom.boardSubtitle.textContent = '本地检出 ' + board.head.slice(0, 8) + ' · 更新于 ' + board.updated;
 
     renderSummaryParagraphs(dom.boardSummary, board.summary);
 
-    dom.metaRevision.textContent = board.revision || '-';
-    dom.metaHead.textContent = board.head || '-';
+    dom.metaRevision.textContent = board.revision.slice(0, 8) || '-';
+    dom.metaHead.textContent = board.source || '-';
+    document.getElementById('meta-accepted').textContent = board.accepted || '-';
+    document.getElementById('meta-reviewed').textContent = board.reviewed || '-';
     dom.metaUpdated.textContent = board.updated || '-';
 
     clearNode(dom.metaPendingList);
-    if (board.pending.length === 0) {
+    if (board.head === '未知') {
+      dom.pendingStatePill.textContent = '无法核实';
+      dom.metaPendingSummary.textContent = '本地 Git 历史不可用';
+    } else if (board.pending.length === 0) {
       dom.pendingStatePill.className = 'pending-pill is-synced';
-      dom.pendingStatePill.textContent = '本地业务提交已登记';
-      dom.metaPendingSummary.textContent = '0 个未同步提交';
+      dom.pendingStatePill.textContent = '无新增提示';
+      dom.metaPendingSummary.textContent = '登记后未检测到业务变更';
     } else {
       dom.pendingStatePill.className = 'pending-pill is-pending';
       dom.pendingStatePill.textContent =
-        board.pending.length + ' 个提交待同步';
+        board.pending.length + ' 个提交供核对';
       dom.metaPendingSummary.textContent =
-        '以下 ' + board.pending.length + ' 个本地提交尚未覆盖到看板修订：';
+        '以下 ' + board.pending.length + ' 个提交可在下次交付时合并登记';
       for (var p = 0; p < board.pending.length; p++) {
         dom.metaPendingList.appendChild(
           el('code', 'pending-sha-chip', board.pending[p])

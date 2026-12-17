@@ -95,7 +95,7 @@
           <section class="hero-grid" aria-label="顶部结论与版本信息">
             <article class="card conclusion-card">
               <div class="card-header">
-                <h2 class="card-title">核心结论</h2>
+                <h2 class="card-title">项目现场</h2>
               </div>
               <div id="board-summary" class="conclusion-body"></div>
             </article>
@@ -107,19 +107,25 @@
               </div>
               <dl class="version-meta-list">
                 <div class="version-meta-row">
-                  <dt>看板覆盖提交 (revision)</dt>
+                  <dt>看板登记基线</dt>
                   <dd><code id="meta-revision" class="sha-code">-</code></dd>
                 </div>
                 <div class="version-meta-row">
-                  <dt>本地当前提交 (head)</dt>
+                  <dt>业务源码</dt>
                   <dd><code id="meta-head" class="sha-code">-</code></dd>
                 </div>
                 <div class="version-meta-row">
-                  <dt>更新时间 (updated)</dt>
+                  <dt>最后验收版本</dt><dd id="meta-accepted" class="meta-text"></dd>
+                </div>
+                <div class="version-meta-row">
+                  <dt>最后独立复审版本</dt><dd id="meta-reviewed" class="meta-text"></dd>
+                </div>
+                <div class="version-meta-row">
+                  <dt>更新时间</dt>
                   <dd id="meta-updated" class="meta-text">-</dd>
                 </div>
                 <div class="version-meta-row version-meta-row--pending">
-                  <dt>未同步提交 (pending)</dt>
+                  <dt>本分支提示</dt>
                   <dd class="pending-meta-dd">
                     <span id="meta-pending-summary" class="meta-text">-</span>
                     <div id="meta-pending-list" class="pending-sha-list"></div>
