@@ -5,6 +5,8 @@ description: 通过 OpenZenTao Core 1.0 共用契约（公开 HTTP API、CLI 或
 
 # OpenZenTao Core 1.0 开发者接入规范
 
+员工接入包提供只读版 `tools.json`、`openapi.json`、`examples.json`，并保留查询脚本和通用 HTTP 客户端。首次接入按包根目录 `ACCESS.md` 准备个人地址文件和进程授权。日常问答使用 `openzentao-daily`。本文的写入与确认章节描述有相应权限的完整服务接入，独立确认端由管理员另行提供。
+
 ## 1. 架构边界与客户端原则
 
 - **HTTP / CLI / MCP 共用同一契约**：三种入口共享同一工具名、输入 Schema、Envelope、错误码、`pageStamp` 分页与独立确认规则，均由主控 `catalog.ts`、`openapi.json` 和 `tools.json` 同步生成。
@@ -20,7 +22,7 @@ description: 通过 OpenZenTao Core 1.0 共用契约（公开 HTTP API、CLI 或
 不要在消费端硬编码工具全集，始终在启动或会话初始化时发现：
 
 - **HTTP**：请求 `GET $OZT_URL/v1/openapi.json`，读取 `paths["/v1/{name}"].post`、`requestBody`、`x-ozt-access`（`read` / `preview` / `confirm`），并可结合 `capabilities` 工具和 `tools.json` 核对当前可用能力与 `unsupported` 清单。
-- **MCP (`2025-11-25`)**：调用 `tools/list`，工具清单与 OpenAPI 同步生成且不包含传输凭据参数。
+- **MCP (`2025-11-25`)**：调用 `tools/list`，员工包只公布在线 OpenAPI 与本地只读目录的交集。MCP 工具参数仅用于业务输入。员工 CLI 和 MCP 会本地拒绝其他工具，含可能触发台账对账的 `get_operation`。全局 `capabilities` 用于读取服务状态和服务自身的能力说明。
 - **CLI**：`node dist/adapters/cli.js <name> '<JSON>'` 或通过 `-` 从标准输入读取 JSON（Windows PowerShell 推荐管道传入）。
 
 ## 3. Envelope、有效叶子进度、证据缺口与错误语义
@@ -49,11 +51,12 @@ description: 通过 OpenZenTao Core 1.0 共用契约（公开 HTTP API、CLI 或
   - 检测分页空转（若 `data.hasMore === true` 但 `data.items.length === 0` 则立即停止并标记 `completeness: "partial"` 与 `PAGINATION_STALLED`）。
 - 企微消息列表 `list_notifications` 按创建时间倒序，仅接受 `{ page, limit }`，不使用 `pageStamp`。
 
-## 5. 两步写操作、正式提需查重与改期备注分离
+## 5. 完整服务的两步写操作、正式提需查重与改期备注
 
+- 本节适用于有相应授权的独立接入端。员工日常工具发现和调用范围以本包只读目录为准。
 - 变更必须经过：`get_detail` 核实目标 -> `preview_operation({ idempotencyKey, changes })` -> **本人通过独立确认端核对并在确认端提交** -> `confirm_operation({ opId, previewAck: true, proof })` -> `get_operation({ opId })` -> `get_detail` 回读核实。
 - **正式提需服务端查重 `warnings` 与签名绑定**：提交 `story.create` 预览时，服务端自动执行同产品查重并在 `data.targets[].warnings` 返回重复提示；`data.digest` 绑定 `[binding, changes, targets]`（含 `warnings`），独立确认端签名即一并确认查重提示。
-- **独立确认与凭据隔离（现有 `scripts/approve.mjs`）**：普通工作台、MCP 和 Skill 只能使用本人业务令牌并只交付 `opId`，**绝不索取私钥**。首次接入时，本人在独立交互终端（TTY）设置 `OZT_URL` 与 `OZT_TOKEN` 后运行：
+- **独立确认与凭据隔离（由 Core 运行包提供的 `scripts/approve.mjs`）**：授权预览端只使用本人业务令牌并交付 `opId`。本人在独立交互终端（TTY）设置 `OZT_URL` 与 `OZT_TOKEN` 后运行：
   `node scripts/approve.mjs --key <本人确认文件> --op <预览编号>`
   核对对象、全部变更与 `targets[].warnings` 后手工输入 `opId` 最后 8 位提交签名。
 - **`task.reschedule` 必填 `reason` 与 `commentStatus` 独立状态**：

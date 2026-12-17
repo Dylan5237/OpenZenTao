@@ -9,6 +9,7 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const CORE_NAME = "openzentao-core";
 const ACCESS_NAME = "openzentao-access";
 const EXPECTED_VERSION = "1.0.0";
+const EMPLOYEE_AUDIENCE = "employee";
 const EPOCH = 0;
 const CHUNK = 512;
 const REQUIRED_DIST = [
@@ -20,6 +21,36 @@ const REQUIRED_DIST = [
   "dist/adapters/mcp.js",
   "dist/adapters/client.js",
   "dist/adapters/spec.js",
+];
+const SHARED_ACCESS_FILES = [
+  "package.json",
+  "CAPABILITIES.md",
+  "notification-templates.json",
+  "unsupported.json",
+  "dist/core/transport.js",
+  "dist/adapters/catalog.js",
+  "dist/adapters/client.js",
+  "dist/adapters/spec.js",
+  "developer/AI_QUICKSTART.md",
+  "developer/skills/openzentao-developer/SKILL.md",
+  "developer/skills/my-open-stories/SKILL.md",
+  "developer/skills/my-open-stories/query-my-open-stories.mjs",
+];
+const EMPLOYEE_PROJECT_FILES = {
+  "ACCESS.md": "developer/access/ACCESS.md",
+  "NOTIFICATIONS.md": "developer/access/NOTIFICATIONS.md",
+  "developer/access/employee-client.mjs": "developer/access/employee-client.mjs",
+  "developer/skills/openzentao-daily/SKILL.md": "developer/skills/openzentao-daily/SKILL.md",
+};
+const EMPLOYEE_ADAPTERS = ["dist/adapters/cli.js", "dist/adapters/mcp.js"];
+const EMPLOYEE_FILES = [
+  ...SHARED_ACCESS_FILES,
+  ...Object.keys(EMPLOYEE_PROJECT_FILES),
+  ...EMPLOYEE_ADAPTERS,
+  "dist/core/catalog.js",
+  "openapi.json",
+  "tools.json",
+  "examples.json",
 ];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -157,6 +188,11 @@ function collectCore(root) {
   add("docs/contract.md");
   add("README.md");
   add("docs/OPERATIONS.md");
+  add("docs/ROLLBACK.md");
+  add("ops/zentao/package.py");
+  add("ops/zentao/switch.sh");
+  add("ops/production/index.html");
+  add("ops/production/access.js");
   add("docs/CAPABILITIES.md");
   add("docs/NOTIFICATIONS.md");
   add("docs/rules.md");
@@ -199,6 +235,24 @@ function collectCore(root) {
   return { version, top, entries };
 }
 
+function accessFile(root, rel) {
+  const file = join(root, rel);
+  if (!existsSync(file) || !lstatSync(file).isFile() ||
+      posix(relative(realpathSync(root), realpathSync(file))) !== rel) {
+    throw new Error("接入包白名单文件缺失或越界: " + rel);
+  }
+  const bytes = projectText(readFileSync(file));
+  if (!bytes.length) throw new Error("接入包白名单文件为空: " + rel);
+  return bytes;
+}
+
+function assertEmployeeFiles(top, entries) {
+  for (const rel of EMPLOYEE_FILES) {
+    if (!entries.has(`${top}/${rel}`)) throw new Error("员工接入包缺少文件: " + rel);
+  }
+  if (entries.size !== EMPLOYEE_FILES.length) throw new Error("员工接入包含白名单外文件");
+}
+
 async function collectAccess(root, out) {
   const staging = join(out, ".staging");
   const accessDir = join(staging, `${ACCESS_NAME}-${EXPECTED_VERSION}`);
@@ -212,31 +266,36 @@ async function collectAccess(root, out) {
   }
   const top = `${ACCESS_NAME}-${pkg.version}`;
   const entries = new Map();
-  for (const file of walk(accessDir, accessDir)) {
-    if (isTemp(file.rel.split("/").pop())) continue;
-    assertInside(file.rel);
-    entries.set(`${top}/${file.rel}`, projectText(readFileSync(file.full)));
+  for (const rel of SHARED_ACCESS_FILES) {
+    entries.set(`${top}/${rel}`, accessFile(accessDir, rel));
   }
-  for (const required of [
-    "package.json",
-    "ACCESS.md",
-    "CAPABILITIES.md",
-    "openapi.json",
-    "tools.json",
-    "notification-templates.json",
-    "examples.json",
-    "unsupported.json",
-    "scripts/approve.mjs",
-    "dist/core/signature.js",
-    "dist/adapters/cli.js",
-    "dist/adapters/mcp.js",
-    "developer/AI_QUICKSTART.md",
-    "developer/skills/openzentao-developer/SKILL.md",
-  ]) {
-    if (!entries.has(`${top}/${required}`)) throw new Error("接入包缺少机器契约或开发资料: " + required);
+  for (const [rel, source] of Object.entries(EMPLOYEE_PROJECT_FILES)) {
+    entries.set(`${top}/${rel}`, accessFile(root, source));
   }
+
+  // 保留通用 HTTP 客户端供开发者和恢复演练使用，CLI 与 MCP 共用员工查询限制。
+  const sharedClientImport = 'from "./client.js";';
+  for (const rel of EMPLOYEE_ADAPTERS) {
+    const source = accessFile(accessDir, rel).toString("utf8");
+    if (source.split(sharedClientImport).length !== 2) throw new Error("无法限制员工接入入口: " + rel);
+    const guarded = source.replace(sharedClientImport, 'from "../../developer/access/employee-client.mjs";');
+    entries.set(`${top}/${rel}`, Buffer.from(guarded));
+  }
+
+  const { tools } = await import(pathToFileURL(join(root, "dist/core/catalog.js")).href);
+  const { openapi, toolsToMcpTools } = await import(pathToFileURL(join(root, "dist/adapters/spec.js")).href);
+  const mcpTools = toolsToMcpTools(tools).filter((tool) => tool.annotations.readOnlyHint === true);
+  const names = new Set(mcpTools.map((tool) => tool.name));
+  const readTools = tools.filter((tool) => names.has(tool.name));
+  const examples = Object.fromEntries(Object.entries(readJson(join(accessDir, "examples.json")))
+    .filter(([name]) => names.has(name)));
+  for (const [name, value] of Object.entries({ "openapi.json": openapi(readTools), "tools.json": mcpTools, "examples.json": examples })) {
+    entries.set(`${top}/${name}`, Buffer.from(JSON.stringify(value, null, 2) + "\n"));
+  }
+  entries.set(`${top}/dist/core/catalog.js`, Buffer.from("export const tools = " + JSON.stringify(readTools) + ";\n"));
+  assertEmployeeFiles(top, entries);
   removeCreatedDir(staging,out);
-  return { version: pkg.version, top, entries };
+  return { version: pkg.version, top, entries, audience: EMPLOYEE_AUDIENCE };
 }
 
 function scanSafe(archiveName, entries) {
@@ -406,7 +465,7 @@ function manifestFor(name, top, bytes, entries) {
   };
 }
 
-export function verifyCandidate(target) {
+export function verifyCandidate(target, { requireEmployeeAccess = false } = {}) {
   const out = resolve(target);
   if (!existsSync(out)) throw new Error("候选目录不存在");
   const manifest = readJson(join(out, "manifest.json"));
@@ -439,6 +498,15 @@ export function verifyCandidate(target) {
     }
     if (sums.get(archive.name) !== archive.sha256) throw new Error("SHA256SUMS 与清单不一致: " + archive.name);
     if (entries.size !== archive.files.length) throw new Error("归档文件数与清单不一致: " + archive.name);
+    if (archive.topLevelDir === `${ACCESS_NAME}-${EXPECTED_VERSION}`) {
+      if (requireEmployeeAccess && archive.audience !== EMPLOYEE_AUDIENCE) {
+        throw new Error("接入包缺少员工分发标记");
+      }
+      if (archive.audience === EMPLOYEE_AUDIENCE) {
+        assertEmployeeFiles(archive.topLevelDir, entries);
+        scanSafe(archive.name, new Map([...entries].map(([path, entry]) => [path, entry.data])));
+      }
+    }
     for (const item of archive.files) {
       if (!item.path.startsWith(archive.topLevelDir + "/")) throw new Error("清单文件越出归档顶层目录");
       const entry = entries.get(item.path);
@@ -475,14 +543,15 @@ export async function buildCandidate(target, options = {}) {
     scanSafe(`${ACCESS_NAME}-${access.version}.tar.gz`, access.entries);
 
     const built = [core, access]
-      .map((pkg) => {
-        const bytes = gzipDeterministic(createTar(pkg.entries));
-        const name = `${pkg.top}.tar.gz`;
-        return { name, bytes, entries: pkg.entries };
+      .map(({ top, entries, audience }) => {
+        const bytes = gzipDeterministic(createTar(entries));
+        const name = `${top}.tar.gz`;
+        return { name, bytes, top, entries, audience };
       })
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, bytes, entries }) => {
-        const manifest = manifestFor(name, entries === core.entries ? core.top : access.top, bytes, entries);
+      .map(({ name, bytes, top, entries, audience }) => {
+        const manifest = manifestFor(name, top, bytes, entries);
+        if (audience) manifest.audience = audience;
         writeFileSync(join(out, name), bytes);
         return manifest;
       });
@@ -500,7 +569,7 @@ export async function buildCandidate(target, options = {}) {
         ? sha256(readFileSync(join(out,entry)))+"  "+entry : `${entry.sha256}  ${entry.name}`).join("\n") + "\n",
       "utf8",
     );
-    verifyCandidate(out);
+    verifyCandidate(out, { requireEmployeeAccess: true });
     return manifest;
   } catch (error) {
     removeCreatedDir(out,dirname(out));

@@ -2,7 +2,22 @@
 
 ## 使用范围
 
-本候选只接受合成数据或专属回环开源版禅道 22.6。全部服务仅监听 127.0.0.1。默认关闭企微，`--simulate` 启用本地替身。独立自建应用驱动需要单独配置与授权，本轮禁止接入真实渠道。没有生产切换、附带的真实凭据或共享管理员入口。保留现行应用、工作台、个人 CLI/MCP 和既有发送策略。
+区分三种运行模式。synthetic 使用合成数据，zentao-22.6 只连隔离回环。production 只接受独立 HTTPS 上游和本人短期会话，拒绝实验账号文件、签名写入和通知。三种模式使用不同的私有状态目录。以下示例域名均须替换，真实参数只保存在运维环境。
+
+## 正式只读接入
+
+1. 核对开源 22.6、PHP 8.1、原生权限基线、容器及挂载，停在任何不一致处。在宿主机受限目录留存容器与镜像标识、已有 custom 完整备份及摘要。后端包根目录使用 Python 3.10+，在 Bash 下运行 `python3 ops/zentao/package.py > ozt.sh`。记录 SHA-256。对指定容器依次运行 `docker exec -i "$CID" bash -s -- check < ozt.sh`、同命令的 install 和 verify。撤下时先停独立 Core 服务，校验同一个包和扩展，再用 rollback。只操作本包固定路径。扩展不在持久卷时容器重建后先检查并恢复。核对旧接口、原生工作台和服务连续性。
+2. 原生代理只向指定 Core 主机开放 HTTPS。仅转发原生 POST /api.php/v1/tokens 和 GET /api.php/v2/my/oztcore 的 check、snapshot。校验主机和证书，限制请求体，关闭正文、凭据日志和代理重试。外侧 HTTPS 代理只向 Core 的回环监听转发 /v1/、/session/ 和 /healthz。根页使用 ops/production/index.html 和 access.js。登录限速、禁止缓存、禁止嵌入和跨站读写。不得暴露私有状态和目录索引。
+3. 新建独立受限状态目录，写入 server.json。accounts 显式列出允许接入的原生账号，或在批准开放员工自助只读时使用字符串 native-employees。revoked 优先拒绝。可选 productIds 对原生可见产品再次取交集，空数组不授权。reads 为查询对象上限。
+
+```json
+{"mode":"production","nativeUrl":"https://native.example.invalid","port":7819,"channel":"disabled","users":[],"access":{"origin":"https://core.example.invalid","accounts":[],"revoked":[],"readOnly":true,"ttlSeconds":28800,"reads":["product","execution","member","story","task","plan","bug","release","build"]}}
+```
+
+4. 使用独立服务账号和固定版本目录运行 `node dist/main.js serve --state "$STATE"`。状态目录只允许服务账号读写，旧服务、原生库和 TLS 私钥均不由 Core 管理。核对健康、匿名拒绝、本人登录和 whoami。POST /session/login 只接受 account 与 password，返回本人短期 token 和 expiresAt。POST /session/logout 使用 Bearer 与空 JSON 对象，仅终止当前 Core 会话。两个入口均不注册为 AI 工具。密码不落盘，原生令牌只驻内存。修改授权文件须原子替换，策略变化会使现有会话在下一次校验时失效。重启也清空会话。紧急撤权将账号加入 revoked 并保留，核对旧会话拒绝后才能解除。
+5. 更新时先验证新包、来源与摘要，停止本服务并保存最新完整状态，在独立目录切换版本。参见 [回退操作](ROLLBACK.md)。不升级、不停止旧 Better ZenTao。首次独立上线回退可只停新入口及新服务，继续使用旧服务。
+
+## 合成环境和隔离环境
 
 ## 安装顺序
 

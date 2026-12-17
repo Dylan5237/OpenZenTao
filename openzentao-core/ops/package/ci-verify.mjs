@@ -35,8 +35,8 @@ export async function verifyDeterministicBuild(base) {
   mkdirSync(root, { recursive: true });
   await buildCandidate(first);
   await buildCandidate(second);
-  verifyCandidate(first);
-  verifyCandidate(second);
+  verifyCandidate(first, { requireEmployeeAccess: true });
+  verifyCandidate(second, { requireEmployeeAccess: true });
   const files = compareDirectories(first, second);
   const names = files.map((file) => file.name);
   if (names.join("\0") !== EXPECTED.join("\0")) {

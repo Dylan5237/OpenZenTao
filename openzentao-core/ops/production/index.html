@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenZenTao · 我的工作</title>
+<style>
+:root{font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#163237;background:#f4f7f6}
+[hidden]{display:none!important}body{margin:0}main{max-width:850px;margin:auto;padding:40px 5%}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+header{font-weight:750;letter-spacing:-.5px;font-size:24px}header span,small{font-size:14px;color:#526962;font-weight:400}
+h1{margin:0;font-size:28px}h2{font-size:18px}section{border:1px solid #dbe6e1;background:white;border-radius:16px;margin:28px 0;padding:30px}
+input,button{display:block;font:inherit;padding:10px 14px;border-radius:8px;border:1px solid #afc6c0;background:white;color:inherit}
+input{width:100%;box-sizing:border-box;margin-top:6px}label{flex:1;min-width:160px;font-size:14px}
+button{cursor:pointer;color:white;background:#08634f;border:1px solid #08634f}button:disabled{opacity:.55;cursor:wait}
+form{align-items:end!important}p{color:#48635c}li{border-top:1px solid #e0eae5;padding:14px 0;overflow-wrap:anywhere}ul{list-style:none;padding:0}
+#status{font-size:14px;color:#80551b}strong{font-weight:600}code{color:#075744}a{color:#075744}
+</style>
+<main>
+<header>OpenZenTao <span>1.0　/　个人只读接入</span></header>
+<section>
+<div class="row"><h1 id="title">查看我的工作</h1><button id="logout" hidden>退出</button></div>
+<p id="explain">用本人禅道账号登录，查看指派给我的未关闭需求、任务和 Bug。</p>
+<form class="row" id="login" method="post" action="/session/login">
+<label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
+<label>密码<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+<button id="enter">登录并查询</button>
+</form>
+<p id="status" role="status"></p>
+<ul id="items"></ul>
+<button hidden id="next">下一页</button>
+</section>
+<h2>把禅道接入本地 AI</h2>
+<p>在公司 AI 应用广场搜索 <strong>OpenZenTao</strong>，选择 Agent 入口。让本地 AI 按广场说明安装后，在自己的终端完成登录。密码只填在本人登录界面。</p>
+<p>试着问它「按产品列出我提出但还没关闭的需求，标明负责人和当前阶段。」</p>
+<small>网页会话仅保存在本页内存中。离开前请退出。这里只展示你在原生禅道和 Core 均有权查看的数据。</small>
+</main>
+<script type="module" src="/access.js"></script>
+</html>

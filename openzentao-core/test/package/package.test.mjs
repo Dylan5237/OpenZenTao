@@ -4,8 +4,10 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildCandidate, verifyCandidate } from "../../ops/package/build.mjs";
+import { openapi } from "../../dist/adapters/spec.js";
+import { tools } from "../../dist/core/catalog.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const lab = join(root, ".local", "package-lab");
@@ -74,6 +76,7 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
     "node_modules/zod/LICENSE",
     "node_modules/zod/index.js",
     "scripts/approve.mjs",
+    "dist/core/signature.js",
     "docs/ACCESS.md",
     "docs/contract.md",
     "ops/zentao/custom/oztcore/access.php",
@@ -88,23 +91,29 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
   }
 
   const access = manifest.archives.find((a) => a.name.startsWith("openzentao-access-"));
-  const accessPaths = new Set(access.files.map((f) => f.path));
+  assert.equal(access.audience, "employee");
+  const accessPaths = new Set(access.files.map((f) => f.path.slice(access.topLevelDir.length + 1)));
   for (const rel of [
     "package.json",
     "ACCESS.md",
     "openapi.json",
     "tools.json",
     "notification-templates.json",
-    "scripts/approve.mjs",
-    "dist/core/signature.js",
     "examples.json",
     "dist/adapters/cli.js",
+    "dist/adapters/mcp.js",
+    "developer/access/employee-client.mjs",
     "developer/AI_QUICKSTART.md",
+    "developer/skills/openzentao-daily/SKILL.md",
     "developer/skills/openzentao-developer/SKILL.md",
+    "developer/skills/my-open-stories/query-my-open-stories.mjs",
   ]) {
-    assert.ok(accessPaths.has(`openzentao-access-1.0.0/${rel}`), rel);
+    assert.ok(accessPaths.has(rel), rel);
   }
-  verifyCandidate(out1);
+  for (const rel of accessPaths) {
+    assert.doesNotMatch(rel, /^(?:dist\/(?:main\.js|services\/|core\/signature\.js)|scripts\/|ops\/|node_modules\/|developer\/workbench\/)|\.(?:env|pem|key)$/);
+  }
+  verifyCandidate(out1, { requireEmployeeAccess: true });
 
   // 外部归档与归档内条目任一被篡改都应拒绝。
   const tampered = join(work, "tampered");
@@ -126,6 +135,66 @@ test("候选包可复现、清单与外部摘要完整、归档白名单正确",
   writeFileSync(join(empty,"manifest.json"),JSON.stringify({...manifest,archives:[]}));
   writeFileSync(join(empty,"SHA256SUMS"),"");
   assert.throws(()=>verifyCandidate(empty));
+});
+
+test("解包后 CLI 和 MCP 只调用员工查询，并与发包契约对齐", async (t) => {
+  const work = tempRoot(t, "employee-");
+  const candidate = join(work, "candidate");
+  const { archives } = await buildCandidate(candidate);
+  const access = archives.find((archive) => archive.audience === "employee");
+  const extracted = spawnSync("tar", ["-xzf", join(candidate, access.name), "-C", work], {
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.ifError(extracted.error);
+  assert.equal(extracted.status, 0, extracted.stderr);
+
+  const dir = join(work, access.topLevelDir);
+  assert.equal(existsSync(join(dir, "node_modules")), false);
+  const read = (file) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+  const { runCli } = await import(pathToFileURL(join(dir, "dist/adapters/cli.js")).href);
+  const { createMcpServer } = await import(pathToFileURL(join(dir, "dist/adapters/mcp.js")).href);
+  const catalog = read("tools.json");
+  const names = catalog.map((tool) => tool.name);
+  assert.ok(catalog.every((tool) => tool.annotations.readOnlyHint));
+  assert.deepEqual(Object.entries(read("openapi.json").paths).flatMap(([path, route]) => route.post ? [path.slice(4)] : []), names);
+  assert.ok(Object.keys(read("examples.json")).every((name) => names.includes(name)));
+  assert.ok(["my_work", "query_stories", "query_tasks", "query_plans", "query_bugs", "query_builds", "query_releases"]
+    .every((name) => names.includes(name)));
+
+  const url = "https://openzentao.example.invalid";
+  const token = "synthetic-employee-token";
+  const upstream = openapi(tools);
+  upstream.paths["/v1/local_unknown"] = upstream.paths["/v1/whoami"];
+  const requests = [];
+  const data = { account: "demo", expiresAt: 1900000000000, mode: "synthetic" };
+  const options = {
+    env: { OZT_URL: url, OZT_TOKEN: token },
+    fetchImpl: async (target, request) => {
+      requests.push([request.method, target]);
+      if (request.method === "GET") return Response.json(upstream);
+      assert.equal(request.headers.Authorization, `Bearer ${token}`);
+      return Response.json({ ok: true, data, opId: "fixture", gaps: [], completeness: "complete", untrusted: true });
+    },
+  };
+  let cliBody;
+  const cli = async (name) => runCli([name, "{}"], { ...options, stdout: { write: (line) => { cliBody = JSON.parse(line); } } });
+  const mcp = createMcpServer(options);
+  const rpc = (method, params) => mcp.handleMessage({ jsonrpc: "2.0", id: 1, method, params });
+  assert.deepEqual((await rpc("tools/list", {})).result.tools, catalog);
+  for (const name of ["preview_operation", "confirm_operation", "get_operation", "local_unknown"]) {
+    assert.equal(names.includes(name), false, name);
+    assert.equal(await cli(name), 1);
+    assert.equal(cliBody.error.code, "TOOL_NOT_ALLOWED");
+    const denied = (await rpc("tools/call", { name })).result;
+    assert.equal(denied.isError, true);
+    assert.equal(denied.structuredContent.error.code, "TOOL_NOT_ALLOWED");
+  }
+  assert.equal(await cli("whoami"), 0);
+  assert.deepEqual(cliBody.data, data);
+  assert.deepEqual((await rpc("tools/call", { name: "whoami" })).result.structuredContent.data, data);
+  assert.deepEqual(requests, [["GET", url + "/v1/openapi.json"], ["POST", url + "/v1/whoami"], ["POST", url + "/v1/whoami"]]);
 });
 
 test("缺依赖、损坏构建、禁止内容与已存在目标目录都会被拒绝", async (t) => {
@@ -174,6 +243,7 @@ test("缺依赖、损坏构建、禁止内容与已存在目标目录都会被�
   await assert.rejects(()=>buildCandidate(join(work,"stale"),{root:fixture}),/没有源码/);
   unlinkSync(stale);
   writeFileSync(join(fixture,"developer","local-only.md"),"not for distribution");
+  writeFileSync(join(fixture,"developer","access","access.env"),"OZT_TOKEN=synthetic-local-only");
 
   // 同一来源仍可成功，且跳过 dist 临时文件。
   writeFileSync(join(fixture, "dist", "ignore.tmp"), "temporary");
@@ -183,7 +253,7 @@ test("缺依赖、损坏构建、禁止内容与已存在目标目录都会被�
   const core = manifest.archives.find((a) => a.name.startsWith("openzentao-core-"));
   assert.ok(core.files.some((f) => f.path.endsWith("/dist/main.js")));
   assert.ok(!core.files.some((f) => /ignore\.tmp|\.hidden\.js/.test(f.path)));
-  assert.ok(manifest.archives.every(a=>!a.files.some(f=>f.path.endsWith("local-only.md"))));
+  assert.ok(manifest.archives.every(a=>!a.files.some(f=>/local-only\.md|access\.env/.test(f.path))));
   assert.doesNotThrow(() => verifyCandidate(ok));
 
   // A clean Windows export may change Markdown, PHP and embedded SQL to CRLF.
