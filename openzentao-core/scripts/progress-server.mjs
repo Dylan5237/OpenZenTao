@@ -10,8 +10,8 @@ const files=new Set([
   'developer/AI_QUICKSTART.md','developer/skills/openzentao-developer/SKILL.md','developer/workbench/README.md',
   ...['openzentao-core-1.0.0.tar.gz','openzentao-access-1.0.0.tar.gz','SHA256SUMS'].map(f=>'artifacts/notification-41/'+f)
 ])
-const pages=new Map([['/','dashboard/index.html'],['/style.css','dashboard/style.css'],['/app.js','dashboard/app.js'],['/PROGRESS.md','PROGRESS.md']])
-const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.gz':'application/gzip'}
+const pages=new Map([['/','dashboard/index.html'],['/style.css','dashboard/style.css'],['/app.js','dashboard/app.js'],['/template.md','dashboard/template.md'],['/markdown.mjs','dashboard/markdown.mjs'],['/PROGRESS.md','PROGRESS.md']])
+const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.gz':'application/gzip'}
 export function server(){
   return createServer((req,res)=>{
     res.setHeader('Cache-Control','no-store')

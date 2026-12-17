@@ -13,8 +13,8 @@ test('全部章节和状态，编号与表格完整',()=>{
   assert.ok(b.accepted && b.reviewed && b.source)
   assert.ok(b.sections[1].tables[0].rows.length>=18)
   assert.ok(b.sections[7].tables[0].rows.length>=10)
-  for(const bad of ['## 十三、','| A01 |','| 已实现 |']){
-    assert.throws(()=>parse(md.replace(bad,bad.includes('A01')?'| A02 |':'| 无效 |')))
+  for(const bad of ['## 十三、','| A01 |','| A02 |']){
+    assert.throws(()=>parse(md.replace(bad,bad.startsWith('|')?'| A03 |':'| 无效 |')))
   }
 })
 test('提交按序登记，独立 CI 纳入，纯看板更新不递归',t=>{
@@ -51,7 +51,7 @@ test('回环服务只读，页面、协议和本机已有交付物可取',async 
   await new Promise(r=>s.listen(0,'127.0.0.1',r))
   t.after(()=>s.close())
   const get=(path,opts)=>fetch('http://127.0.0.1:'+s.address().port+path,opts)
-  for(const path of ['/','/app.js','/style.css','/healthz','/PROGRESS.md'])assert.equal((await get(path)).status,200)
+  for(const path of ['/','/app.js','/style.css','/markdown.mjs','/template.md','/healthz','/PROGRESS.md'])assert.equal((await get(path)).status,200)
   const b=await (await get('/api/board')).json()
   assert.equal(b.sections.length,13)
   assert.equal((await get('/api/board',{method:'POST'})).status,405)
@@ -60,4 +60,19 @@ test('回环服务只读，页面、协议和本机已有交付物可取',async 
     if(path.startsWith('/files/artifacts/')&&!process.env.OZT_CHECK_BOARD_PACKAGES)continue
     assert.equal((await get(path)).status,200,path)
   }
+})
+
+test('项目模板与无 Git、无 ID 的自定义章节',()=>{
+  const example=parse(readFileSync(resolve(root,'dashboard/template.md'),'utf8'))
+  assert.equal(example.sections.length,2)
+  assert.equal(example.title,'星河设计展')
+  assert.equal(example.revision,undefined)
+  const chapter='## 发布准备\n|事项|状态|\n|---|---|\n|预演|已排练|\n'
+  for(const n of [1,14]){
+    const result=parse('# 项目\n'+chapter.repeat(n))
+    assert.equal(result.sections.length,n)
+    assert.equal(result.sections[0].tables[0].rows[0][1],'已排练')
+  }
+  assert.throws(()=>parse('# 项目\n'+chapter.replace('|预演|','|预演|多列|')))
+  assert.throws(()=>parse('# 项目\n'+chapter.replace('发布准备','本轮迭代｜首演').repeat(2)))
 })

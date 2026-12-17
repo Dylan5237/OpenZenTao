@@ -1,3 +1,4 @@
+import { parse } from './markdown.mjs';
 (function () {
   'use strict';
 
@@ -35,14 +36,14 @@
     { key: '明确禁止', tone: 'forbid' }
   ];
 
-  var STATUS_TONE_MAP = {};
+  var STATUS_TONE_MAP = { '已完成':'done', '已交付':'done', '进行中':'partial', '未开始':'closed', '待验收':'verify', '阻塞':'missing', '已阻塞':'missing' };
   for (var i = 0; i < CANONICAL_STATUSES.length; i++) {
     STATUS_TONE_MAP[CANONICAL_STATUSES[i].key] = CANONICAL_STATUSES[i].tone;
   }
 
   var LINK_PATTERN = /\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)/g;
   var CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
-  var GITHUB_REPO_PREFIX = 'https://github.com/Dylan5237/OpenZenTao';
+  var localProject = null;
 
   var state = {
     board: null,
@@ -208,10 +209,7 @@
       return null;
     }
 
-    if (
-      urlText === GITHUB_REPO_PREFIX ||
-      urlText.indexOf(GITHUB_REPO_PREFIX + '/') === 0
-    ) {
+    if (urlText.startsWith('https://github.com/')) {
       try {
         var parsedGh = new URL(urlText);
         if (
@@ -219,9 +217,7 @@
           parsedGh.hostname === 'github.com' &&
           parsedGh.port === '' &&
           parsedGh.username === '' &&
-          parsedGh.password === '' &&
-          (parsedGh.pathname === '/Dylan5237/OpenZenTao' ||
-            parsedGh.pathname.indexOf('/Dylan5237/OpenZenTao/') === 0)
+          parsedGh.password === ''
         ) {
           return { href: parsedGh.href, kind: 'github' };
         }
@@ -232,7 +228,7 @@
     }
 
     if (
-      urlText.indexOf('/files/') === 0 &&
+      !localProject && urlText.indexOf('/files/') === 0 &&
       urlText.indexOf('//') !== 0 &&
       urlText.indexOf('\\') === -1
     ) {
@@ -601,7 +597,7 @@
 
     var orderedStatusKeys = CANONICAL_STATUSES.map(function (item) {
       return item.key;
-    }).concat(extraStatuses);
+    }).concat(extraStatuses).filter(key => statusCounts.get(key) > 0);
 
     return {
       sectionCount: board.sections.length,
@@ -831,21 +827,22 @@
 
   function renderIteration(board) {
     var button = document.getElementById('iteration');
-    var section = board.sections.find(s => s.number === 12);
+    var section = board.sections.find(s => s.tables.some(t => t.title.startsWith('本轮迭代｜')));
     var plan = section && section.tables.find(t => t.title.startsWith('本轮迭代｜'));
     button.hidden = !plan || !plan.rows.length || plan.statusColIndex < 0;
     if (button.hidden) return;
     var total = plan.rows.length;
-    var done = plan.rows.filter(r => r.status === '已实现' || r.status === '已验证').length;
-    var bar = button.querySelector('progress');
-    bar.max = total;
-    bar.value = done;
+    var done = plan.rows.filter(r => ['已实现','已验证','已完成','已交付'].includes(r.status)).length;
+    button.setAttribute('aria-controls','section-' + section.number);
+    var arc = document.getElementById('arc');
+    arc.setAttribute('stroke-dasharray', (done * 100 / total) + ' 100');
+    arc.setAttribute('opacity', done ? '1' : '0');
     document.getElementById('iteration-name').textContent = plan.title.split('｜').slice(1).join('｜');
     document.getElementById('iteration-percent').textContent = (done === total ? 100 : Math.min(99, Math.round(done * 100 / total))) + '%';
     document.getElementById('iteration-count').textContent = '已完成 ' + done + ' / ' + total + ' 项';
     button.onclick = function () {
       clearAllFilters();
-      scrollToSection(12);
+      scrollToSection(section.number);
     };
   }
 
@@ -853,17 +850,19 @@
     var decisions = document.getElementById('board-decisions');
     clearNode(dom.boardSummary);
     clearNode(decisions);
-    var lines = board.summary.split('\n');
-    function item(index, parent) {
-      var pair = lines[index].split('｜');
-      var block = el('div', 'brief-item');
-      if (pair.length > 1) block.appendChild(el('strong', '', pair.shift()));
-      appendRichText(block, pair.join('｜'), []);
-      parent.appendChild(block);
+    var stage = '';
+    for (var line of board.summary.split('\n').filter(Boolean)) {
+      var pair = line.split('｜');
+      var key = pair.length > 1 ? pair.shift() : '';
+      if (key === '当前阶段') { stage = pair.join('｜'); continue; }
+      var block = el('div','brief-item');
+      if (key) block.appendChild(el('strong','',key));
+      appendRichText(block,pair.join('｜'),[]);
+      (['主要阻塞','需要用户决策','需要独立复审'].includes(key) ? decisions : dom.boardSummary).appendChild(block);
     }
-    dom.boardSubtitle.textContent = lines[0].replace(/^当前阶段｜/, '') + '　·　' + board.updated;
-    [1, 2, 3].forEach(function (i) { item(i, dom.boardSummary); });
-    [5, 4, 6].forEach(function (i) { item(i, decisions); });
+    dom.boardSubtitle.textContent = [stage,board.updated].filter(Boolean).join('　·　');
+    decisions.hidden = !decisions.childElementCount;
+    dom.boardSummary.hidden = !dom.boardSummary.childElementCount;
   }
 
   function renderOverview(board, stats) {
@@ -875,6 +874,8 @@
     renderBrief(board);
     renderIteration(board);
 
+    document.querySelector('.version-card').closest('details').hidden = ![board.source,board.revision,board.accepted,board.reviewed].some(Boolean);
+    document.querySelector('.distribution-card').closest('details').hidden = !stats.totalStatusRows;
     dom.metaRevision.textContent = board.revision.slice(0, 8) || '-';
     dom.metaHead.textContent = board.source || '-';
     document.getElementById('meta-accepted').textContent = board.accepted || '-';
@@ -882,7 +883,10 @@
     dom.metaUpdated.textContent = board.updated || '-';
 
     clearNode(dom.metaPendingList);
-    if (board.head === '未知') {
+    if (!board.head) {
+      dom.pendingStatePill.textContent = '未关联 Git';
+      dom.metaPendingSummary.textContent = '仅展示文档记录';
+    } else if (board.head === '未知') {
       dom.pendingStatePill.textContent = '无法核实';
       dom.metaPendingSummary.textContent = '本地 Git 历史不可用';
     } else if (board.pending.length === 0) {
@@ -1092,6 +1096,13 @@
     }
 
     clearNode(dom.filterStatusChips);
+    if (stats.totalStatusRows) {
+      var all = el('button', 'filter-chip' + (state.selectedStatuses.size ? '' : ' is-active'), '全部');
+      all.type = 'button';
+      all.setAttribute('aria-pressed', String(!state.selectedStatuses.size));
+      all.onclick = function () { state.selectedStatuses.clear(); applyFiltersAndRender(); };
+      dom.filterStatusChips.appendChild(all);
+    }
     for (var i = 0; i < stats.orderedStatusKeys.length; i++) {
       var key = stats.orderedStatusKeys[i];
       var count = stats.statusCounts.get(key) || 0;
@@ -1136,7 +1147,7 @@
       link.href = '#section-' + section.number;
       link.setAttribute('data-toc-section', String(section.number));
       link.title = section.cnNum + '、' + section.displayTitle;
-      link.appendChild(el('span', 'toc-num', section.cnNum));
+      link.appendChild(el('span', 'toc-num', String(section.number).padStart(2, '0')));
       link.appendChild(el('span', 'toc-label', section.displayTitle));
       var countText = filterResult.isFiltered
         ? res.matchedRows + '/' + res.totalRows
@@ -1296,7 +1307,7 @@
                 : rows.length + ' 行'
             )
           );
-          var matrix = section.number === 1 && tbl.columns.length === 5;
+          var matrix = tbl.columns.join('|') === 'ID|领域|状态|当前可用|接下来要解决';
           if (!matrix) tblCard.appendChild(tblHeadBar);
           else tblCard.classList.add('matrix');
 
@@ -1572,10 +1583,11 @@
 
   async function fetchBoard(options) {
     var opts = options || {};
-    if (state.isFetching) {
+    if (localProject || state.isFetching) {
       return;
     }
     state.isFetching = true;
+    document.getElementById('project-open').disabled = true;
     updateSyncStatusUI();
 
     var controller =
@@ -1663,6 +1675,7 @@
         clearTimeout(timeoutId);
       }
       state.isFetching = false;
+      document.getElementById('project-open').disabled = false;
       updateSyncStatusUI();
       scheduleNextPoll();
     }
@@ -1799,7 +1812,44 @@
     });
   }
 
+  async function openProject(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = '';
+    const error = document.getElementById('project-error');
+    try {
+      if (file.size > 2 * 1024 * 1024) throw Error('文件超过 2 MB');
+      const board = normalizeBoardPayload(parse(await file.text()));
+      if (state.isFetching) throw Error('正在刷新，请重试');
+      clearTimeout(state.pollTimerId);
+      localProject = board;
+      state.board = board;
+      state.stats = computeBoardStats(board);
+      state.selectedStatuses.clear();
+      state.searchQuery = dom.searchInput.value = '';
+      state.activeSectionNumber = 0;
+      dom.body.classList.remove('is-stale');
+      dom.staleBanner.hidden = dom.refreshBtn.hidden = dom.syncIndicator.hidden = true;
+      dom.sidebarSyncText.textContent = '本地快照 · 重新打开可更新';
+      dom.sidebarSyncBadge.dataset.state = 'ok';
+      document.querySelectorAll('a[href="/PROGRESS.md"]').forEach(link => link.hidden = true);
+      document.getElementById('project-return').hidden = false;
+      error.hidden = true;
+      renderInitialStatePanel('hidden');
+      renderOverview(board,state.stats);
+      applyFiltersAndRender();
+      window.scrollTo(0,0);
+    } catch (err) {
+      error.hidden = false;
+      error.textContent = '无法打开项目，保留当前看板。' + err.message;
+    }
+  }
+
   function init() {
+    const picker = document.getElementById('project-file');
+    document.getElementById('project-open').onclick = () => picker.click();
+    picker.onchange = openProject;
+    document.getElementById('project-return').onclick = () => location.reload();
     cacheDomRefs();
     bindEvents();
     renderInitialStatePanel('loading');

@@ -4,54 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
 export const root = fileURLToPath(new URL('../', import.meta.url))
-const numbers = '一 二 三 四 五 六 七 八 九 十 十一 十二 十三'.split(' ')
-const states = '已实现 部分实现 缺失 未开放 明确禁止 仅模拟 待验证 已验证 待决策'.split(' ')
+import {parse} from '../dashboard/markdown.mjs'
+export {parse}
 function ensure(ok, reason) { if (!ok) throw Error(reason) }
-export function parse(md) {
-  const [intro,...parts] = md.replaceAll('\r','').split(/^## /m)
-  const field = name => intro.split('\n').find(l=>l.startsWith(name))?.slice(name.length).trim()
-  const revision = field('看板登记基线：'), updated = field('更新时间：'), summary = intro.split('\n').filter(l=>l.startsWith('- ')).map(l=>l.slice(2)).join('\n'), title = field('# ')
-  const source=field("业务源码："), accepted=field("最后验收版本："), reviewed=field("最后独立复审版本：")
-  ensure(source && accepted && reviewed && summary.split("\n").length===7,"缺少版本或交付摘要")
-  ensure(parts.length===13 && title && summary && updated && /^[a-f0-9]{40}$/.test(revision||''),'缺少章节或元数据')
-  const ids = new Set()
-  const sections = parts.map((part,i)=>{
-    const [name,...lines] = part.trim().split('\n')
-    const prefix = numbers[i]+'、'
-    ensure(name.startsWith(prefix) && name.length>prefix.length,'章节顺序错误 '+prefix)
-    const notes=[],tables=[]
-    let table, divider
-    for(const line of lines.map(l=>l.trim()).filter(Boolean)){
-      if(line.startsWith('> ')){notes.push(line.slice(2));continue}
-      if(line.startsWith('### ')){
-        table={title:line.slice(4),columns:[],rows:[]}
-        tables.push(table)
-        divider=false
-        continue
-      }
-      ensure(table && line.startsWith('|') && line.endsWith('|'),'表格格式错误 '+name)
-      const cells=line.slice(1,-1).split('|').map(c=>c.trim())
-      if(!table.columns.length){
-        ensure(cells[0]==='ID' && cells.length>1 && cells.every(Boolean),'表头错误')
-        table.columns=cells
-        continue
-      }
-      ensure(cells.length===table.columns.length && cells.every(Boolean),'空值或列数错误 '+cells[0])
-      if(!divider){ensure(cells.every(v=>/^:?-{3,}:?$/.test(v)),'缺少分隔行');divider=true;continue}
-      const id=cells[0],status=table.columns.indexOf('状态')
-      ensure(/^[A-M]\d{2,}$/.test(id) && id.charCodeAt(0)===65+i && !ids.has(id),'编号错误 '+id)
-      ensure(status<0 || states.includes(cells[status]),'状态错误 '+id)
-      ids.add(id)
-      table.rows.push(cells)
-    }
-    ensure(tables.length && tables.every(t=>t.rows.length),'空章节或表格 '+name)
-    return {number:i+1,title:name.slice(prefix.length),notes,tables}
-  })
-  return {title,revision,updated,summary,source,accepted,reviewed,sections}
-}
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
 export function current(cwd=root){
   const board=parse(readFileSync(resolve(cwd,'PROGRESS.md'),'utf8'))
+  if(!board.revision)return {...board,head:'',pending:[]}
   try {
     const head=git(cwd,'rev-parse','HEAD')
     git(cwd,'merge-base','--is-ancestor',board.revision,head)
@@ -74,10 +33,10 @@ export function record(cwd,sha,ids,note){
   ensure(keys.every(id=>rows.some(r=>r[0]===id)) && new Set(keys).size===keys.length,'条目不存在或重复')
   ensure(note?.trim() && !/[|<>\x00-\x1f]/.test(note),'需提供单行脱敏证据')
   const stamp=new Date(Date.now()+28800000).toISOString().slice(0,16).replace('T',' ')+' +08:00'
-  const id='M'+(1+Math.max(...rows.filter(r=>r[0][0]==='M').map(r=>Number(r[0].slice(1))))).toString().padStart(2,'0')
+  const id='M'+(1+Math.max(0,...rows.filter(r=>/^M\d+$/.test(r[0])).map(r=>Number(r[0].slice(1))))).toString().padStart(2,'0')
   const next=old.replace(/^看板登记基线：.*$/m,'看板登记基线：'+end).replace(/^更新时间：.*$/m,'更新时间：'+stamp)
     .replace(/### 更新记录\r?\n\s*\| ID .*?\n\| --- .*?\n/,m=>m+'| '+[id,range,ids,note.trim()].join(' | ')+' |\n')
-  ensure(parse(next).sections[12].tables.some(t=>t.rows.some(r=>r[0]===id)),'缺更新记录表')
+  ensure(parse(next).sections.some(s=>s.tables.some(t=>t.title==="更新记录" && t.rows.some(r=>r[0]===id))),'缺更新记录表')
   const tmp=path+'.'+process.pid+'.tmp'
   writeFileSync(tmp,next,{flag:'wx'})
   try{
