@@ -94,7 +94,14 @@ test("首次采集前已签名改期仍需通知，本人同时命中管理范�
   await w.reschedule(201,"2030-03-12");
   assert.equal((await tick()).accepted,2);
   assert.deepEqual(sent.map(m=>m.account+":"+m.event).sort(),["alice:task_rescheduled","bob:manager_rescheduled"]);
-  assert.equal((await list("bob"))[0].reason,"合成排期依赖");
+  const personal=(await list("alice"))[0];
+  const manager=(await list("bob"))[0];
+  assert.equal(manager.reason,"合成排期依赖");
+  assert.equal(personal.direction,"later");
+  assert.equal(personal.reason,manager.reason);
+  assert.ok(personal.actionId>0);
+  assert.equal(personal.actionId,manager.actionId);
+  assert.equal(personal.previousDeadline,manager.previousDeadline);
   assert.equal((await tick()).sent,0);
   await w.reschedule(201,"2030-03-02");
   assert.equal((await tick()).accepted,2);

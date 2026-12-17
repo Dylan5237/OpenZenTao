@@ -23,3 +23,5 @@
 ## 团队会话
 
 正式服务 OpenAPI 列出 POST /session/login（account、password）和 POST /session/logout（Bearer、空对象），均不作为 MCP 工具。员工 CLI 和 MCP 提供查询、preview_operation 与 get_operation，confirm_operation 由本人独立终端提交。以 capabilities 和实际对象授权为准。query_executions 支持可选 projectId，隐藏项目不匹配。策略变更只使受影响的会话失效。重新登录后须重新查询及预览，禁止沿用旧 pageStamp 或签名。
+
+本人改期通知在当前登录人与接收授权都能核实同一动作时返回 actionId、previousDeadline、direction 和 reason。没有原截止日时不推断方向，旧回执缺证时不补造字段。

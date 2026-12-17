@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { schemas, type Change, type Input } from "../core/catalog.js";
-import { digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
+import { nativeReason, digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
 import { ContextView, validateEvent, type EventRow, type ObjectKind } from "./event-view.js";
 import { Discovery, initDiscovery, type Candidate, type Destination } from "./discovery.js";
 import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
@@ -582,7 +582,19 @@ export class Wecom implements Channel {
         addGap(gaps, failure.gap);
         continue;
       }
-      items.push(this.itemView(row,state));
+      const item=this.itemView(row,state);
+      if(state.kind==="task_rescheduled" && state.actionId!==undefined){
+        const event=openerView.task(row.object_id)?.deadlineEvents?.at(-1);
+        const recipient=recipientView.task(row.object_id)?.deadlineEvents?.at(-1);
+        if(event && recipient && event.actionId===state.actionId && event.from===recipient.from){
+          item.actionId=event.actionId;
+          item.previousDeadline=event.from;
+          if(event.from && event.from!==state.deadline)item.direction=state.deadline<event.from?"earlier":"later";
+          if(state.reason!==undefined)item.reason=state.reason;
+          else if(event.reason===recipient.reason)item.reason=nativeReason(event);
+        }
+      }
+      items.push(item);
       included.push(row);
     }
     const total = items.length;
