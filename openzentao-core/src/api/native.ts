@@ -7,18 +7,42 @@ import { clock, today, type Clock } from "../core/clock.js";
 import { labUrl, nativeWrite } from "./write.js";
 import { commentTask } from "./comment.js";
 export { labUrl };
+export function productionUrl(raw:string) {
+  const u=new URL(raw);
+  if(u.protocol!=="https:" || raw!==u.origin || u.hostname==="localhost" || u.hostname.endsWith(".localhost") ||
+    u.hostname.startsWith("127.") || u.hostname==="[::1]" || u.hostname==="0.0.0.0")
+    throw Error("正式禅道需要独立可信 HTTPS 源");
+  return u.origin;
+}
 export class ZenTao implements Gateway {
-  readonly mode="zentao-22.6";
   // Stock 22.6 has no typed design-review task linked to an approved design revision.
-  readonly verified:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign"];
+  readonly verified:readonly Action[];
+  private static readonly labActions:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign"];
   readonly base:string;
   calls=0;
-  constructor(url:string,private readonly time:Clock=clock) {this.base=labUrl(url);}
+  constructor(url:string,private readonly time:Clock=clock,readonly mode:"zentao-22.6"|"production"="zentao-22.6") {
+    this.base=mode==="production"?productionUrl(url):labUrl(url);
+    this.verified=mode==="production"?[]:ZenTao.labActions;
+  }
+  async login(account:string,password:string) {
+    if(this.mode!=="production")return unavailable();
+    try {
+      const response=await fetch(this.base+"/api.php/v1/tokens",{
+        method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},
+        body:JSON.stringify({account,password}),redirect:"error",signal:AbortSignal.timeout(8000)
+      });
+      if(response.status===401 || response.status===403 || response.status===400)expired();
+      if(!response.ok)unavailable();
+      const data=await response.json() as {token?:unknown};
+      if(typeof data?.token!=="string" || !/^[a-zA-Z0-9,-]{16,128}$/.test(data.token))expired();
+      return data.token;
+    }catch(error){if(error instanceof BztError)throw error;return unavailable();}
+  }
   private async fetchPart(p:Principal,part:"check"|"snapshot"):Promise<unknown> {
     this.calls++;
     try {
       const response=await fetch(this.base+"/api.php/v2/my/oztcore?part="+part,{
-        headers:{Token:p.nativeToken,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(5800),
+        headers:{Token:p.nativeToken,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(this.mode==="production"?10000:5800),
       });
       if(response.status===401)expired();
       if(response.status===403 || response.status===409)changed();
@@ -62,6 +86,7 @@ export class ZenTao implements Gateway {
     return nativeWrite(this.base,p,c,before,key,dispatchDay ?? today(this.time()));
   }
   async comment(p:Principal,taskId:number,reason:string,actionId:number,assertCurrent:()=>void):Promise<NativeResult> {
+    if(this.mode==="production")return {status:"failed",code:"UNSUPPORTED"};
     this.calls++;
     return commentTask(this.base,p,taskId,reason,actionId,assertCurrent);
   }

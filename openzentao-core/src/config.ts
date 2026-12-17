@@ -5,13 +5,30 @@ import { z } from "zod";
 import { issue } from "./demo.js";
 import { clock } from "./core/clock.js";
 import { readJson, secret, userSchema } from "./core/trust.js";
-import { labUrl } from "./api/native.js";
+import { objects } from "./core/catalog.js";
+import { labUrl, productionUrl } from "./api/native.js";
 import { demoSettings } from "./wecom/settings.js";
 
 export const configSchema=z.strictObject({
-  mode:z.enum(["synthetic","zentao-22.6"]), nativeUrl:z.string().optional(),
-  port:z.int().min(0).max(65535),users:z.array(userSchema).min(1),channel:z.enum(["disabled","simulated","wecom"]),
+  mode:z.enum(["synthetic","zentao-22.6","production"]),
+  access:z.strictObject({
+    origin:z.string().refine(value=>{try{return productionUrl(value)===value;}catch{return false;}}),
+    accounts:z.union([z.literal("native-employees"),z.array(userSchema.shape.account)]),
+    revoked:z.array(userSchema.shape.account),
+    reads:z.array(z.enum(objects)).min(1),
+    productIds:z.array(z.int().positive()).optional(),
+    ttlSeconds:z.int().min(60).max(28800),
+    readOnly:z.literal(true)
+  }).optional(), nativeUrl:z.string().optional(),
+  port:z.int().min(0).max(65535),users:z.array(userSchema),channel:z.enum(["disabled","simulated","wecom"]),
 }).superRefine((c,ctx)=>{
+  if(c.mode==="production"){
+    try{productionUrl(c.nativeUrl??"");}catch{ctx.addIssue({code:"custom",message:"正式实例地址无效"});}
+    if(!c.access || c.users.length || c.channel!=="disabled" || !c.port)
+      ctx.addIssue({code:"custom",message:"正式实例仅接受独立只读策略和本人在线登录，禁止预置身份及通知"});
+    return;
+  }
+  if(c.access || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
   const unique=(values:string[])=>values.length===new Set(values).size;
   const normalized=c.users.map(u=>u.publicKey.replaceAll("\r\n","\n").trimEnd()+"\n");
   if(!unique(c.users.map(u=>u.tokenHash)) || !unique(c.users.map(u=>[u.account,u.purpose].join("/")))

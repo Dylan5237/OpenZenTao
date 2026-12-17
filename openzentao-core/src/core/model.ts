@@ -56,7 +56,7 @@ export type Principal = {
 export type Context = {principal:Principal; snapshot:Snapshot; asOfDay?:string};
 export type NativeResult = {status:"accepted"|"failed"|"unknown"; id?:number; code?:string};
 export interface Gateway {
-  readonly mode: "synthetic" | "zentao-22.6";
+  readonly mode: "synthetic" | "zentao-22.6" | "production";
   readonly verified: readonly Action[];
   read(principal:Principal): Promise<Snapshot>;
   check(principal:Principal): Promise<Identity>;

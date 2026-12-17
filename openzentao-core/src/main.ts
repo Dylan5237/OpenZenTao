@@ -42,7 +42,7 @@ async function start() {
     return;
   }
   if(positionals[0]!=="serve")throw new Error("命令无效");
-  const {conf,gateway,app,channel}=openService(dir);
+  const {conf,gateway,app,channel,sessions}=openService(dir);
   let stopped=false;
   let timer:NodeJS.Timeout|undefined;
   let running:Promise<void>=Promise.resolve();
@@ -54,7 +54,7 @@ async function start() {
       if(!stopped)timer=setTimeout(scan,5000);
     });
   }
-  const server=createHttpServer(app.invoke);
+  const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin});
   server.requestTimeout=15000;
   server.headersTimeout=10000;
   let port: number;
@@ -80,4 +80,4 @@ async function start() {
   }));
   scan();
 }
-try {await start();}catch{console.error("命令失败，请核对命令、隔离配置、原生身份、用途与私有目录权限。");process.exitCode=1;}
+try {await start();}catch{console.error("命令失败，请核对命令、环境配置、原生身份、用途与私有目录权限。");process.exitCode=1;}

@@ -52,6 +52,8 @@ const CREDENTIAL_QUERY_KEYS = new Set([
 ]);
 
 export interface HttpServerOptions {
+  sessions?: Invoke;
+  origin?: string;
   tools?: readonly Tool[];
   maxBodyBytes?: number;
 }
@@ -346,7 +348,10 @@ export function createHttpServer(invoke: Invoke, options: HttpServerOptions = {}
     });
 
     void (async () => {
-      if (isCrossSiteRequest(req)) {
+      const ownPage=options.sessions && options.origin && req.headers.origin===options.origin &&
+        req.headers["sec-fetch-site"]==="same-origin" && req.method==="POST" &&
+        !hasHeader(req,"access-control-request-method") && !hasHeader(req,"access-control-request-headers");
+      if (!ownPage && isCrossSiteRequest(req)) {
         sendFailure(res, 403, "CROSS_SITE_FORBIDDEN", "Cross-site and CORS requests are forbidden", opId);
         return;
       }
@@ -415,13 +420,16 @@ export function createHttpServer(invoke: Invoke, options: HttpServerOptions = {}
       }
 
       const toolMatch = /^\/v1\/([^/]+)$/.exec(pathname);
-      if (toolMatch?.[1] && isValidToolName(toolMatch[1])) {
+      const session=options.sessions && (pathname==="/session/login" || pathname==="/session/logout")
+        ? pathname.slice("/session/".length) : undefined;
+      const operation=session ?? toolMatch?.[1];
+      if (operation && isValidToolName(operation)) {
         if (method !== "POST") {
           sendFailure(res, 405, "METHOD_NOT_ALLOWED", "Only POST is allowed for tool invocations", opId);
           return;
         }
 
-        const token = extractBearerToken(req.rawHeaders);
+        const token = session==="login" ? "" : extractBearerToken(req.rawHeaders);
         if (token === null) {
           sendFailure(res, 401, "UNAUTHORIZED", "Missing or malformed Authorization Bearer header", opId);
           return;
@@ -463,7 +471,7 @@ export function createHttpServer(invoke: Invoke, options: HttpServerOptions = {}
         }
 
         try {
-          const reply = await invoke(toolMatch[1], parsedBody.data, token);
+          const reply = await (session?options.sessions!:invoke)(operation, parsedBody.data, token);
           sendJson(res, reply.status, reply.body);
         } catch {
           sendFailure(res, 500, "INTERNAL_ERROR", "Internal server error", opId);

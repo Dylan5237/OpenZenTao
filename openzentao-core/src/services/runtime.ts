@@ -7,19 +7,22 @@ import { Store } from "../core/store.js";
 import { Authority, changed, readJson } from "../core/trust.js";
 import { Wecom, settingsSchema } from "../wecom/index.js";
 import { configuredTransport, liveSettings, readAppSecret } from "../wecom/configuration.js";
+import { Sessions } from "./sessions.js";
 import { Application } from "./application.js";
 
 export function openService(dir:string) {
   const conf=loadConfig(dir);
   const store=new Store(join(dir,"core.sqlite"));
   try {
-    const gateway=conf.mode==="synthetic"?new Synthetic(store,conf.users):new ZenTao(conf.nativeUrl!);
+    const gateway=conf.mode==="synthetic"?new Synthetic(store,conf.users):new ZenTao(conf.nativeUrl!,clock,conf.mode);
     const current=()=>{
       const c=loadConfig(dir);
-      if(c.mode!==conf.mode || c.nativeUrl!==conf.nativeUrl)changed();
+      if(c.mode!==conf.mode || c.nativeUrl!==conf.nativeUrl || c.access?.origin!==conf.access?.origin)changed();
       return c;
     };
-    const auth=new Authority(current,gateway,clock);
+    const sessions=gateway instanceof ZenTao && conf.mode==="production"
+      ?new Sessions(()=>current().access!,gateway,clock):undefined;
+    const auth=new Authority(sessions?()=>sessions.access():current,gateway,clock);
     let application:string|undefined;
     const readSettings=()=>{
       const settings=settingsSchema.parse(readJson(join(dir,"wecom.json")));
@@ -47,7 +50,7 @@ export function openService(dir:string) {
       }
     }
     channel?.recoverInterrupted();
-    const app=new Application(store,auth,channel);
-    return {conf,gateway,app,auth,store,channel};
+    const app=new Application(store,auth,channel,sessions);
+    return {conf,gateway,app,auth,store,channel,sessions};
   }catch(error){store.close();throw error;}
 }

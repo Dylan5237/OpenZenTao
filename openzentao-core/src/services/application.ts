@@ -7,6 +7,7 @@ import { failure, version, type Invoke } from "../core/transport.js";
 import type { Store } from "../core/store.js";
 import { digest, type Authority } from "../core/trust.js";
 import { resultSchemas } from "../core/result.js";
+import type { Sessions } from "./sessions.js";
 import { Operations } from "./operations.js";
 import { allows, storyScope } from "../core/policy.js";
 import { query } from "../domain/query.js";
@@ -61,21 +62,24 @@ function canAct(ctx:Context,action:Action) {
 
 export class Application {
   readonly operations: Operations;
-  // Only a requested continuation can reuse rows. A live native check always precedes delivery.
+  // A live native check always precedes delivery of a reused projection.
   private readonly pages=new Map<string,{snapshot:Snapshot; session:string; day:string; until:number}>();
-  constructor(readonly store:Store,readonly auth:Authority,readonly channel?:Channel) {
+  constructor(readonly store:Store,readonly auth:Authority,readonly channel?:Channel,private readonly sessions?:Sessions) {
     this.operations=new Operations(store,auth,()=>channel?.eventSource?.());
     this.operations.recover();
   }
   invoke:Invoke=async (name,raw,token)=>{
     let opId:string=randomUUID();
     let actor="anonymous";
+    let recentSession:string|undefined;
     let cursor:string|undefined;
     const known=Object.hasOwn(schemas,name);
     const method=known ? name as Method : "unsupported";
     try {
       const binding=this.auth.bind(token), p=binding.principal;
       actor=p.account;
+      if(this.auth.gateway.mode==="production" && ["get_operation","preview_operation","confirm_operation"].includes(name))
+        throw new BztError("READ_ONLY","正式只读服务未授权变更",403);
       if(!known || method==="unsupported")
         throw new BztError("UNSUPPORTED","此操作没有开放",422);
       if(method==="preview_operation" && raw && typeof raw==="object" && "changes" in raw && Array.isArray(raw.changes)) {
@@ -102,13 +106,15 @@ export class Application {
         output={data:{account:actor,expiresAt:p.expiresAt,mode:this.auth.gateway.mode}};
       } else {
         const reuse=cursor?this.pages.get(cursor):undefined;
-        const ctx:Context=reuse && reuse.session===p.sessionId && reuse.day===today(now)
+        const recent=!cursor?this.sessions?.lookup(p.sessionId):undefined;
+        if(recent)recentSession=p.sessionId;
+        const ctx:Context=recent?{snapshot:recent,principal:p,asOfDay:today(now)}:reuse && reuse.session===p.sessionId && reuse.day===today(now)
           ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
         switch(method) {
           case "capabilities":output={data:{version,mode:this.auth.gateway.mode,
             channel:this.channel?.status()??"disabled",tools:tools.map(({name,access})=>{
               const kind=readKinds[name as Method];
-              const blocked=kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
+              const blocked=this.auth.gateway.mode==="production" && (access!=="read" || name==="get_operation") ? true : kind?!canRead(ctx,kind):name==="list_notifications" || name==="open_link"
                 ? !this.channel || this.channel.status()==="disabled"
                 : name==="my_work" && !canRead(ctx,"task") && !canRead(ctx,"story") && !canRead(ctx,"bug");
               return {name,access:blocked?"restricted":access};
@@ -142,7 +148,10 @@ export class Application {
             }
           }
         }
-        if(!["preview_operation","confirm_operation","get_operation"].includes(method))await this.auth.recheck(ctx,!!cursor);
+        if(!["preview_operation","confirm_operation","get_operation"].includes(method)){
+          await this.auth.recheck(ctx,!!cursor || !!recent);
+          if(!recent)this.sessions?.remember(p.sessionId,ctx.snapshot);
+        }
       }
       this.auth.assertCurrent(p);
       output.assertDelivery?.();
@@ -161,9 +170,14 @@ export class Application {
       return {status:200,body:{ok:true,opId,untrusted:true,completeness:gaps.length?"partial":"complete",gaps,data:output.data}};
     } catch(e) {
       if(cursor)this.pages.delete(cursor);
+      if(recentSession){
+        this.sessions?.forget(recentSession);
+        // Discard a changed projection and read once from the source. Never replay a command or continuation.
+        if(e instanceof BztError && e.code==="RESULT_CHANGED")return this.invoke(name,raw,token);
+      }
       const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
       try {
-        if((method==="get_operation" || method==="confirm_operation") &&
+        if(this.auth.gateway.mode!=="production" && (method==="get_operation" || method==="confirm_operation") &&
            ["AUTH_CHANGED","UNAUTHORIZED","FORBIDDEN","NOT_VISIBLE"].includes(error.code))
           this.operations.observeRevocation(actor,opId);
         this.store.audit(this.auth.time(),actor,method,opId,error.code);
