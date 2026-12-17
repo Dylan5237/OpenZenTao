@@ -21,7 +21,8 @@ export class ZenTao implements Gateway {
   readonly base:string;
   calls=0;
   constructor(url:string,private readonly time:Clock=clock,readonly mode:"zentao-22.6"|"production"="zentao-22.6",
-    private readonly noticeProduct?:number) {
+    private readonly noticeProduct?:number,
+    private readonly demo?:{prefix:string;projectId:number;executionId:number}) {
     if(noticeProduct!==undefined && (mode!=="production" || !Number.isSafeInteger(noticeProduct) || noticeProduct<1))
       throw Error("通知产品范围无效");
     this.base=mode==="production"?productionUrl(url):labUrl(url);
@@ -78,6 +79,17 @@ export class ZenTao implements Gateway {
     if(this.noticeProduct && (result.data.nativeProducts.length!==1 || result.data.nativeProducts[0]!==this.noticeProduct ||
        result.data.rows.some(row=>row.productId!==this.noticeProduct || (row.kind==="bug" && row.verifiedFeedbackAccount!==null &&
          row.verifiedFeedbackAccount!==p.account))))changed();
+    const demo=this.demo;
+    if(demo){
+      // Exclude all historical fixtures and unrelated work, including from the daily digest.
+      result.data.rows=result.data.rows.filter(row=>{
+        if(row.kind==="product")return true;
+        if(row.kind!=="task" && row.kind!=="bug")return false;
+        if(row.openedBy!==p.account || row.assignedTo!==p.account || !row.title.startsWith(demo.prefix))return false;
+        return row.kind==="bug"?row.verifiedFeedbackAccount===p.account
+          :row.projectId===demo.projectId && row.executionId===demo.executionId;
+      });
+    }
     // A pre-upgrade extension may omit the entire field. Only [] proves an empty history.
     for(const row of result.data.rows)if(row.kind==="task" && !row.deadlineEvents &&
       !row.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))row.gaps.push("TASK_DEADLINE_HISTORY_INCOMPLETE");

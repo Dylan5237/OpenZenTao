@@ -13,7 +13,10 @@ const ticketSchema=z.strictObject({
   account:userSchema.shape.account,productId:positive,externalId:z.string().min(1),
   corpId:z.string().min(1),agentId:positive,origin:z.string(),nativeUrl:z.string(),
   productName:z.string().min(1),grantUpdatedAt:positive,expiresAt:positive,
-  collector:session,recipient:session,maximum:positive,lifetimeMax:positive.optional()
+  collector:session,recipient:session,maximum:z.union([positive,z.literal("unlimited")]),lifetimeMax:positive.optional(),
+  // A separately approved demo subject never inherits the receiver's native permissions.
+  demo:z.strictObject({owner:userSchema.shape.account,originalProduct:positive,projectId:positive,executionId:positive,
+    prefix:z.string().regex(/^【OpenZenTao演示-[a-zA-Z0-9-]{4,32}】$/u)}).optional()
 });
 type Ticket=z.infer<typeof ticketSchema>;
 const events:EventKind[]=["task_digest","task_today","task_assigned","task_overdue","task_rescheduled","bug_accepted"];
@@ -26,11 +29,11 @@ function checkLegacy(path:string,t:Ticket,send:boolean){
   try{
     db.exec("BEGIN");
     const grant=db.prepare(`SELECT * FROM notification_recipient_grants
-      WHERE instance_id='primary' AND zentao_account=?`).get(t.account);
+      WHERE instance_id='primary' AND zentao_account=?`).get(t.demo?.owner??t.account);
     if(!grant || grant.principal_type!=="zentao" || grant.mapping_status!=="approved" || grant.match_state!=="matched" ||
        grant.revoked_at!==null || grant.updated_at!==t.grantUpdatedAt || grant.wecom_user_id!==t.externalId ||
        grant.task_notify_authorized!==1 || grant.bug_notify_authorized!==1 || grant.bug_minimal_disclosure_approved!==1 ||
-       !single(JSON.parse(String(grant.allowed_products_json)),t.productId))changed();
+       !single(JSON.parse(String(grant.allowed_products_json)),t.demo?.originalProduct??t.productId))changed();
     if(send){
       const row=db.prepare("SELECT payload FROM notification_pilot_scopes WHERE instance_id='primary'").get();
       const policy=JSON.parse(String(row?.payload));
@@ -47,7 +50,9 @@ export function productionNotice(initial:Config,now:()=>number){
   const file=join(dir,"notice.json"),stat=lstatSync(file);
   if(!stat.isFile() || stat.nlink!==1 || stat.size>4096 || (process.platform!=="win32" && stat.mode&0o077))changed();
   const t=ticketSchema.parse(JSON.parse(readFileSync(file,"utf8")));
-  if(t.collector===t.recipient || t.expiresAt<=now())changed();
+  if(t.collector===t.recipient || t.expiresAt<=now() ||
+     (t.maximum==="unlimited" && (!t.demo || t.lifetimeMax!==undefined)) ||
+     (t.demo && (t.demo.owner===t.account || t.demo.originalProduct===t.productId)))changed();
   const {account,productId,expiresAt}=t;
   const users:User[]=(["collector","recipient"] as const).map(purpose=>({
     purpose,account,expiresAt,epoch:1,tokenHash:hash(purpose+":"+t[purpose]),publicKey:"",
@@ -55,6 +60,8 @@ export function productionNotice(initial:Config,now:()=>number){
   }));
   function assertScope(c:Config){
     const central=loadConfig(service!);
+    if(t.demo && (central.access?.revoked.includes(t.demo.owner) ||
+       (central.access?.accounts!=="native-employees" && !central.access?.accounts.includes(t.demo.owner))))changed();
     for(const cfg of [central,c]){
       const a=cfg.access;
       if(cfg.mode!=="production" || cfg.nativeUrl!==t.nativeUrl || a?.origin!==t.origin ||
@@ -79,10 +86,10 @@ export function productionNotice(initial:Config,now:()=>number){
       product.issues || s.taskModules || s.schedule?.overrides?.length ||
       !p || p.digestAt!=="09:00" || !p.workdaysOnly || p.soonWorkdays!==3 || p.includeParents ||
       p.repeatOverdue || p.alertSoon || r.quiet?.from!=="20:00" || r.quiet.to!=="08:30" ||
-      q.windowMs!==86400000 || q.max>t.maximum || (t.lifetimeMax && (!q.lifetimeMax || q.lifetimeMax>t.lifetimeMax)) ||
+      q.windowMs!==86400000 || (t.maximum!=="unlimited" && (q.max==="unlimited" || q.max>t.maximum)) || (t.lifetimeMax && (!q.lifetimeMax || q.lifetimeMax>t.lifetimeMax)) ||
       s.limits.messageTtlMs>86400000 || s.limits.linkTtlMs>86400000)changed();
     if(c.selfNotice==="observe")q.max=0;
     return s;
   }
-  return {validate,users:(c:Config)=>{assertScope(c);return users;}};
+  return {validate,demo:t.demo,users:(c:Config)=>{assertScope(c);return users;}};
 }

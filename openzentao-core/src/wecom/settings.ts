@@ -51,12 +51,14 @@ export const settingsSchema = z.strictObject({
     maxAttempts: z.int().min(1).max(20),
     retryBaseMs: z.int().min(1).max(86400000),
     quota: z.strictObject({
-      max: z.int().min(0).max(1000000),
+      max: z.union([z.int().min(0).max(1000000),z.literal("unlimited")]),
       lifetimeMax: z.int().positive().optional(),
       windowMs: z.int().min(1).max(365 * 86400000),
     }),
   }),
 }).superRefine((value, ctx) => {
+  if(value.limits.quota.max==="unlimited" && (value.channel!=="wecom" || value.limits.quota.lifetimeMax!==undefined))
+    ctx.addIssue({code:"custom",message:"不限额只允许单独批准的正式演示"});
   if(value.channel==="wecom" && (!value.app || !value.recipients.length))
     ctx.addIssue({code:"custom",message:"自建应用必须明确配置和限定收件人"});
   const accounts = new Set<string>();

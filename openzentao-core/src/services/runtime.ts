@@ -15,8 +15,9 @@ export function openService(dir:string) {
   const conf=loadConfig(dir);
   const store=new Store(join(dir,"core.sqlite"));
   try {
-    const gateway=conf.mode==="synthetic"?new Synthetic(store,conf.users):new ZenTao(conf.nativeUrl!,clock,conf.mode,conf.selfNotice?conf.access!.productIds![0]:undefined);
     const pilot=conf.selfNotice?productionNotice(conf,clock):undefined;
+    const gateway=conf.mode==="synthetic"?new Synthetic(store,conf.users):
+      new ZenTao(conf.nativeUrl!,clock,conf.mode,pilot?conf.access!.productIds![0]:undefined,pilot?.demo);
     const current=()=>{
       const c=loadConfig(dir);
       if(c.mode!==conf.mode || c.nativeUrl!==conf.nativeUrl || c.access?.origin!==conf.access?.origin)changed();

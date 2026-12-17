@@ -26,6 +26,7 @@ export function validateApplication(config:Config,settings:Settings,strict=true)
     productionNotice(config,Date.now).validate(config,settings);
     return;
   }
+  if(settings.limits.quota.max==="unlimited")throw Error("演示以外必须明确限额");
   if(config.mode!=="zentao-22.6" || !settings.app)throw Error("真实渠道须配置原生模式与应用");
   fixedWorkbenchUrl(settings.app.workbenchUrl);
   const collector=config.users.find(u=>u.account===settings.collector && u.purpose==="collector");

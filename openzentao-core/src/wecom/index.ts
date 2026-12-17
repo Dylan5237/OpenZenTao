@@ -277,12 +277,13 @@ export class Wecom implements Channel {
     // Legacy simulated receipts remain inspectable. Never replay them on a live channel.
     return row.source===this.instance(settings) || (!row.source && settings.channel==="simulated");
   }
-  private attemptsInWindow(now: number, settings: Settings): number {
-    const {windowMs} = settings.limits.quota;
+  private quotaExhausted(now: number, settings: Settings): boolean {
+    const {windowMs,max} = settings.limits.quota;
+    if(max==="unlimited")return this.auth.gateway.mode!=="production";
     const start = this.auth.gateway.mode==="production" ? now-windowMs : Math.floor(now / windowMs) * windowMs;
     const lifetime=settings.limits.quota.lifetimeMax;
     if(lifetime!==undefined && Number(this.store.db.prepare("SELECT count(*) n FROM wecom_quota").get()!.n)>=lifetime)
-      return settings.limits.quota.max;
+      return true;
     // A token refresh reserves a second POST under the original message id plus ".refresh".
     // Keep both reservations, but attribute them to the same source as the original message.
     const row = this.store.db.prepare(`
@@ -297,7 +298,7 @@ export class Wecom implements Channel {
       JOIN wecom_messages m ON m.id = replace(usage.message_id, '.refresh', '')
       WHERE m.source = ? OR (m.source = '' AND ? = 'simulated')
     `).get(start, start, this.instance(settings), settings.channel);
-    return Number(row ? row.n : 0);
+    return Number(row ? row.n : 0)>=max;
   }
 
   /** Called once when this process owns the data directory exclusively. */
@@ -375,7 +376,7 @@ export class Wecom implements Channel {
         return { status: "expired" } as const;
       }
       if (now < num(row.next_attempt_at)) return { status: "lost" } as const;
-      if (this.attemptsInWindow(now, settings) >= settings.limits.quota.max) {
+      if (this.quotaExhausted(now, settings)) {
         return { status: "quota" } as const;
       }
       const marked = this.store.db.prepare(
@@ -455,7 +456,7 @@ export class Wecom implements Channel {
     if(this.transport.name==="blocked")return "stopped";
     const settings = this.currentSettings();
     if (!settings || settings.channel === "disabled") return "disabled";
-    if (this.attemptsInWindow(this.auth.time(), settings) >= settings.limits.quota.max) {
+    if (this.quotaExhausted(this.auth.time(), settings)) {
       return "stopped";
     }
     return settings.channel;
@@ -1177,7 +1178,7 @@ export class Wecom implements Channel {
         continue;
       }
       if (preCfg.quiet && inQuiet(preCfg.quiet, preNow)) continue;
-      if (this.attemptsInWindow(preNow, preSettings) >= preSettings.limits.quota.max) {
+      if (this.quotaExhausted(preNow, preSettings)) {
         addGap(gaps, "QUOTA_STOPPED");
         break;
       }

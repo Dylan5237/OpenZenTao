@@ -197,3 +197,32 @@ test("未知回执不重发，跨午夜按滚动 24 小时计数，重启后保�
   w.now+=5*60*minute;await w.tick();assert.equal(w.posts.length,2);
   w.start();w.now+=day;w.rows.push(w.bug(3));await w.tick();assert.equal(w.posts.length,2);
 });
+
+test("经单独批准的测试账号只投本轮记录给原唯一收件人，不继承其权限或累计上限",async t=>{
+  const w=pilot(t);
+  w.settings.limits.quota.max="unlimited";
+  assert.throws(()=>w.start());
+  w.ticket.maximum="unlimited";
+  assert.throws(()=>w.start());
+  const prefix="【OpenZenTao演示-only】";
+  w.ticket.demo={owner:"receiver",originalProduct:7,projectId:6,executionId:8,prefix};
+  assert.throws(()=>w.start());
+  w.db.exec("UPDATE notification_recipient_grants SET zentao_account='receiver',allowed_products_json='[7]'");
+  w.rows.push({...w.task(10),deadline:"2026-12-16"});
+  w.start();await w.tick();
+  w.now+=minute;
+  const task={...w.task(34),title:prefix+"验收",projectId:6};
+  w.rows.push({...task,executionId:5},{...task,id:35,openedBy:"someone"},w.task(36),w.bug(66));
+  await w.tick();
+  assert.equal(w.posts.length,0);
+  w.rows.push({...task,id:37},{...w.bug(68),openedBy:"owner",assignedTo:"owner",title:prefix+"验收反馈"});
+  w.now+=minute;
+  for(let i=0;i<5;i++)w.rows.push({...task,id:41+i,assignmentId:100+i});
+  assert.equal((await w.tick()).accepted,7);
+  assert.ok(w.posts.every(p=>p.touser==="test-id"));
+  assert.equal(w.service.store.db.prepare("select count(*) n from wecom_quota").get().n,7);
+  w.start();await w.tick();assert.equal(w.posts.length,7);
+  w.policy.access.revoked=["receiver"];w.save();
+  w.now+=minute;w.rows.push({...task,id:65,assignmentId:165,assignmentAt:w.now});await w.tick();
+  assert.equal(w.posts.length,7);
+});
