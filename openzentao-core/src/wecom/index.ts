@@ -6,6 +6,7 @@ import { Discovery, initDiscovery, type Candidate, type Destination } from "./di
 import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
 import { BztError, denied } from "../core/errors.js";
 import type { Context, Output } from "../core/model.js";
+import { allows } from "../core/policy.js";
 import type { Store } from "../core/store.js";
 import { changed, hash, type Authority } from "../core/trust.js";
 import { query } from "../domain/query.js";
@@ -878,7 +879,7 @@ export class Wecom implements Channel {
               const runtime = runtimes.get(account);
               if (now < expiresAt && now < linkExpiresAt && cfg && runtime) {
                 if (runtime.state === "ready" && runtime.ctx && runtime.sessionId) {
-                  const state: EventState = { kind: "task_rescheduled", deadline: change.deadline, actionId: change.actionId };
+                  const state: EventState = { kind: "task_rescheduled", deadline: change.deadline, actionId: change.actionId, reason:change.reason };
                   const eventRow: EventRow = {
                     event_kind: "task_rescheduled",
                     object_kind: "task",
@@ -1445,9 +1446,32 @@ export class Wecom implements Channel {
         if(!owned || !validateEvent(new ContextView(recipientCtx),row,state,actual,now) ||
           (freshCollector && !validateEvent(new ContextView(freshCollector),row,state,actual,now,true)))changed();
       };
+      // Rebuild from the authorized snapshot. Do not render the stored queue body or collector titles.
+      const feedback=settings.feedbackProducts?.find(p=>p.productId===row.product_id);
+      const issue=(state.kind==="bug_accepted" || state.kind==="bug_release_check") && !cfg.feedback?.minimalOnly
+        ? feedback?.issues?.find(i=>i.id===row.object_id) : undefined;
+      const task=row.object_kind==="task"?view.task(row.object_id):undefined;
+      const visible=(kind:"product"|"member"|"release",account?:string)=>recipientCtx.snapshot.rows.find(r=>
+        r.kind===kind && r.productId===row.product_id && !recipientCtx.snapshot.unavailable.includes(kind) &&
+        (r.kind!=="release" || (state.kind==="bug_release_check" && state.releaseIds.includes(r.id))) &&
+        (r.kind!=="member" || r.account===account) && allows(recipientCtx.principal,r));
+      const change=state.kind==="task_rescheduled" || state.kind==="manager_rescheduled"?state:undefined;
+      const action=change?task?.deadlineEvents?.find(a=>a.actionId===change.actionId):undefined;
       const outgoing: OutgoingMessage = {
         assertCurrent, minimalOnly:cfg.feedback?.minimalOnly===true,
-        approvedProduct:settings.feedbackProducts?.find(p=>p.productId===row.product_id)?.name,
+        approvedProduct:feedback?.name,
+        template:{
+          product:task?visible("product")?.title:undefined,
+          name:task?.title??issue?.title??(state.kind==="design_handoff"?view.story(row.object_id)?.title:undefined),
+          module:task?.moduleId ? settings.taskModules?.find(m=>m.productId===row.product_id &&
+            m.moduleId===task.moduleId)?.name : issue?.module,
+          release:state.kind==="bug_release_check" && !cfg.feedback?.minimalOnly?visible("release")?.title:undefined,
+          deadline:change?.deadline??task?.deadline??undefined,previousDeadline:action?.from,
+          reason:change?.reason??action?.reason,at:action?.at,
+          operator:action?.actor && (action.actor===row.account || visible("member",action.actor))?action.actor:null,
+          featureId:state.kind==="design_handoff"?state.featureId:undefined,
+          items:state.kind==="task_digest"?state.items.map(i=>({...i,name:view.task(i.id)?.title})):undefined
+        },
         ...(live?{commitPost}:{}),
         beforePost:async()=>{
           if(freshCollector)await this.auth.recheck(freshCollector,true);

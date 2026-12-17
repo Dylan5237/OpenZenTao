@@ -78,7 +78,7 @@ test("仅在实际 POST 持久预占，刷新无效令牌的第二次 POST 另�
   assert.equal(count("wecom_quota"),2);
   assert.equal(count("wecom_receipts"),1);
   assert.equal(calls.posts[0].touser,"bob.simulated");
-  assert.match(calls.posts[0].textcard.url,/^https:\/\/workbench\.example\.test\/#ref=[a-zA-Z0-9_-]+$/);
+  assert.match(calls.posts[0].markdown.content,/https:\/\/workbench\.example\.test\/#ref=[a-zA-Z0-9_-]+\)$/);
   assert.equal(JSON.stringify(w.store.db.prepare("SELECT * FROM wecom_receipts").all()).includes("injected-receipt"),false);
   assert.deepEqual(q.recoverInterrupted(),{unknown:0,released:0});
   await q.tick();assert.equal(calls.posts.length,2);
@@ -177,7 +177,7 @@ test("真实驱动继承策略静默，取令牌期间跨入静默也等到重�
   }
 });
 
-test("反馈受理只出站经管理员授权的产品名、编号和固定文案，不转发缺陷原文",async t=>{
+test("反馈受理仅出站经管理员核准的对外文案，不转发缺陷原文",async t=>{
   const {s,w,calls,q}=queue(t);
   s.recipients=s.recipients.filter(r=>r.account==="bob");
   s.recipients[0].events=["bug_accepted"];
@@ -189,8 +189,16 @@ test("反馈受理只出站经管理员授权的产品名、编号和固定文�
   await q.tick();w.advance(2000);
   w.gateway.data.push({...w.gateway.data.find(r=>r.id===401),id:772,title:"隐私内容",feedbackBy:"sample-b",openedAt:w.now()});
   const r=await q.tick();assert.equal(r.accepted,1,JSON.stringify(r));
-  assert.match(calls.posts[0].textcard.description,/协作演示.*#772.*已受理/);
+  assert.match(calls.posts[0].markdown.content,/协作演示[\s\S]*#772[\s\S]*已受理/);
   assert.doesNotMatch(JSON.stringify(calls.posts),/隐私内容|sample-b/);
+  s.feedbackProducts[0].issues=[{id:773,title:"【测试】导出统计",module:"报表中心"}];
+  w.advance(2000);
+  w.gateway.data.push({...w.gateway.data.find(r=>r.id===401),id:773,title:"内部摘要",feedbackBy:"sample-b",openedAt:w.now()});
+  assert.equal((await q.tick()).accepted,1);
+  const body=calls.posts.at(-1);
+  assert.equal(body.msgtype,"markdown");
+  assert.match(body.markdown.content,/> 问题：#773 【测试】导出统计\n> 模块：报表中心/);
+  assert.doesNotMatch(JSON.stringify(body),/内部摘要|sample-b/);
 });
 
 test("获取令牌期间撤销另一接收人，不应终止当前接收人的合规出站", async t => {
@@ -270,4 +278,16 @@ test("其他渠道扫描不会消耗或取消模拟渠道尚未投递的确认�
   mock.limits.quota.max=20;
   assert.equal((await w.wecom.tick()).accepted, 1);
   assert.equal(calls.posts.length, 0);
+});
+
+test("原生管理改期按产品与模块双重匹配核准的归属名称",async t=>{
+  const {w,s,q,edit,calls}=queue(t);
+  w.gateway.data.find(r=>r.id===201).moduleId=8;
+  s.taskModules=[{productId:2,moduleId:8,name:"其他产品"},{productId:1,moduleId:8,name:"报表中心"}];
+  assert.equal(settingsSchema.safeParse({...s,taskModules:[s.taskModules[1],s.taskModules[1]]}).success,false);
+  await q.tick();edit();await q.tick();
+  const md=calls.posts[0].markdown.content;
+  assert.match(md,/> 归属：.*报表中心/);
+  assert.match(md,/> 原因：未填写/);
+  assert.doesNotMatch(md,/其他产品/);
 });

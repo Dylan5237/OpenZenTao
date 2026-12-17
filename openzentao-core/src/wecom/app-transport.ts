@@ -1,3 +1,4 @@
+import { renderNotice } from "./templates.js";
 import { createHash } from "node:crypto";
 import type { Settings } from "./settings.js";
 import type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
@@ -19,8 +20,8 @@ export type AppPayload = {
 } | {
   readonly touser:string;
   readonly agentid:number;
-  readonly msgtype:"text";
-  readonly text:{readonly content:string};
+  readonly msgtype:"markdown";
+  readonly markdown:{readonly content:string};
   readonly enable_duplicate_check:1;
   readonly duplicate_check_interval:1800;
 };
@@ -187,12 +188,17 @@ export function buildAppPayload(
   const summary=label && event==="bug_accepted" && message.target.kind==="bug" &&
     Number.isSafeInteger(message.target.id) && message.target.id>0 && /^[\p{L}\p{N} _（）()-]{1,48}$/u.test(label)
     ? label+"，您反馈的问题已确认为 Bug #"+message.target.id+"，已受理。" : undefined;
-  if(message?.minimalOnly){
-    if(message.target?.kind!=="bug" || !Number.isSafeInteger(message.target.id) || message.target.id<1 ||
-       (event!=="bug_accepted" && event!=="bug_release_check"))return null;
-    const content=summary??("您反馈的问题已确认为 Bug #"+message.target.id+
-      (event==="bug_accepted"?"，已受理。":"，隔离模拟发布核对，验收未核实。"));
-    return Object.freeze({touser:recipient,agentid:agentId,msgtype:"text" as const,text:Object.freeze({content}),
+  if(message && (message.template || message.minimalOnly)){
+    const bug=event==="bug_accepted" || event==="bug_release_check";
+    if(message.minimalOnly && !bug)return null;
+    const kind=bug?"bug":event==="task_digest"?"digest":event==="design_handoff"?"story":"task";
+    if(message.target.kind!==kind || !Number.isSafeInteger(message.target.id) ||
+      (kind!=="digest" && message.target.id<1))return null;
+    const fields=bug?{...(message.minimalOnly?{}:message.template),product:label}:message.template!;
+    const content=renderNotice(message.event,message.target.id,fields,
+      message.minimalOnly?undefined:workbenchBase+"#ref="+ref);
+    if(!content)return null;
+    return Object.freeze({touser:recipient,agentid:agentId,msgtype:"markdown" as const,markdown:Object.freeze({content}),
       enable_duplicate_check:1 as const,duplicate_check_interval:1800 as const});
   }
   const textcard = Object.freeze({

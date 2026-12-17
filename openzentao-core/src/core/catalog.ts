@@ -68,7 +68,7 @@ const descriptions: Record<Method,string> = {
   query_builds:"查询构建及修复关联", my_work:"查询当前指派给本人的需求、任务与 Bug",
   get_detail:"按类型和编号重新读取详情", preview_operation:"预览变更、影响与提醒。必须本人另行确认",
   confirm_operation:"执行已经本人独立确认的操作，禁止更改参数", get_operation:"按操作编号核对回执与未决项",
-  list_notifications:"查看本人获准接收的消息和回执", open_link:"按消息引用重新核实当前权限并打开详情",
+  list_notifications:"只读分页查看本人获准接收的通知，按 event 和结构化字段处理，渠道受理不代表送达", open_link:"按本人通知 ref 重新核验接收和业务权限，返回当前详情或个人任务汇总，禁止解析消息正文代替授权",
 };
 const samples:Partial<{[M in Method]:Input<M>}>={
   whoami:{},capabilities:{},query_products:{},query_members:{productId:1},

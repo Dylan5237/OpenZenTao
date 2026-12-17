@@ -32,8 +32,15 @@ export const settingsSchema = z.strictObject({
     workbenchUrl:z.url({protocol:/^https$/}).max(512)}).optional(),
   collector: account,
   // Public-facing labels explicitly reviewed by the operator. Raw titles never leave the service.
-  feedbackProducts: z.array(z.strictObject({productId:z.int().positive(),name:z.string().trim()
+  feedbackProducts: z.array(z.strictObject({productId:z.int().positive(),
+    issues:z.array(z.strictObject({id:z.int().positive(),title:z.string().trim().min(1).max(120),
+      module:z.string().trim().min(1).max(60).optional()})).max(1000)
+      .refine(rows=>new Set(rows.map(r=>r.id)).size===rows.length,"对外问题编号重复").optional(),
+    name:z.string().trim()
     .min(1).max(48).regex(/^[\p{L}\p{N} _（）()-]+$/u)})).max(1000).optional(),
+  taskModules:z.array(z.strictObject({productId:z.int().positive(),moduleId:z.int().positive(),
+    name:z.string().trim().min(1).max(60)})).max(1000)
+    .refine(rows=>new Set(rows.map(r=>r.productId+":"+r.moduleId)).size===rows.length,"任务模块标签重复").optional(),
   schedule:scheduleSchema.optional(),
   recipients: z.array(recipientSchema).max(1000),
   limits: z.strictObject({

@@ -18,7 +18,7 @@ const manager=z.strictObject({kind:z.literal("manager_rescheduled"),actionId:pos
 const feedback={proof:z.string().regex(/^[a-f0-9]{64}$/),openedAt:z.int().positive()};
 export const eventStateSchema=z.discriminatedUnion("kind",[
   assignment,risk,summary,manager,
-  z.strictObject({kind:z.literal("task_rescheduled"),deadline:day,actionId:positive.optional()}),
+  z.strictObject({kind:z.literal("task_rescheduled"),deadline:day,actionId:positive.optional(),reason:z.string().max(500).optional()}),
   z.strictObject({kind:z.literal("design_handoff"),featureId:positive,storyVersion:positive,reviewActionId:positive}),
   z.strictObject({kind:z.literal("bug_accepted"),...feedback}),
   z.strictObject({kind:z.literal("bug_release_check"),...feedback,resolvedBuildId:positive,releaseIds:z.array(positive).nonempty()}),

@@ -1,6 +1,8 @@
 import { mkdirSync, existsSync, copyFileSync, writeFileSync, lstatSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventKinds } from "../dist/core/result.js";
+import { renderNotice } from "../dist/wecom/templates.js";
 import { tools, unsupported } from "../dist/core/catalog.js";
 import { openapi, toolsToMcpTools } from "../dist/adapters/spec.js";
 
@@ -25,6 +27,19 @@ export function buildAccess(where) {
     .map(t=>[t.name,t.inputSchema.examples[0]])));
   json("tools.json",toolsToMcpTools(tools));
   json("unsupported.json",unsupported);
+  const fields={product:"协作演示",module:"报表中心",name:"【测试】核对导出结果",
+    previousDeadline:"2030-04-08",deadline:"2030-04-11",reason:"【测试】等待联调窗口",
+    operator:"demo",at:Date.parse("2030-04-07T10:00:00+08:00"),featureId:102,release:"演示版本",
+    items:[{id:201,risk:"today",name:"【测试】核对导出结果",deadline:"2030-04-11"}]};
+  json("notification-templates.json",{
+    version:"1.0",purpose:"display-examples-only",sendTool:null,
+    list:"list_notifications",open:"open_link",examples:eventKinds.map(event=>{
+      const kind=event==="task_digest"?"digest":event.startsWith("bug_")?"bug":event==="design_handoff"?"story":"task";
+      const content=renderNotice(event,{digest:0,bug:401,story:104,task:201}[kind],fields);
+      if(!content)throw Error("通知样例生成失败 "+event);
+      return {event,kind,simulationOnly:["bug_release_check","design_handoff"].includes(event),format:"markdown",content};
+    })
+  });
   for(const name of ["ACCESS.md","CAPABILITIES.md","NOTIFICATIONS.md"])copyFileSync(join(root,"docs",name),join(out,name));
   copyFileSync(join(root,"dist/core/transport.js"),join(out,"dist/core/transport.js"));
   writeFileSync(join(out,"dist/core/catalog.js"),"export const tools = "+JSON.stringify(tools)+";\n");

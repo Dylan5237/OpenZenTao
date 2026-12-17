@@ -26,6 +26,7 @@ export type OutgoingMessage = {
   /** Minimal feedback recipients have no ZenTao account or link. */
   readonly minimalOnly?:boolean;
   readonly approvedProduct?:string;
+  readonly template?: import("./templates.js").NoticeFields;
   readonly title: string;
   readonly body: string;
   /** High-entropy opaque deep-link reference. Contains no business identifiers. */

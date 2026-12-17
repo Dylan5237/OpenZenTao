@@ -223,6 +223,7 @@ async function collectAccess(root, out) {
     "CAPABILITIES.md",
     "openapi.json",
     "tools.json",
+    "notification-templates.json",
     "examples.json",
     "unsupported.json",
     "scripts/approve.mjs",

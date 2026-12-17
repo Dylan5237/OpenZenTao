@@ -18,9 +18,11 @@ test("从实际改期回读到应用卡片，只带授权引用，重新鉴权�
   assert.equal(cards.length,1);
   const [card]=cards;
   assert.equal(card.touser,"alice.simulated");
-  assert.match(card.textcard.url,/^https:\/\/workspace\.example\.invalid\/#ref=[a-zA-Z0-9_-]{24,128}$/);
-  assert.ok(!JSON.stringify(card).includes("2026-12-20"));
-  const ref=card.textcard.url.split("#ref=")[1];
+  assert.equal(card.msgtype,"markdown");
+  const url=card.markdown.content.match(/\[打开禅道工作台\]\(([^)]+)\)/)[1];
+  assert.match(url,/^https:\/\/workspace\.example\.invalid\/#ref=[a-zA-Z0-9_-]{24,128}$/);
+  assert.match(card.markdown.content,/【任务改期】[\s\S]*截止日：.*→ <font color="warning">2026-12-20<\/font>/);
+  const ref=url.split("#ref=")[1];
   const list=await world.call("list_notifications",{});
   assert.equal(list.data.items[0].ref,ref);
   assert.match(list.data.items[0].receipt.receiptId,/^wxapp-[a-f0-9]{64}$/);

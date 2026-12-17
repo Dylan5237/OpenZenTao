@@ -549,7 +549,7 @@ test("bug_accepted 卡片与最小反馈仅表述已受理，不宣称验收", a
       makeOptions(),
       async (body) => {
         card = body.textcard ?? null;
-        text = body.text ?? null;
+        text = body.markdown ?? null;
         return { errcode: 0, msgid: "m-bug-accepted" };
       },
       () => NOW,
