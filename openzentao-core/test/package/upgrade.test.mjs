@@ -181,9 +181,23 @@ test("同版本双包构建到新目录完成升级演练并输出脱敏证据",
   assert.equal(evidence.rollback.opened, true);
   assert.equal(evidence.rollback.latestBusinessReadable, true);
   assert.equal(evidence.rollback.oldOperationsReadable, true);
+  assert.equal(evidence.rollback.newOperationReadable, true);
+  assert.equal(evidence.rollback.newOperationErrorCode, null);
+  assert.equal(evidence.rollback.blocked, false);
   assert.equal(evidence.rollback.revocationEnforced, true);
-  assert.equal(evidence.rollback.tickNoOutbound, true);
   assert.equal(evidence.rollback.ledgerPreserved, true);
+  const noSideEffects = { writes: 0, sends: 0, ticks: 0 };
+  assert.deepEqual(evidence.rollback.inspectionCalls, noSideEffects);
+  assert.equal(evidence.rollback.latestBackup.verified, true);
+  assert.equal(evidence.rollback.latestBackup.untouched, true);
+  assert.deepEqual(evidence.rollback.matchingPackageRecovery, {
+    isolated: true,
+    newOperationReadable: true,
+    latestBusinessReadable: true,
+    revocationEnforced: true,
+    ledgerPreserved: true,
+    inspectionCalls: noSideEffects,
+  });
   assert.equal(evidence.safety.wroteOutsideWorker, false);
   assert.equal(evidence.safety.usedExistingState, false);
   assert.equal(evidence.safety.nativeAccess, false);

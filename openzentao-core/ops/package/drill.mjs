@@ -9,12 +9,13 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { verifyCandidate } from "./build.mjs";
 
@@ -66,7 +67,7 @@ function treeSummary(root) {
 function copyTree(src, dest) {
   const stat = lstatSync(src);
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("备份来源不是常规目录");
-  mkdirSync(dest);
+  mkdirSync(dest, { mode: 0o700 });
   const names = readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of names) {
     const from = join(src, entry.name);
@@ -76,6 +77,30 @@ function copyTree(src, dest) {
     if (childStat.isDirectory()) copyTree(from, to);
     else if (childStat.isFile()) copyFileSync(from, to);
     else throw new Error("备份来源包含非常规文件");
+  }
+}
+
+export async function backupStoppedState(source, target) {
+  assert.ok(lstatSync(source).isDirectory(), "备份来源必须是常规目录");
+  const src = realpathSync(source);
+  const targetPath = resolve(target);
+  const dest = join(realpathSync(dirname(targetPath)), basename(targetPath));
+  const rel = relative(src, dest);
+  assert.ok(isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`), "备份目标不得位于来源目录内");
+  const leaseFile = join(src, "core.sqlite.lease");
+  assert.ok(lstatSync(leaseFile).isFile() && lstatSync(join(src, "core.sqlite")).isFile(), "缺少状态台账或服务租约");
+  const { DatabaseSync } = await import("node:sqlite");
+  // 备份排斥 Core 的写租约。只读打开避免把备份自己生成的租约日志带进副本。
+  const lease = new DatabaseSync(leaseFile, { readOnly: true });
+  try {
+    lease.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE");
+    const summary = treeSummary(src);
+    copyTree(src, dest);
+    assert.deepEqual(treeSummary(src), summary, "备份期间来源状态变化");
+    assert.deepEqual(treeSummary(dest), summary, "备份与来源状态不一致");
+    return summary;
+  } finally {
+    lease.close();
   }
 }
 
@@ -338,8 +363,14 @@ async function checkCapabilities(client) {
   return { mode: data.mode, channel: data.channel };
 }
 
-async function getOperation(client, opId) {
-  const data = await invokeData(client, "get_operation", { opId });
+export async function getOperation(client, opId) {
+  const reply = await client.invoke("get_operation", { opId });
+  if (reply.status === 502 && reply.body?.ok === false && reply.body.error?.code === "OUTPUT_SCHEMA") {
+    const error = new Error("OUTPUT_SCHEMA");
+    error.code = "OUTPUT_SCHEMA";
+    throw error;
+  }
+  const data = assertReply(reply, "get_operation");
   assert.equal(data.opId, opId);
   return data;
 }
@@ -440,19 +471,7 @@ async function drillNative(workDir, source, archivePath, archive) {
     const stat = lstatSync(path);
     assert.ok(stat.isDirectory() && !stat.isSymbolicLink());
   }
-  // Use the server's own exclusion protocol while copying the complete state.
-  const leaseFile = join(source, "core.sqlite.lease");
-  assert.ok(lstatSync(leaseFile).isFile());
-  const lease = new DatabaseSync(leaseFile);
-  let stateDigest;
-  try {
-    lease.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE");
-    stateDigest = treeSummary(source).digest;
-    copyTree(source, backup);
-    assert.ok(treeSummary(source).digest === stateDigest && treeSummary(backup).digest === stateDigest);
-  } finally {
-    lease.close();
-  }
+  const { digest: stateDigest } = await backupStoppedState(source, backup);
   const evidence = json(backup, "evidence.json");
   const conf = json(backup, "server.json");
   assert.ok(evidence.ok && evidence.source === "isolated" && evidence.partial?.status === "partial");
@@ -491,25 +510,28 @@ async function drillNative(workDir, source, archivePath, archive) {
     const { openService } = await import(url.href);
     const { app, channel, gateway, store } = openService(dir);
     let dispatched = 0;
-    gateway.write = async () => { dispatched++; throw new Error("演练禁止原生写入"); };
+    let sendAttempts = 0;
     try {
-      const call = async (name, input) => (await app.invoke(name, input, personal)).body;
+      gateway.write = async () => { dispatched++; throw new Error("演练禁止原生写入"); };
+      channel.transport.send = async () => { sendAttempts++; throw new Error("演练禁止模拟投递"); };
+      const client = { invoke: (name, input) => app.invoke(name, input, personal) };
+      const call = async (name, input) => (await client.invoke(name, input)).body;
       for (const op of initial.ops) {
-        const receipt = await call("get_operation", { opId: op.opId });
-        assert.ok(receipt.ok && receipt.data.status === op.status &&
-          JSON.stringify(receipt.data.steps) === JSON.stringify(op.steps));
+        const receipt = await getOperation(client, op.opId);
+        assert.equal(receipt.status, op.status);
+        assert.deepEqual(receipt.steps, op.steps);
       }
       const move = initial.ops.find(op => op.changes[0].kind === "task.reschedule" && op.status === "confirmed");
       const task = await call("get_detail", { kind: "task", id: move.steps[0].id });
       assert.ok(task.ok && task.data.deadline === move.changes[0].deadline);
       const tick = await channel.tick();
+      if (sendAttempts !== 0 || tick.sent !== 0) throw new Error("LAB_QUEUE_NOT_QUIET");
       const notices = await call("list_notifications", {});
       assert.ok(notices.ok && notices.data.items.length === 0);
-      if (tick.sent !== 0) throw new Error("LAB_QUEUE_NOT_QUIET");
       assert.ok(dispatched === 0 && readLedger(store.db).digest === initial.digest);
       phases.push({ phase, filesMatched: files, stateMatched: true, receiptsVerified: initial.ops.length,
         partialPreserved: true, taskMatched: true, channel: channel.status(), recipientRemainedRevoked: true,
-        dispatched, sent: tick.sent });
+        dispatched, sendAttempts, sent: tick.sent });
     } finally {
       app.close();
     }
@@ -705,17 +727,13 @@ async function main() {
     assert.ok(firstStop.graceful && firstStop.code === 0, "首次服务未优雅退出");
 
     const appSourceSummary = treeSummary(coreAppDir);
-    const stateSourceSummary = treeSummary(stateDir);
     const snapshotRoot = join(workDir, "snapshot");
     mkdirSync(snapshotRoot);
     const snapshotApp = join(snapshotRoot, "app");
     const snapshotState = join(snapshotRoot, "state");
     copyTree(coreAppDir, snapshotApp);
-    copyTree(stateDir, snapshotState);
-    const appBackupSummary = treeSummary(snapshotApp);
-    const stateBackupSummary = treeSummary(snapshotState);
-    assert.deepEqual(appBackupSummary, appSourceSummary);
-    assert.deepEqual(stateBackupSummary, stateSourceSummary);
+    const stateSourceSummary = await backupStoppedState(stateDir, snapshotState);
+    assert.deepEqual(treeSummary(snapshotApp), appSourceSummary);
 
     const upgradeExtractDir = join(workDir, "upgrade-extract");
     extractArchive(coreArchivePath, upgradeExtractDir, coreArchive);
@@ -752,6 +770,7 @@ async function main() {
       upgradeStop = await stopCore(upgrade.run);
     }
     assert.ok(upgradeStop.graceful && upgradeStop.code === 0, "重装后服务未优雅退出");
+    const stateAfterReinstall = treeSummary(stateDir);
 
     assert.deepEqual(treeSummary(snapshotApp), appSourceSummary);
     assert.deepEqual(treeSummary(snapshotState), stateSourceSummary);
@@ -783,6 +802,8 @@ async function main() {
       restoreStop = await stopCore(restored.run);
     }
     assert.ok(restoreStop.graceful && restoreStop.code === 0, "恢复后服务未优雅退出");
+    assert.deepEqual(treeSummary(stateDir), stateAfterReinstall);
+    assert.deepEqual(treeSummary(snapshotState), stateSourceSummary);
 
     const detailDigest = sha256(JSON.stringify(detailBaseline));
     const evidence = {
@@ -839,6 +860,7 @@ async function main() {
       },
       backup: {
         verified: true,
+        stateLeaseHeld: true,
         appDigest: appSourceSummary.digest,
         appFiles: appSourceSummary.files,
         appBytes: appSourceSummary.bytes,
@@ -857,6 +879,7 @@ async function main() {
       restore: {
         restoredToAnotherDirectory: true,
         snapshotVerified: true,
+        sourceStatePreserved: true,
         taskVerified: true,
         operationUnchanged: true,
         channelSimulated: true,
@@ -873,14 +896,18 @@ async function main() {
       proof,
     ]);
     const evidencePath = join(workDir, "evidence.json");
-    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + "\n", "utf8");
+    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + "\n", { flag: "wx" });
     evidenceWritten = true;
     console.log(relative(PROJECT_ROOT, evidencePath).split(sep).join("/"));
   } catch (error) {
-    let message = native && error instanceof Error && error.message === "LAB_QUEUE_NOT_QUIET"
-      ? "LAB_QUEUE_NOT_QUIET，恢复扫描产生模拟投递，请核对备份后的新增原生动作与旧消息去重记录" :
-      native ? "请核对专属实验实例、已停机的验收状态、当前授权和回执一致性" :
-      error instanceof Error ? error.message : String(error);
+    let message = error instanceof Error ? error.message : String(error);
+    if (error?.code === "OUTPUT_SCHEMA") {
+      message = "OUTPUT_SCHEMA，保持停写停发并保留完整最新状态。用写入该回执的匹配程序在独立副本中按原操作编号核对";
+    } else if (native) {
+      message = message === "LAB_QUEUE_NOT_QUIET"
+        ? "LAB_QUEUE_NOT_QUIET，已拦截恢复扫描的模拟投递，请核对备份后的新增原生动作与旧消息去重记录"
+        : "请核对专属实验实例、已停机的验收状态、当前授权和回执一致性";
+    }
     for (const secret of secrets) {
       if (typeof secret === "string" && secret.length >= 4) message = message.split(secret).join("[redacted]");
     }
@@ -909,4 +936,4 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

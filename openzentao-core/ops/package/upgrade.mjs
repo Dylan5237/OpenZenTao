@@ -16,6 +16,7 @@ import {
 import { hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { backupStoppedState, getOperation } from "./drill.mjs";
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const WORKER_ROOT = resolve(PROJECT_ROOT, ".local", "upgrade-worker");
@@ -258,7 +259,7 @@ function configureSimulatedSettings(stateDir) {
   assert.ok(FIXED_NOW % settings.limits.quota.windowMs < settings.limits.quota.windowMs - 3600000);
 }
 
-async function openChecked(modules, stateDir, active) {
+async function openChecked(modules, stateDir, active, { inspectOnly = false } = {}) {
   assertSyntheticState(stateDir);
   const service = modules.runtime.openService(stateDir);
   active.add(service);
@@ -270,11 +271,13 @@ async function openChecked(modules, stateDir, active) {
     assert.ok(service.app && service.channel && typeof service.channel.tick === "function");
     const writes = { count: 0 };
     const outbound = { count: 0 };
+    const ticks = { count: 0 };
     const gateway = service.gateway;
     assert.equal(typeof gateway.write, "function");
     const originalWrite = gateway.write.bind(gateway);
     gateway.write = async (...args) => {
       writes.count += 1;
+      if (inspectOnly) throw new Error("回退核对禁止业务写入");
       return originalWrite(...args);
     };
     const transport = service.channel.transport;
@@ -282,9 +285,16 @@ async function openChecked(modules, stateDir, active) {
     const originalSend = transport.send.bind(transport);
     transport.send = async (...args) => {
       outbound.count += 1;
+      if (inspectOnly) throw new Error("回退核对禁止消息投递");
       return originalSend(...args);
     };
-    return { service, stateDir, writes, outbound };
+    if (inspectOnly) {
+      service.channel.tick = async () => {
+        ticks.count += 1;
+        throw new Error("回退核对禁止运行通知扫描");
+      };
+    }
+    return { service, stateDir, writes, outbound, ticks };
   } catch (error) {
     active.delete(service);
     try {
@@ -316,6 +326,12 @@ function makeCaller(entry) {
     const reply = await entry.service.app.invoke(name, input, token);
     return { status: reply.status, body: reply.body };
   };
+}
+
+function inspectionCalls(entry) {
+  const calls = { writes: entry.writes.count, sends: entry.outbound.count, ticks: entry.ticks.count };
+  assert.deepEqual(calls, { writes: 0, sends: 0, ticks: 0 }, "回退核对触发了业务写入、消息投递或扫描");
+  return calls;
 }
 
 function expectOk(reply, label) {
@@ -634,7 +650,7 @@ async function main() {
     const snapshotApp = join(snapshotRoot, "app");
     const snapshotState = join(snapshotRoot, "state");
     copyTree(first.coreAppDir, snapshotApp);
-    copyTree(stateDir, snapshotState);
+    await backupStoppedState(stateDir, snapshotState);
     const snapAppSummary = treeSummary(snapshotApp);
     const snapStateSummary = treeSummary(snapshotState);
     assert.equal(snapAppSummary.digest, treeSummary(first.coreAppDir).digest);
@@ -929,18 +945,24 @@ async function main() {
     assert.ok(liveLedger.ops.some((op) => op.id === reschedule2.opId));
     assert.ok(!round1Ledger.ops.some((op) => op.id === reschedule2.opId));
 
-    // ---------- 保留最新 state 的应用回退（仅合成） ----------
+    const liveStateSummary = treeSummary(stateDir);
+    const latestBackup = join(workDir, "latest-backup");
+    await backupStoppedState(stateDir, latestBackup);
+    assert.deepEqual(treeSummary(latestBackup), liveStateSummary);
+    await assert.rejects(() => backupStoppedState(snapshotState, stateDir), { code: "EEXIST" });
+    assert.deepEqual(treeSummary(stateDir), liveStateSummary, "旧快照不得覆盖最新状态");
+
+    // ---------- 用最新备份的独立副本检查旧应用 ----------
     const rollbackRoot = join(workDir, "rollback-latest");
     mkdirSync(rollbackRoot);
     const rollbackApp = join(rollbackRoot, "app");
     const rollbackState = join(rollbackRoot, "state");
     copyTree(snapshotApp, rollbackApp);
-    copyTree(stateDir, rollbackState);
+    copyTree(latestBackup, rollbackState);
     assert.equal(treeSummary(rollbackApp).digest, snapAppSummary.digest);
-    assert.equal(treeSummary(rollbackState).digest, treeSummary(stateDir).digest);
+    assert.deepEqual(treeSummary(rollbackState), liveStateSummary);
     const rollbackModules = await loadPackage(rollbackApp);
-    const rb = await openChecked(rollbackModules, rollbackState, active);
-    rb.modules = rollbackModules;
+    const rb = await openChecked(rollbackModules, rollbackState, active, { inspectOnly: true });
     const callRb = makeCaller(rb);
     taskDetail(await callRb(alice.token, "get_detail", { kind: "task", id: taskId }), DEADLINE_ROUND2, createTitle, "回退应用读取最新任务");
     for (const oldOp of oldOps) {
@@ -949,31 +971,39 @@ async function main() {
       assert.equal(rbReceipt.data.digest, oldOp.baseline.digest);
       assert.deepEqual(rbReceipt.data.steps, oldOp.baseline.steps);
     }
-    const newOpReply = await callRb(alice.token, "get_operation", { opId: reschedule2.opId });
-    const newOpReadable = newOpReply.body?.ok === true;
-    let newOpCode = null;
-    if (newOpReadable) {
-      assert.equal(newOpReply.body.data.status, "confirmed");
-      assert.equal(newOpReply.body.data.digest, newReceipt.data.digest);
-    } else {
-      newOpCode = newOpReply.body?.error?.code ?? null;
-      assert.equal(typeof newOpCode, "string");
-    }
     const rbListed = expectOk(await callRb(alice.token, "list_notifications", { page: 1, limit: 50 }), "回退应用撤权消息");
     assert.equal(rbListed.data.items.length, 0);
     assert.ok(rbListed.gaps.includes("RECIPIENT_UNAVAILABLE"));
-    const rbBefore = ledgerFromDb(rb.service.store.db);
-    const rbOutBefore = rb.outbound.count;
-    const rbTick = await rb.service.channel.tick();
-    assert.equal(rbTick.sent, 0);
-    assert.equal(rbTick.accepted, 0);
-    assert.equal(rb.outbound.count, rbOutBefore);
-    assert.ok(rbTick.gaps.includes("RECIPIENT_UNAVAILABLE"));
-    const rbAfter = ledgerFromDb(rb.service.store.db);
-    assertCoreEqual(rbBefore, rbAfter, "回退应用不得改最新台账");
+    const rollbackClient = { invoke: (name, input) => callRb(alice.token, name, input) };
+    let newOpCode = null;
+    try {
+      const receipt = await getOperation(rollbackClient, reschedule2.opId);
+      assert.deepEqual(receipt, newReceipt.data);
+    } catch (error) {
+      if (error?.code !== "OUTPUT_SCHEMA") throw error;
+      newOpCode = error.code;
+    }
+    const newOpReadable = newOpCode === null;
     await closeChecked(rb, active);
-    const liveAfter = await readLedger(stateDir);
-    assertCoreEqual(liveLedger, liveAfter, "实时状态不得被回退副本改写");
+    const oldInspection = inspectionCalls(rb);
+    assertCoreEqual(liveLedger, await readLedger(rollbackState), "旧应用核对不得改台账");
+
+    const recoveryState = join(workDir, "recover-latest-state");
+    copyTree(latestBackup, recoveryState);
+    assert.deepEqual(treeSummary(recoveryState), liveStateSummary);
+    const recovered = await openChecked(second.modules, recoveryState, active, { inspectOnly: true });
+    const callRecovered = makeCaller(recovered);
+    const recoveredReceipt = expectOk(await callRecovered(alice.token, "get_operation", { opId: reschedule2.opId }), "匹配应用读取最新回执");
+    assert.deepEqual(recoveredReceipt.data, newReceipt.data);
+    taskDetail(await callRecovered(alice.token, "get_detail", { kind: "task", id: taskId }), DEADLINE_ROUND2, createTitle, "匹配应用读取最新任务");
+    const recoveredNotices = expectOk(await callRecovered(alice.token, "list_notifications", { page: 1, limit: 50 }), "匹配应用核对撤权");
+    assert.equal(recoveredNotices.data.items.length, 0);
+    assert.ok(recoveredNotices.gaps.includes("RECIPIENT_UNAVAILABLE"));
+    await closeChecked(recovered, active);
+    const recoveryInspection = inspectionCalls(recovered);
+    assertCoreEqual(liveLedger, await readLedger(recoveryState), "匹配应用核对不得改台账");
+    assert.deepEqual(treeSummary(latestBackup), liveStateSummary, "核对不得改写最新备份");
+    assert.deepEqual(treeSummary(stateDir), liveStateSummary, "核对不得改写最新状态");
 
     const firstDigestAfter = treeSummary(firstDir).digest;
     const secondDigestAfter = treeSummary(secondDir).digest;
@@ -1120,9 +1150,19 @@ async function main() {
         newOperationReadable: newOpReadable,
         newOperationErrorCode: newOpCode,
         limitationCode: newOpReadable ? "NONE" : "OLD_PACKAGE_RESULT_SCHEMA",
+        blocked: !newOpReadable,
         revocationEnforced: true,
-        tickNoOutbound: true,
         ledgerPreserved: true,
+        inspectionCalls: oldInspection,
+        latestBackup: { verified: true, stateDigest: liveStateSummary.digest, untouched: true },
+        matchingPackageRecovery: {
+          isolated: true,
+          newOperationReadable: true,
+          latestBusinessReadable: true,
+          revocationEnforced: true,
+          ledgerPreserved: true,
+          inspectionCalls: recoveryInspection,
+        },
       },
       safety: {
         wroteOutsideWorker: false,
