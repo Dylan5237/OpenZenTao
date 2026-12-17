@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { loadConfig, type Config } from "../config.js";
@@ -44,11 +44,24 @@ function checkLegacy(path:string,t:Ticket,send:boolean){
   }finally{db.close();}
 }
 
+// systemd may grant the service user an ACL on a root-owned read-only
+// credential. Never accept group-readable files outside its per-unit mount.
+export function privateCredential(path:string,stat:Stats){
+  if(!stat.isFile() || stat.nlink!==1)return false;
+  if(process.platform==="win32" || !(stat.mode&0o077))return true;
+  const dir=dirname(path);
+  if(process.platform!=="linux" || dir!==process.env.CREDENTIALS_DIRECTORY ||
+     !/^\/run\/credentials\/[^/]+\.service$/.test(dir) || realpathSync(dir)!==dir ||
+     stat.uid!==0 || stat.gid!==0 || (stat.mode&0o7777)!==0o440)return false;
+  const parent=lstatSync(dir);
+  return parent.isDirectory() && parent.uid===0 && parent.gid===0 && !(parent.mode&0o027);
+}
+
 export function productionNotice(initial:Config,now:()=>number){
   const dir=process.env.CREDENTIALS_DIRECTORY,legacy=process.env.OZT_GRANT_DB,service=process.env.OZT_POLICY_DIR;
   if(!initial.selfNotice || !dir || !legacy || !service || ![dir,legacy,service].every(isAbsolute))changed();
   const file=join(dir,"notice.json"),stat=lstatSync(file);
-  if(!stat.isFile() || stat.nlink!==1 || stat.size>4096 || (process.platform!=="win32" && stat.mode&0o077))changed();
+  if(!privateCredential(file,stat) || stat.size>4096)changed();
   const t=ticketSchema.parse(JSON.parse(readFileSync(file,"utf8")));
   if(t.collector===t.recipient || t.expiresAt<=now() ||
      (t.maximum==="unlimited" && (!t.demo || t.lifetimeMax!==undefined)) ||

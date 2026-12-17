@@ -5,7 +5,7 @@ import { changed } from "../core/trust.js";
 import { createAppDriver } from "./driver.js";
 import { fixedWorkbenchUrl, parseAllowlist, simulatedApp } from "./app-transport.js";
 import type { Settings } from "./settings.js";
-import { productionNotice } from "./production.js";
+import { privateCredential, productionNotice } from "./production.js";
 import type { Transport } from "./transport.js";
 
 function mappings(s:Settings){
@@ -48,8 +48,7 @@ export function liveSettings(config:Config,settings:Settings):Settings {
 export function readAppSecret(dir:string,path:string|undefined,applicationEnv=false){
   if(!path || !isAbsolute(path))throw Error("需要专用凭据文件");
   const stat=lstatSync(path), rel=relative(realpathSync(dir),realpathSync(path));
-  if(!stat.isFile() || stat.nlink!==1 || (!isAbsolute(rel) && !rel.startsWith(".."+sep)) ||
-    stat.size>514 || (process.platform!=="win32" && (stat.mode&0o077)!==0))throw Error("凭据文件权限或位置不合规");
+  if(!privateCredential(path,stat) || (!isAbsolute(rel) && !rel.startsWith(".."+sep)) || stat.size>514)throw Error("凭据文件权限或位置不合规");
   const raw=readFileSync(path,"utf8").trimEnd();
   const value=applicationEnv?/^BZT_WECOM_APP_SECRET=([a-zA-Z0-9_.-]+)$/.exec(raw)?.[1]??"":raw;
   if(!/^[\x21-\x7e]{1,512}$/.test(value))throw Error("凭据无效");

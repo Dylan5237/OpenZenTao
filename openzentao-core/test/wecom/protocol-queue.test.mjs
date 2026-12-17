@@ -154,8 +154,11 @@ test("服务凭据必须在状态目录外，拒绝开放权限与多行，且�
   writeFileSync(path,value+"\n"+value);
   assert.throws(()=>readAppSecret(state,path));
   if(process.platform!=="win32"){
-    writeFileSync(path,value);chmodSync(path,0o644);
-    assert.throws(()=>readAppSecret(state,path));
+    writeFileSync(path,value);
+    for(const mode of [0o644,0o440]){
+      chmodSync(path,mode);
+      assert.throws(()=>readAppSecret(state,path));
+    }
   }
 });
 
