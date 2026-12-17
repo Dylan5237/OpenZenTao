@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>项目进度看板</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="章节目录">
+      <div class="sidebar-brand">
+        <div class="sidebar-brand-row">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-title">项目进度看板</span>
+        </div>
+        <div id="sidebar-sync-badge" class="sidebar-sync-badge" data-state="loading">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="sidebar-sync-text">正在连接…</span>
+        </div>
+      </div>
+
+      <div class="sidebar-quick-links">
+        <a href="#board-top" id="toc-top-link" class="toc-top-link">顶部总览与分布</a>
+      </div>
+
+      <nav class="toc-nav" aria-label="一至十三节固定目录">
+        <div class="toc-caption">章节目录（一至十三）</div>
+        <ol id="toc-list" class="toc-list"></ol>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a class="sidebar-doc-link" href="/PROGRESS.md" target="_blank" rel="noopener noreferrer">查看 PROGRESS.md 原件</a>
+        <div class="shortcut-hint" aria-label="键盘快捷键说明">
+          <span><kbd>/</kbd> 全文检索</span>
+          <span><kbd>Esc</kbd> 清空筛选</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <nav id="compact-toc-bar" class="compact-toc-bar" aria-label="分屏快捷章节目录">
+        <div class="compact-toc-strip">
+          <a href="#board-top" class="compact-top-btn">总览</a>
+          <div id="compact-toc-numerals" class="compact-toc-numerals"></div>
+          <button type="button" id="compact-toc-toggle" class="compact-toc-toggle" aria-expanded="false" aria-controls="compact-toc-drawer">目录</button>
+        </div>
+        <div id="compact-toc-drawer" class="compact-toc-drawer" hidden>
+          <ol id="compact-toc-drawer-list" class="compact-toc-drawer-list"></ol>
+        </div>
+      </nav>
+
+      <main id="board-top" class="workspace">
+        <div id="stale-banner" class="stale-banner" role="alert" hidden>
+          <div class="stale-banner-main">
+            <span class="stale-badge">陈旧数据</span>
+            <div class="stale-banner-copy">
+              <strong class="stale-banner-title">自动刷新异常，当前展示为最后一次成功同步的缓存快照</strong>
+              <p id="stale-banner-detail" class="stale-banner-detail"></p>
+            </div>
+          </div>
+          <div class="stale-banner-actions">
+            <button type="button" id="stale-retry-btn" class="btn btn-danger">立即重试</button>
+          </div>
+        </div>
+
+        <header class="board-header">
+          <div class="board-header-title-wrap">
+            <h1 id="board-title" class="board-title">正在加载进度看板…</h1>
+            <p id="board-subtitle" class="board-subtitle"></p>
+          </div>
+          <div class="board-header-actions">
+            <div id="sync-indicator" class="sync-indicator" data-state="loading">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="sync-indicator-text">正在拉取 /api/board…</span>
+            </div>
+            <button type="button" id="refresh-btn" class="btn btn-secondary">立即刷新</button>
+            <a class="btn btn-ghost" href="/PROGRESS.md" target="_blank" rel="noopener noreferrer">PROGRESS.md 原件</a>
+          </div>
+        </header>
+
+        <section id="board-state-panel" class="state-panel" aria-live="polite">
+          <div class="state-panel-inner">
+            <h2 id="state-panel-title" class="state-panel-title">正在读取看板数据</h2>
+            <p id="state-panel-message" class="state-panel-message">正在请求同源接口 /api/board，请稍候…</p>
+            <div class="state-panel-actions">
+              <button type="button" id="state-retry-btn" class="btn btn-primary" hidden>重新加载</button>
+              <a class="btn btn-ghost" href="/PROGRESS.md" target="_blank" rel="noopener noreferrer">打开 PROGRESS.md 原件</a>
+            </div>
+          </div>
+        </section>
+
+        <div id="overview-region" class="overview-region" hidden>
+          <section class="hero-grid" aria-label="顶部结论与版本信息">
+            <article class="card conclusion-card">
+              <div class="card-header">
+                <h2 class="card-title">核心结论</h2>
+              </div>
+              <div id="board-summary" class="conclusion-body"></div>
+            </article>
+
+            <article class="card version-card">
+              <div class="card-header">
+                <h2 class="card-title">版本与同步状态</h2>
+                <span id="pending-state-pill" class="pending-pill">检测中</span>
+              </div>
+              <dl class="version-meta-list">
+                <div class="version-meta-row">
+                  <dt>看板覆盖提交 (revision)</dt>
+                  <dd><code id="meta-revision" class="sha-code">-</code></dd>
+                </div>
+                <div class="version-meta-row">
+                  <dt>本地当前提交 (head)</dt>
+                  <dd><code id="meta-head" class="sha-code">-</code></dd>
+                </div>
+                <div class="version-meta-row">
+                  <dt>更新时间 (updated)</dt>
+                  <dd id="meta-updated" class="meta-text">-</dd>
+                </div>
+                <div class="version-meta-row version-meta-row--pending">
+                  <dt>未同步提交 (pending)</dt>
+                  <dd class="pending-meta-dd">
+                    <span id="meta-pending-summary" class="meta-text">-</span>
+                    <div id="meta-pending-list" class="pending-sha-list"></div>
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </section>
+
+          <section class="card distribution-card" aria-label="状态分布统计">
+            <div class="distribution-header">
+              <div class="distribution-title-group">
+                <h2 class="card-title">状态分布总览</h2>
+                <span class="distribution-note">按接口返回记录实数统计，点击任意状态可快速筛选</span>
+              </div>
+              <div id="overview-metrics" class="overview-metrics"></div>
+            </div>
+
+            <div id="status-stacked-bar" class="status-stacked-bar" role="group" aria-label="状态数量占比条"></div>
+
+            <div id="status-cards-grid" class="status-cards-grid"></div>
+
+            <div id="section-dist-panel" class="section-dist-panel">
+              <div class="section-dist-toolbar">
+                <h3 class="section-dist-heading">各章节状态分布</h3>
+                <button type="button" id="toggle-section-dist-btn" class="btn-text" aria-expanded="true" aria-controls="section-dist-grid">收起分节分布</button>
+              </div>
+              <div id="section-dist-grid" class="section-dist-grid"></div>
+            </div>
+          </section>
+        </div>
+
+        <section id="filter-bar" class="filter-bar" aria-label="状态筛选与全文检索" hidden>
+          <div class="filter-top-row">
+            <div class="search-box">
+              <label class="sr-only" for="search-input">全文检索</label>
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input
+                type="search"
+                id="search-input"
+                class="search-input"
+                placeholder="全文检索 ID、标题、内容、链接…（多关键词空格分隔，按 / 聚焦）"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="button" id="search-clear-btn" class="search-clear-btn" aria-label="清空检索词" hidden>清空</button>
+            </div>
+            <div class="filter-actions">
+              <span id="filter-result-summary" class="filter-result-summary"></span>
+              <button type="button" id="clear-all-filters-btn" class="btn btn-secondary btn-compact" disabled>清空筛选</button>
+            </div>
+          </div>
+          <div id="filter-status-chips" class="filter-status-chips" role="group" aria-label="按状态筛选"></div>
+        </section>
+
+        <div id="sections-container" class="sections-container"></div>
+
+        <section id="empty-filter-state" class="empty-filter-state" hidden>
+          <h2 class="empty-filter-title">未匹配到符合条件的条目</h2>
+          <p id="empty-filter-desc" class="empty-filter-desc">当前状态筛选与关键词组合下暂无记录。</p>
+          <button type="button" id="empty-clear-btn" class="btn btn-primary">清空全部筛选</button>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="update-toast" class="update-toast" role="status" aria-live="polite" hidden>
+    <span id="update-toast-text">看板已自动同步最新数据</span>
+  </div>
+</body>
+</html>
