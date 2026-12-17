@@ -22,7 +22,7 @@
       </div>
 
       <div class="sidebar-quick-links">
-        <a href="#board-top" id="toc-top-link" class="toc-top-link">顶部总览与分布</a>
+        <a href="#board-top" id="toc-top-link" class="toc-top-link">项目简报</a>
       </div>
 
       <nav class="toc-nav" aria-label="一至十三节固定目录">
@@ -92,15 +92,20 @@
         </section>
 
         <div id="overview-region" class="overview-region" hidden>
-          <section class="hero-grid" aria-label="顶部结论与版本信息">
-            <article class="card conclusion-card">
-              <div class="card-header">
-                <h2 class="card-title">项目现场</h2>
-              </div>
-              <div id="board-summary" class="conclusion-body"></div>
-            </article>
-
-            <article class="card version-card">
+          <button id="iteration" type="button" aria-controls="section-12" hidden>
+            <strong>本轮迭代</strong>
+            <span id="iteration-name"></span>
+            <progress aria-label="本轮迭代完成比例"></progress>
+            <b id="iteration-percent"></b>
+            <span id="iteration-count"></span>
+            <span>查看明细 ›</span>
+          </button>
+          <section id="board-summary" aria-label="项目简报"></section>
+          <div id="board-followup">
+            <section id="board-decisions" aria-label="待决策与阻塞"></section>
+            <details class="reference">
+              <summary>查看版本与登记信息</summary>
+              <article class="card version-card">
               <div class="card-header">
                 <h2 class="card-title">版本与同步状态</h2>
                 <span id="pending-state-pill" class="pending-pill">检测中</span>
@@ -133,13 +138,14 @@
                 </div>
               </dl>
             </article>
-          </section>
-
+            </details>
+            <details class="reference">
+              <summary>查看状态分布与章节统计</summary>
           <section class="card distribution-card" aria-label="状态分布统计">
             <div class="distribution-header">
               <div class="distribution-title-group">
                 <h2 class="card-title">状态分布总览</h2>
-                <span class="distribution-note">按接口返回记录实数统计，点击任意状态可快速筛选</span>
+                <span class="distribution-note">概览与明细存在重复，条目分布不代表项目完成率</span>
               </div>
               <div id="overview-metrics" class="overview-metrics"></div>
             </div>
@@ -156,6 +162,8 @@
               <div id="section-dist-grid" class="section-dist-grid"></div>
             </div>
           </section>
+            </details>
+          </div>
         </div>
 
         <section id="filter-bar" class="filter-bar" aria-label="状态筛选与全文检索" hidden>

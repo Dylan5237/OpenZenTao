@@ -94,6 +94,7 @@
     dom.stateRetryBtn = document.getElementById('state-retry-btn');
 
     dom.overviewRegion = document.getElementById('overview-region');
+    dom.followup = document.getElementById('board-followup');
     dom.boardSummary = document.getElementById('board-summary');
     dom.pendingStatePill = document.getElementById('pending-state-pill');
     dom.metaRevision = document.getElementById('meta-revision');
@@ -828,24 +829,41 @@
     }
   }
 
-  function renderSummaryParagraphs(container, summaryText) {
-    clearNode(container);
-    if (!summaryText) {
-      container.appendChild(
-        el('p', 'conclusion-paragraph', '接口暂未提供核心结论摘要。')
-      );
-      return;
+  function renderIteration(board) {
+    var button = document.getElementById('iteration');
+    var section = board.sections.find(s => s.number === 12);
+    var plan = section && section.tables.find(t => t.title.startsWith('本轮迭代｜'));
+    button.hidden = !plan || !plan.rows.length || plan.statusColIndex < 0;
+    if (button.hidden) return;
+    var total = plan.rows.length;
+    var done = plan.rows.filter(r => r.status === '已实现' || r.status === '已验证').length;
+    var bar = button.querySelector('progress');
+    bar.max = total;
+    bar.value = done;
+    document.getElementById('iteration-name').textContent = plan.title.split('｜').slice(1).join('｜');
+    document.getElementById('iteration-percent').textContent = (done === total ? 100 : Math.min(99, Math.round(done * 100 / total))) + '%';
+    document.getElementById('iteration-count').textContent = '已完成 ' + done + ' / ' + total + ' 项';
+    button.onclick = function () {
+      clearAllFilters();
+      scrollToSection(12);
+    };
+  }
+
+  function renderBrief(board) {
+    var decisions = document.getElementById('board-decisions');
+    clearNode(dom.boardSummary);
+    clearNode(decisions);
+    var lines = board.summary.split('\n');
+    function item(index, parent) {
+      var pair = lines[index].split('｜');
+      var block = el('div', 'brief-item');
+      if (pair.length > 1) block.appendChild(el('strong', '', pair.shift()));
+      appendRichText(block, pair.join('｜'), []);
+      parent.appendChild(block);
     }
-    var lines = summaryText.split(/\r?\n+/);
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
-      if (!line) {
-        continue;
-      }
-      var p = el('p', 'conclusion-paragraph');
-      appendRichText(p, line, []);
-      container.appendChild(p);
-    }
+    dom.boardSubtitle.textContent = lines[0].replace(/^当前阶段｜/, '') + '　·　' + board.updated;
+    [1, 2, 3].forEach(function (i) { item(i, dom.boardSummary); });
+    [5, 4, 6].forEach(function (i) { item(i, decisions); });
   }
 
   function renderOverview(board, stats) {
@@ -854,9 +872,8 @@
 
     document.title = board.title;
     dom.boardTitle.textContent = board.title;
-    dom.boardSubtitle.textContent = '本地检出 ' + board.head.slice(0, 8) + ' · 更新于 ' + board.updated;
-
-    renderSummaryParagraphs(dom.boardSummary, board.summary);
+    renderBrief(board);
+    renderIteration(board);
 
     dom.metaRevision.textContent = board.revision.slice(0, 8) || '-';
     dom.metaHead.textContent = board.source || '-';
@@ -1246,7 +1263,7 @@
           appendRichText(noteLi, res.visibleNotes[n].text, filterResult.terms);
           notesUl.appendChild(noteLi);
         }
-        secEl.appendChild(notesUl);
+        if (section.number !== 1) secEl.appendChild(notesUl);
       }
 
       if (res.visibleTables.length > 0) {
@@ -1279,14 +1296,18 @@
                 : rows.length + ' 行'
             )
           );
-          tblCard.appendChild(tblHeadBar);
+          var matrix = section.number === 1 && tbl.columns.length === 5;
+          if (!matrix) tblCard.appendChild(tblHeadBar);
+          else tblCard.classList.add('matrix');
 
           var scrollWrap = el('div', 'table-scroll');
           var tableEl = el('table', 'data-table');
           var thead = el('thead');
           var headTr = el('tr');
           for (var c = 0; c < tbl.columns.length; c++) {
-            headTr.appendChild(el('th', '', tbl.columns[c]));
+            if (matrix && (c === 0 || c === 3)) continue;
+            var label = matrix ? ['', '能力领域', '当前状态', '', '主要缺口'][c] : tbl.columns[c];
+            headTr.appendChild(el('th', '', label));
           }
           thead.appendChild(headTr);
           tableEl.appendChild(thead);
@@ -1302,7 +1323,18 @@
                 colIdx < rowObj.cells.length ? rowObj.cells[colIdx] : '';
               var td = el('td');
 
-              if (colIdx === tbl.statusColIndex) {
+              if (matrix && (colIdx === 0 || colIdx === 3)) continue;
+              if (matrix && colIdx === 1) {
+                var detail = el('details');
+                var domain = el('summary');
+                appendHighlightedText(domain, cellVal, filterResult.terms);
+                detail.appendChild(domain);
+                var scope = el('div', 'scope');
+                appendRichText(scope, rowObj.cells[0] + ' · ' + rowObj.cells[3], filterResult.terms);
+                detail.appendChild(scope);
+                detail.open = filterResult.terms.length > 0;
+                td.appendChild(detail);
+              } else if (colIdx === tbl.statusColIndex) {
                 td.className = 'col-status';
                 if (rowObj.status) {
                   var badge = el(
@@ -1342,8 +1374,13 @@
       }
 
       dom.sectionsContainer.appendChild(secEl);
+      if (section.number === 1) {
+        dom.sectionsContainer.appendChild(dom.followup);
+        if (res.visibleNotes.length) secEl.appendChild(notesUl);
+      }
     }
 
+    if (!dom.followup.isConnected) dom.sectionsContainer.appendChild(dom.followup);
     if (visibleCount === 0 && filterResult.isFiltered) {
       dom.emptyFilterState.hidden = false;
       var activeParts = [];
