@@ -28,13 +28,13 @@ export const rowSchema = z.discriminatedUnion("kind", [
     closedReason:short.nullable().optional(),finishedBy:person.nullable().optional(),
     moduleId:id.nullable().optional(),projectId:id.nullable().optional(),
     team:z.array(z.strictObject({account:person,status:short,order:z.int().nonnegative()})).optional(),
-    assignmentId:id.nullable().optional(),deadlineEvents:z.array(deadlineEvent).optional(),
+    assignmentId:id.nullable().optional(),assignmentAt:z.int().positive().nullable().optional(),deadlineEvents:z.array(deadlineEvent).optional(),
     // Optional trusted link to a review round. Stock 22.6 has no such task evidence.
     reviewActionId:id.optional()}),
   z.strictObject({...common, kind:z.literal("plan"), begin:date, end:date, storyIds:ids}),
   z.strictObject({...common, ...actor, kind:z.literal("bug"), storyId:id.nullable(), taskId:id.nullable(),
     severity:z.int().nullable(), resolution:short.nullable(), resolvedBuildId:id.nullable(),
-    feedbackBy:z.string().max(100).nullable().optional(),resolvedBy:person.nullable().optional(),openedAt:z.int().nonnegative().nullable().optional()}),
+    verifiedFeedbackAccount:person.nullable().optional(),feedbackBy:z.string().max(100).nullable().optional(),resolvedBy:person.nullable().optional(),openedAt:z.int().nonnegative().nullable().optional()}),
   z.strictObject({...common, kind:z.literal("build"), bugIds:ids, projectId:id,projectVisible:z.boolean().optional()}),
   z.strictObject({...common, kind:z.literal("release"), buildIds:ids, bugIds:ids, date, projectId:id,projectVisible:z.boolean().optional()}),
 ]);

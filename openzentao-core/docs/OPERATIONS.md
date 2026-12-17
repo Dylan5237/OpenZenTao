@@ -2,7 +2,7 @@
 
 ## 使用范围
 
-区分三种运行模式。synthetic 使用合成数据，zentao-22.6 只连隔离回环。production 只接受独立 HTTPS 上游和本人短期会话，拒绝实验账号文件、签名写入和通知。三种模式使用不同的私有状态目录。以下示例域名均须替换，真实参数只保存在运维环境。
+区分三种运行模式。synthetic 使用合成数据，zentao-22.6 只连隔离回环。production 只接受独立 HTTPS 上游，拒绝实验账号文件和业务写入。员工服务使用本人短期会话，默认停用通知。另行批准的单人通知使用同一运行包及独立状态，见[单人试点](NOTIFICATIONS.md#正式只读单人试点)。三种模式使用不同的私有状态目录。以下示例域名均须替换，真实参数只保存在运维环境。
 
 ## 正式只读接入
 
@@ -14,7 +14,7 @@
 {"mode":"production","nativeUrl":"https://native.example.invalid","port":7819,"channel":"disabled","users":[],"access":{"origin":"https://core.example.invalid","accounts":[],"revoked":[],"readOnly":true,"ttlSeconds":28800,"reads":["product","execution","member","story","task","plan","bug","release","build"]}}
 ```
 
-4. 使用独立服务账号和固定版本目录运行 `node dist/main.js serve --state "$STATE"`。状态目录只允许服务账号读写，旧服务、原生库和 TLS 私钥均不由 Core 管理。核对健康、匿名拒绝、本人登录和 whoami。POST /session/login 只接受 account 与 password，返回本人短期 token 和 expiresAt。POST /session/logout 使用 Bearer 与空 JSON 对象，仅终止当前 Core 会话。两个入口均不注册为 AI 工具。密码不落盘，原生令牌只驻内存。修改授权文件须原子替换，策略变化会使现有会话在下一次校验时失效。重启也清空会话。紧急撤权将账号加入 revoked 并保留，核对旧会话拒绝后才能解除。
+4. 使用独立服务账号和固定版本目录运行 `node dist/main.js serve --state "$STATE"`。状态目录只允许服务账号读写，旧服务、原生库和 TLS 私钥均不由 Core 管理。核对健康、匿名拒绝、本人登录和 whoami。POST /session/login 只接受 account 与 password，返回本人短期 token 和 expiresAt。POST /session/logout 使用 Bearer 与空 JSON 对象，仅终止当前 Core 会话。两个入口均不注册为 AI 工具。员工登录密码不落盘，该会话的原生令牌只驻内存。修改授权文件须原子替换，策略变化会使现有会话在下一次校验时失效。重启也清空会话。紧急撤权将账号加入 revoked 并保留，核对旧会话拒绝后才能解除。
 5. 更新时先验证新包、来源与摘要，停止本服务并保存最新完整状态，在独立目录切换版本。参见 [回退操作](ROLLBACK.md)。不升级、不停止旧 Better ZenTao。首次独立上线回退可只停新入口及新服务，继续使用旧服务。
 
 ## 合成环境和隔离环境

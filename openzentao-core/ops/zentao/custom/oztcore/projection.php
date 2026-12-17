@@ -63,6 +63,12 @@ trait OztProjection
                     'feedbackBy'=>($r['feedbackBy'] === null || $r['feedbackBy'] === '') ? null : (string)$r['feedbackBy'],
                     'resolvedBy'=>$resolvedBy,
                     'openedAt'=>$this->timestamp($r['openedDate'])];
+                if ($this->noticeProduct !== null) {
+                    $raw = (string)$r['feedbackBy'];
+                    $tokens = mb_strlen($raw, 'UTF-8') < 100 ? preg_split('/[,，、;；\/\r\n]+/u', $raw) : [];
+                    $bug['verifiedFeedbackAccount'] = array_intersect(array_map('trim', $tokens ?: []), $this->feedbackKeys)
+                        ? $this->account : null;
+                }
                 if (trim((string)$r['resolvedBy']) !== '' && $resolvedBy === null) $bug['gaps'][]='RESOLVED_BY_UNVERIFIED';
                 if (($r['story'] && !$bug['storyId']) || ($r['task'] && !$bug['taskId'])) $bug['gaps'][]='RELATION_UNVERIFIED';
                 $bugs[$r['id']]=[$bug, $r['resolvedBuild'], $project];
@@ -273,13 +279,14 @@ trait OztProjection
             // A visible task can still need confirmation after its story was deleted.
             // Keep only the version used by the native task view, never the deleted relation.
             $deletedStoryVersions = [];
+            $bound = $this->noticeProduct === null ? '' : " AND IF(t.story>0,s.product,m.root) IN ($productIds)";
             $taskData = $this->rows('SELECT t.id,t.project,t.execution,t.story,t.parent,t.isParent,t.name,t.type,t.mode,t.status,
                 t.assignedTo,t.openedBy,t.estimate,t.deadline,t.estStarted,t.lastEditedDate,t.left,t.consumed,t.storyVersion,
                 t.module,t.closedReason,t.finishedBy,IF(t.story>0,s.product,m.root) product,
                 IF(s.deleted=\'1\' AND s.status=\'active\',s.version,0) deletedStoryVersion
                 FROM ' . TABLE_TASK . ' t LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story LEFT JOIN ' .
                 TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
-                WHERE t.execution IN ($sprintIds) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' ORDER BY t.id");
+                WHERE t.execution IN ($sprintIds) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' $bound ORDER BY t.id");
             foreach ($taskData as $r) {
                 $p=(int)$r['product']; $e=(int)$r['execution']; $project=(int)$r['project'];
                 if (!$p) { $gaps[]='TASK_PRODUCT_UNVERIFIED'; continue; }
@@ -341,6 +348,18 @@ trait OztProjection
         unset($row);
         if ($this->missingExecutionScope) $gaps[] = 'EXECUTION_SCOPE_INCOMPLETE';
         $gaps=array_values(array_unique($gaps));
+        if ($this->noticeProduct !== null) {
+            // Only verified work and feedback for the signed-in employee leave this projection.
+            $rows = array_values(array_filter($rows, function ($row) {
+                if ($row['kind'] === 'task') return $row['assignedTo'] === $this->account ||
+                    in_array($this->account, array_column($row['team'], 'account'), true);
+                if ($row['kind'] === 'bug') return $row['verifiedFeedbackAccount'] === $this->account;
+                return in_array($row['kind'], ['member', 'product'], true);
+            }));
+            foreach ($rows as &$row) $row['allowed'] = [];
+            unset($row);
+            $unavailable = array_values(array_unique(array_merge($unavailable, ['execution','story','plan','build','release'])));
+        }
         $nativeProducts=array_keys($products);
         return compact('rows','gaps','unavailable','nativeProducts');
     }

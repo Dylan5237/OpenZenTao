@@ -52,6 +52,7 @@ export const settingsSchema = z.strictObject({
     retryBaseMs: z.int().min(1).max(86400000),
     quota: z.strictObject({
       max: z.int().min(0).max(1000000),
+      lifetimeMax: z.int().positive().optional(),
       windowMs: z.int().min(1).max(365 * 86400000),
     }),
   }),

@@ -59,6 +59,17 @@ trait OztNativeAccess
             if (!isset($current[$root['project']])) $this->missingExecutionScope = true;
             else $this->scopes['sprints'][] = (int)$root['id'];
         }
+        // Notification reads narrow the already checked employee view. Never infer a task's
+        // product merely from the execution, which can be linked to several products.
+        if ($this->noticeProduct !== null) {
+            $product = $this->noticeProduct;
+            if (!in_array($product, $this->scopes['products'], true)) $this->fail(403, 'native_scope_denied');
+            $this->scopes['products'] = [$product];
+            $visible = $this->ids($this->scopes['sprints']);
+            $this->scopes['sprints'] = array_map('intval', array_column($this->rows(
+                'SELECT DISTINCT project FROM ' . TABLE_PROJECTPRODUCT .
+                " WHERE product=? AND project IN ($visible) ORDER BY project", [$product]), 'project'));
+        }
         return $this->revision($includeRows);
     }
 
@@ -147,6 +158,18 @@ trait OztNativeAccess
         ] as $sql) {
             hash_update($hash, json_encode($this->rows($sql, str_contains($sql, '?') ? [$account] : []), JSON_THROW_ON_ERROR));
         }
+        if ($this->noticeProduct !== null) {
+            // Derive only this employee's unambiguous aliases. Never export the directory.
+            $self = $this->rows('SELECT account,realname FROM ' . TABLE_USER . " WHERE account=? AND deleted='0'", [$account]);
+            $this->feedbackKeys = [];
+            foreach (array_unique([$account, trim((string)($self[0]['realname'] ?? ''))]) as $alias) {
+                if ($alias === '' || preg_match('/[,，、;；\/|\p{C}]/u', $alias)) continue;
+                $owners = $this->rows('SELECT account FROM ' . TABLE_USER .
+                    " WHERE TRIM(account)=? OR TRIM(realname)=?", [$alias, $alias]);
+                if (count($owners) === 1 && $owners[0]['account'] === $account) $this->feedbackKeys[] = $alias;
+            }
+            hash_update($hash, json_encode($this->feedbackKeys, JSON_THROW_ON_ERROR));
+        }
         $this->policyEpoch = hash_final(hash_copy($hash));
         if (!$includeObjects) return $this->policyEpoch;
         // 对象归属变化不会总是触发 userview 时间更新。分段计算指纹，避免 GROUP_CONCAT
@@ -184,11 +207,12 @@ trait OztNativeAccess
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(r.id,r.story,r.version,r.reviewer,r.result,r.reviewDate),256) ORDER BY r.id SEPARATOR ';'),256) digest
             FROM " . TABLE_STORYREVIEW . " r
             WHERE r.story IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products)) GROUP BY bucket";
+        $assignment = $this->noticeProduct === null ? "a.action='assigned'" : "a.action IN ('assigned','opened')";
         $proofs[] = "SELECT 17 source, FLOOR(a.id/1000) bucket,
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest
             FROM " . TABLE_ACTION . " a
             WHERE a.objectType='task' AND a.objectID IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints))
-                AND (a.action='assigned' OR EXISTS (SELECT 1 FROM " . TABLE_HISTORY . " h WHERE h.action=a.id AND h.field='deadline'))
+                AND ($assignment OR EXISTS (SELECT 1 FROM " . TABLE_HISTORY . " h WHERE h.action=a.id AND h.field='deadline'))
             GROUP BY bucket";
         $proofs[] = "SELECT 18 source, FLOOR(a.id/1000) bucket,
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest

@@ -5,6 +5,7 @@ import { changed } from "../core/trust.js";
 import { createAppDriver } from "./driver.js";
 import { fixedWorkbenchUrl, parseAllowlist, simulatedApp } from "./app-transport.js";
 import type { Settings } from "./settings.js";
+import { productionNotice } from "./production.js";
 import type { Transport } from "./transport.js";
 
 function mappings(s:Settings){
@@ -21,6 +22,10 @@ export function validateApplication(config:Config,settings:Settings,strict=true)
   if(config.channel!==settings.channel)throw Error("渠道选择不一致");
   parseAllowlist(mappings(settings));
   if(settings.channel!=="wecom")return;
+  if(config.mode==="production"){
+    productionNotice(config,Date.now).validate(config,settings);
+    return;
+  }
   if(config.mode!=="zentao-22.6" || !settings.app)throw Error("真实渠道须配置原生模式与应用");
   fixedWorkbenchUrl(settings.app.workbenchUrl);
   const collector=config.users.find(u=>u.account===settings.collector && u.purpose==="collector");
@@ -33,18 +38,19 @@ export function validateApplication(config:Config,settings:Settings,strict=true)
 
 export function liveSettings(config:Config,settings:Settings):Settings {
   validateApplication(config,settings,false);
-  if(settings.channel!=="wecom")return settings;
+  if(settings.channel!=="wecom" || config.mode==="production")return settings;
   // Retain aliases for ambiguity checks. A missing or reused grant invalidates only its owner.
   return {...settings,recipients:settings.recipients.map(r=>validReceiver(config,r)?r:{...r,events:[]})};
 }
 
 // Service-managed secret file, outside the state backup. No secret in CLI args or JSON.
-export function readAppSecret(dir:string,path:string|undefined){
+export function readAppSecret(dir:string,path:string|undefined,applicationEnv=false){
   if(!path || !isAbsolute(path))throw Error("需要专用凭据文件");
   const stat=lstatSync(path), rel=relative(realpathSync(dir),realpathSync(path));
   if(!stat.isFile() || stat.nlink!==1 || (!isAbsolute(rel) && !rel.startsWith(".."+sep)) ||
     stat.size>514 || (process.platform!=="win32" && (stat.mode&0o077)!==0))throw Error("凭据文件权限或位置不合规");
-  const value=readFileSync(path,"utf8").trimEnd();
+  const raw=readFileSync(path,"utf8").trimEnd();
+  const value=applicationEnv?/^BZT_WECOM_APP_SECRET=([a-zA-Z0-9_.-]+)$/.exec(raw)?.[1]??"":raw;
   if(!/^[\x21-\x7e]{1,512}$/.test(value))throw Error("凭据无效");
   return value;
 }

@@ -181,6 +181,11 @@ export function validateEvent(view:ContextView,row:EventRow,state:EventState,set
     const last = task.deadlineEvents?.at(-1);
     // A first-round receipt may be inspected, but can never authorize a new delivery.
     if (state.actionId === undefined) return row.status==="accepted" && !last;
+    if(state.nativeProof){
+      return settings.channel==="wecom" && settings.collector===row.account && !!last?.from && last.to!==last.from &&
+        last.actionId===state.actionId && last.to===state.deadline && actionProof(last)===state.nativeProof &&
+        (task.assignmentId??0)<=last.actionId && view.scheduled(cfg,now,settings).index.has(task.id);
+    }
     return last?.actionId === state.actionId && last.actor === row.account && last.to === state.deadline;
   }
   if (state.kind === "design_handoff") {

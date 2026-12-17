@@ -33,7 +33,7 @@ export function initDiscovery(store:Store){
 export class Discovery {
   private readonly source:ContextView;
   constructor(private store:Store, private instance:string, private settings:Settings,private ctx:Context,
-    private destinations:Map<string,Destination>,private now:number,private gaps:string[],private insert:Insert){
+    private destinations:Map<string,Destination>,private now:number,private gaps:string[],private insert:Insert,private readonly selfPilot=false){
     this.source=new ContextView(ctx);
   }
   private baseline(topic:string,high:number,values:()=>Initial[]=()=>[]):Baseline {
@@ -93,7 +93,7 @@ export class Discovery {
         this.attention(key,"BUG_OPENED_AT_UNVERIFIED");
         continue;
       }
-      if(bug.openedAt<Math.floor(base.at/1000)*1000)continue;
+      if(bug.openedAt<Math.floor(base.at/1000)*1000 || (this.selfPilot && bug.openedAt<=base.at))continue;
       const {targets,matched,gaps}=feedbackTargets(bug,this.settings,this.now);
       for(const gap of gaps)if(!this.gaps.includes(gap))this.gaps.push(gap);
       this.attention(key,gaps[0]);
@@ -144,6 +144,22 @@ export class Discovery {
     for(const task of tasks){
       const base=baselines.get(task.productId);
       if(!base)continue;
+      if(this.selfPilot){
+        // This lane has no Core writes. Only the latest native change of a currently
+        // assigned leaf task may notify the owner, including a change by another actor.
+        const dst=this.destinations.get(this.ctx.principal.account);
+        if(!dst?.cfg.events.includes("task_rescheduled") || task.assignedTo!==dst.cfg.account ||
+           !this.source.scheduled(dst.cfg,this.now,this.settings).index.has(task.id))continue;
+        const incomplete=task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE");
+        this.attention("history:"+task.id,incomplete?"TASK_DEADLINE_HISTORY_INCOMPLETE":undefined);
+        const event=task.deadlineEvents?.at(-1);
+        if(incomplete || !event?.from || !event.to || event.to===event.from || event.to!==task.deadline ||
+           event.actionId<=base.high || event.at<=base.at || event.at>this.now || (task.assignmentId??0)>event.actionId)continue;
+        this.emit(dst,{kind:"task_rescheduled",deadline:event.to,actionId:event.actionId,nativeProof:actionProof(event)},
+          "task",task.id,task.productId,"deadline:"+task.id+":"+event.actionId,"任务改期",
+          "任务 #"+task.id+" 的截止日从 "+event.from+" 调整至 "+event.to,event.at);
+        continue;
+      }
       if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE")){
         this.attention("history:"+task.id,"TASK_DEADLINE_HISTORY_INCOMPLETE");
         continue;
@@ -213,10 +229,15 @@ export class Discovery {
       if(at===undefined)continue;
       const key=unit.productId+":"+unit.id;
       const first=original.get(key);
-      if(unit.assigned && (!first || (unit.assignmentId!==null && unit.assignmentId!==first[2])))
+      const task=dst.view.task(unit.id);
+      const assignedAt=task?.assignmentAt;
+      const fresh=!this.selfPilot || (!!assignedAt && assignedAt>at && assignedAt<=this.now && !!unit.assignmentId &&
+        task.assignedTo===cfg.account && this.source.task(unit.id)?.assignmentAt===assignedAt);
+      if(unit.assigned && fresh && (!first || (unit.assignmentId!==null && unit.assignmentId!==first[2])))
         this.emit(dst,{kind:"task_assigned",assignmentId:unit.assignmentId},"task",unit.id,unit.productId,
-          "assigned:"+key+":"+(unit.assignmentId??"initial"),"新任务指派","任务 #"+unit.id+" 已指派给您");
+          "assigned:"+key+":"+(unit.assignmentId??"initial"),"新任务指派","任务 #"+unit.id+" 已指派给您",this.selfPilot?assignedAt??this.now:this.now);
       if(!unit.alert || !unit.risk || !unit.deadline)continue;
+      if(this.selfPilot && ((!first && !fresh) || unit.deadline<dayAt(at)))continue;
       const repeatOn=unit.risk==="overdue" && unit.repeatOverdue ? day : null;
       if(first && unit.deadline===first[3] && unit.risk===first[4] && (!repeatOn || day===dayAt(at)))continue;
       const kind=riskEvent(unit);
@@ -226,6 +247,9 @@ export class Discovery {
     }
     const daily=plan.digest;
     if(!daily || plan.gaps.length || source.gaps.length)return;
+    // Activating at or after the morning cutoff never backfills a digest for that day.
+    if(this.selfPilot && (!activated.size || [...activated.values()].some(at=>dayAt(at)===day &&
+      new Date(at+28800000).toISOString().slice(11,16)>="09:00")))return;
     if(!this.emit(dst,{kind:"task_digest",day,items:daily.items},"digest",0,0,"digest:"+day,"工作日任务汇总",
       "逾期 "+daily.overdue+"，今日到期 "+daily.today+"，临期 "+daily.soon))this.attention("summary:"+cfg.account,"DIGEST_INCOMPLETE");
   }

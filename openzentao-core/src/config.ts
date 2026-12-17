@@ -20,15 +20,19 @@ export const configSchema=z.strictObject({
     ttlSeconds:z.int().min(60).max(28800),
     readOnly:z.literal(true)
   }).optional(), nativeUrl:z.string().optional(),
+  selfNotice:z.enum(["observe","send"]).optional(),
   port:z.int().min(0).max(65535),users:z.array(userSchema),channel:z.enum(["disabled","simulated","wecom"]),
 }).superRefine((c,ctx)=>{
   if(c.mode==="production"){
     try{productionUrl(c.nativeUrl??"");}catch{ctx.addIssue({code:"custom",message:"正式实例地址无效"});}
-    if(!c.access || c.users.length || c.channel!=="disabled" || !c.port)
-      ctx.addIssue({code:"custom",message:"正式实例仅接受独立只读策略和本人在线登录，禁止预置身份及通知"});
+    if(!c.access || c.users.length || !c.port || (c.selfNotice
+      ? c.channel!=="wecom" || c.access.accounts==="native-employees" || c.access.accounts.length!==1 ||
+        c.access.productIds?.length!==1 || !["task","bug","product"].every(k=>c.access!.reads.some(r=>r===k))
+      : c.channel!=="disabled"))
+      ctx.addIssue({code:"custom",message:"正式环境仅允许本人登录，独立通知须限制为单人和单产品"});
     return;
   }
-  if(c.access || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
+  if(c.access || c.selfNotice || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
   const unique=(values:string[])=>values.length===new Set(values).size;
   const normalized=c.users.map(u=>u.publicKey.replaceAll("\r\n","\n").trimEnd()+"\n");
   if(!unique(c.users.map(u=>u.tokenHash)) || !unique(c.users.map(u=>[u.account,u.purpose].join("/")))

@@ -94,11 +94,20 @@ trait OztProjectionDetail
         }
         unset($task);
 
-        foreach ($this->rows('SELECT objectID AS taskId, MAX(id) AS assignmentId FROM ' . TABLE_ACTION .
-            " WHERE objectType='task' AND action='assigned' AND objectID IN ($taskIds) GROUP BY objectID") as $r) {
+        // An id alone cannot distinguish a new assignment from newly visible history.
+        $assignments = $this->noticeProduct === null
+            ? 'SELECT objectID AS taskId, MAX(id) AS assignmentId FROM ' . TABLE_ACTION .
+                " WHERE objectType='task' AND action='assigned' AND objectID IN ($taskIds) GROUP BY objectID"
+            : 'SELECT a.objectID taskId,a.id assignmentId,a.date FROM ' . TABLE_ACTION . ' a JOIN
+                (SELECT objectID, MAX(id) lastId FROM ' . TABLE_ACTION .
+                " WHERE objectType='task' AND action IN ('assigned','opened') AND objectID IN ($taskIds) GROUP BY objectID)
+                recent ON recent.lastId=a.id";
+        foreach ($this->rows($assignments) as $r) {
             $taskId = (int)$r['taskId'];
             $assignmentId = (int)$r['assignmentId'];
-            if (isset($tasks[$taskId]) && $assignmentId > 0) $tasks[$taskId]['assignmentId'] = $assignmentId;
+            if (!isset($tasks[$taskId]) || $assignmentId < 1) continue;
+            $tasks[$taskId]['assignmentId'] = $assignmentId;
+            if ($this->noticeProduct !== null) $tasks[$taskId]['assignmentAt'] = $this->timestamp($r['date']);
         }
 
         $deadlineRows = $this->rows(

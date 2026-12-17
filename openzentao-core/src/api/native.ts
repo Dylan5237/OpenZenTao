@@ -20,7 +20,10 @@ export class ZenTao implements Gateway {
   private static readonly labActions:readonly Action[]=["task.create","task.reschedule","task.assign","task.relink","story.create","story.edit","story.assign"];
   readonly base:string;
   calls=0;
-  constructor(url:string,private readonly time:Clock=clock,readonly mode:"zentao-22.6"|"production"="zentao-22.6") {
+  constructor(url:string,private readonly time:Clock=clock,readonly mode:"zentao-22.6"|"production"="zentao-22.6",
+    private readonly noticeProduct?:number) {
+    if(noticeProduct!==undefined && (mode!=="production" || !Number.isSafeInteger(noticeProduct) || noticeProduct<1))
+      throw Error("通知产品范围无效");
     this.base=mode==="production"?productionUrl(url):labUrl(url);
     this.verified=mode==="production"?[]:ZenTao.labActions;
   }
@@ -42,10 +45,12 @@ export class ZenTao implements Gateway {
     this.calls++;
     try {
       const response=await fetch(this.base+"/api.php/v2/my/oztcore?part="+part,{
-        headers:{Token:p.nativeToken,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(this.mode==="production"?10000:5800),
+        headers:{Token:p.nativeToken,Accept:"application/json",
+          ...(this.noticeProduct?{"X-OZT-Notice-Product":String(this.noticeProduct)}:{})},redirect:"error",signal:AbortSignal.timeout(this.mode==="production"?10000:5800),
       });
       if(response.status===401)expired();
       if(response.status===403 || response.status===409)changed();
+      if(response.ok && this.noticeProduct && response.headers.get("X-OZT-Notice-Product")!==String(this.noticeProduct))changed();
       if(!response.body || (!response.ok && response.status!==503))unavailable();
       const chunks:Buffer[]=[];
       let length=0;
@@ -70,6 +75,9 @@ export class ZenTao implements Gateway {
   async read(p:Principal) {
     const result=snapshotSchema.safeParse(await this.fetchPart(p,"snapshot"));
     if(!result.success)throw new BztError("NATIVE_SCHEMA","原生投影与 22.6 契约不一致",502);
+    if(this.noticeProduct && (result.data.nativeProducts.length!==1 || result.data.nativeProducts[0]!==this.noticeProduct ||
+       result.data.rows.some(row=>row.productId!==this.noticeProduct || (row.kind==="bug" && row.verifiedFeedbackAccount!==null &&
+         row.verifiedFeedbackAccount!==p.account))))changed();
     // A pre-upgrade extension may omit the entire field. Only [] proves an empty history.
     for(const row of result.data.rows)if(row.kind==="task" && !row.deadlineEvents &&
       !row.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE"))row.gaps.push("TASK_DEADLINE_HISTORY_INCOMPLETE");

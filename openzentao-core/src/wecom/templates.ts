@@ -15,6 +15,7 @@ export interface NoticeFields {
   items?: readonly {id:number; risk:"overdue"|"today"|"soon"; name?:string; deadline:string}[];
   omitLink?: boolean;
   missingHistory?: boolean;
+  readOnly?: boolean;
   operatorRestricted?: boolean;
 }
 
@@ -77,20 +78,20 @@ export function renderNotice(event:EventKind,id:number,f:NoticeFields,url?:strin
       const [title,tag,hint]=risks[event];
       lines.push("**"+title+"**",task);
       if(product)lines.push("> 产品："+product);
-      lines.push("> 截止日："+(event==="task_due"?info:warning)(date+"（"+tag+"）"),comment(hint));
+      lines.push("> 截止日："+(event==="task_due"?info:warning)(date+"（"+tag+"）"),comment(f.readOnly?"可查看当前任务详情。如需调整计划，请前往原生禅道。":hint));
       break;
     }
     case "task_assigned":
       lines.push("**【新任务】你有新的任务指派**",task);
       if(product)lines.push("> 产品："+product);
-      lines.push(comment("请进入工作台查看并安排进度。"));
+      lines.push(comment(f.readOnly?"请核对任务详情及截止时间。":"请进入工作台查看并安排进度。"));
       break;
     case "task_digest":{
       if(!f.items)return null;
       const groups=[["overdue","已逾期"],["today","今日到期"],["soon","临期"]] as const;
       lines.push("**【任务日报】个人任务时效汇总**","> "+groups.map(([k,label])=>
         label+" "+f.items!.filter(i=>i.risk===k).length+" 项").join(" · "));
-      const end=comment("请进入工作台查看全部任务。");
+      const end=comment(f.readOnly?"仅统计本人可见、已确认产品归属的未完成任务。临期按未来 3 个工作日计算。":"请进入工作台查看全部任务。");
       outer:for(const [key,label] of groups)for(const item of f.items){
         if(item.risk!==key)continue;
         const detail="> "+label+" · #"+item.id+" "+field(item.name,72)+" · "+field(item.deadline,40);

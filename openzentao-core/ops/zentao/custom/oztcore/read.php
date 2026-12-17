@@ -14,6 +14,8 @@ final class OztNative
     private array $scopes = [];
     private array $privileges = [];
     private string $policyEpoch;
+    private ?int $noticeProduct = null;
+    private array $feedbackKeys = [];
     private function __construct(private readonly object $app)
     {
         $token = $_SERVER['HTTP_TOKEN'] ?? '';
@@ -24,6 +26,11 @@ final class OztNative
         }
         if (commonModel::isTutorialMode() || !empty($user->admin)) $this->fail(403, 'ordinary_employee_required');
         $this->account = $user->account;
+        if (isset($_SERVER['HTTP_X_OZT_NOTICE_PRODUCT'])) {
+            $value = $_SERVER['HTTP_X_OZT_NOTICE_PRODUCT'];
+            if (!preg_match('/\A[1-9][0-9]{0,9}\z/', $value) || (int)$value > 4294967295) $this->fail(400, 'invalid_product');
+            $this->noticeProduct = (int)$value;
+        }
         if ($app->config->edition !== 'open' || $app->config->version !== '22.6'
             || $app->config->vision !== 'rnd' || $app->config->db->driver !== 'mysql'
             || !empty($app->slaveDBH)) $this->fail(503, 'unsupported_runtime');
@@ -60,6 +67,7 @@ final class OztNative
             }
             $body = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
             if (strlen($body) > 33554432 || hrtime(true) - $started > 9000000000) $reader->fail(503, 'response_budget');
+            if ($reader->noticeProduct !== null) header('X-OZT-Notice-Product: ' . $reader->noticeProduct);
             $status = 200;
         } catch (Throwable $error) {
             $denied = $error instanceof OztDenied;

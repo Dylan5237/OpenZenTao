@@ -97,9 +97,6 @@ const safeReceiptId = (value: unknown): string | null =>
 const safeTransport = (value: unknown): string =>
   typeof value === "string" && SAFE_TRANSPORT.test(value) ? value : "transport";
 
-const isScanEvent = (event: EventKind): boolean =>
-  event !== "task_rescheduled" && event !== "design_handoff";
-
 const str = (value: unknown): string => (typeof value === "string" ? value : String(value ?? ""));
 const num = (value: unknown): number => (typeof value === "number" ? value : Number(value ?? 0));
 const nullableStr = (value: unknown): string | null =>
@@ -180,6 +177,10 @@ export class Wecom implements Channel {
   ) {
     this.transport = transport ?? new SimulatedTransport();
     this.migrate();
+  }
+
+  private isScanEvent(event:EventKind){
+    return this.auth.gateway.mode==="production" || (event!=="task_rescheduled" && event!=="design_handoff");
   }
 
   private migrate(): void {
@@ -278,7 +279,10 @@ export class Wecom implements Channel {
   }
   private attemptsInWindow(now: number, settings: Settings): number {
     const {windowMs} = settings.limits.quota;
-    const start = Math.floor(now / windowMs) * windowMs;
+    const start = this.auth.gateway.mode==="production" ? now-windowMs : Math.floor(now / windowMs) * windowMs;
+    const lifetime=settings.limits.quota.lifetimeMax;
+    if(lifetime!==undefined && Number(this.store.db.prepare("SELECT count(*) n FROM wecom_quota").get()!.n)>=lifetime)
+      return settings.limits.quota.max;
     // A token refresh reserves a second POST under the original message id plus ".refresh".
     // Keep both reservations, but attribute them to the same source as the original message.
     const row = this.store.db.prepare(`
@@ -726,6 +730,16 @@ export class Wecom implements Channel {
       result.status = this.status();
       return result;
     }
+    const production=this.auth.gateway.mode==="production";
+    const observe=production && settings.limits.quota.max===0;
+    const target=runtimes.get(settings.collector)?.ctx;
+    if(production && (!target || !collectorState.ctx || collectorState.ctx.snapshot.gaps.length ||
+       target.snapshot.revision!==collectorState.ctx.snapshot.revision || target.snapshot.visibility!==collectorState.ctx.snapshot.visibility)){
+      addGap(gaps,"SNAPSHOT_PARTIAL");
+      result.ok=false;
+      result.status=this.status();
+      return result;
+    }
     if(collectorState.ctx && !collectorState.ctx.snapshot.gaps.length){
       const collector=collectorState.ctx;
       const destinations=new Map<string,Destination>();
@@ -739,7 +753,7 @@ export class Wecom implements Channel {
           destinations.set(cfg.account,{cfg,sessionId:r.sessionId,view:this.runtimeView(r)});
       }
       const scanner=new Discovery(this.store,this.instance(settings),settings,collector,destinations,now,gaps,
-        candidate=>{const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;});
+        candidate=>{if(observe)return false;const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;},this.auth.gateway.mode==="production");
       for(const scan of ["tasks","bugs"] as const){
         try{this.store.transaction(()=>scanner[scan]());}
         catch{addGap(gaps,"SNAPSHOT_PARTIAL");}
@@ -748,7 +762,12 @@ export class Wecom implements Channel {
       addGap(gaps,"SNAPSHOT_PARTIAL");
       collectorState={state:"transient",ctx:null};
     }
-    result.generated += this.consumeOutbox(settings, runtimes, now, gaps);
+    if(observe){
+      result.status="stopped";
+      result.ok=gaps.length===0;
+      return result;
+    }
+    if(!production)result.generated += this.consumeOutbox(settings, runtimes, now, gaps);
     const reconciled = this.reconcile(settings, runtimes, now, collectorState, gaps);
     result.expired += reconciled.expired;
     result.canceled += reconciled.canceled;
@@ -1040,7 +1059,7 @@ export class Wecom implements Channel {
            (cfg.feedback?.minimalOnly && (cfg.feedback.validUntil<=now || feedbackProof(cfg)!==row.recipient_session))){
           cancelRow(row.id);continue;
         }
-        if (isScanEvent(row.event_kind)) {
+        if (this.isScanEvent(row.event_kind)) {
           if (collector.state === "revoked") {
             cancelRow(row.id);
             continue;
@@ -1097,7 +1116,7 @@ export class Wecom implements Channel {
         let valid: boolean;
         try {
           valid = validateEvent(this.runtimeView(runtime), row, state, settings, now) &&
-            (!isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true)));
+            (!this.isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true)));
         } catch (error) {
           const failure = classifyCheckError(error);
           if (failure.state === "stale" || failure.state === "revoked") {
@@ -1235,7 +1254,7 @@ export class Wecom implements Channel {
         continue;
       }
       let freshCollector: Context | null = null;
-      if (isScanEvent(row.event_kind)) {
+      if (this.isScanEvent(row.event_kind)) {
         settings = this.currentSettings();
         if (!settings) {
           addGap(gaps, "CHANNEL_INVALID");
@@ -1332,7 +1351,7 @@ export class Wecom implements Channel {
         if (expireClaimed()) out.expired++;
         continue;
       }
-      if (isScanEvent(row.event_kind)) {
+      if (this.isScanEvent(row.event_kind)) {
         if (!freshCollector || settings.collector !== freshCollector.principal.account) {
           if (cancelClaimed()) out.canceled++;
           continue;
@@ -1462,6 +1481,7 @@ export class Wecom implements Channel {
         assertCurrent, minimalOnly:cfg.feedback?.minimalOnly===true,
         approvedProduct:feedback?.name,
         template:{
+          readOnly:this.auth.gateway.mode==="production",
           product:task?visible("product")?.title:undefined,
           name:task?.title??issue?.title??(state.kind==="design_handoff"?view.story(row.object_id)?.title:undefined),
           module:task?.moduleId ? settings.taskModules?.find(m=>m.productId===row.product_id &&

@@ -1,6 +1,6 @@
 # OpenZenTao Core 1.0
 
-员工从内部应用广场取得接入包，按包内 ACCESS.md 使用本人禅道身份查询。正式模式只读，通知停用。CLI 和 stdio MCP 复用 HTTP 服务。独立签名确认和模拟通知在隔离环境验证，不能用于正式写入。管理员参见 [生产接入](docs/OPERATIONS.md) 和 [回退](docs/ROLLBACK.md)。
+员工从内部应用广场取得接入包，按包内 ACCESS.md 使用本人禅道身份查询。员工服务保持只读，默认停用通知。单人企微试点需要单独签发和部署，安装员工包不会开通。CLI 和 stdio MCP 复用 HTTP 服务。独立签名确认和模拟通知在隔离环境验证，不能用于正式写入。管理员参见 [生产接入](docs/OPERATIONS.md) 和 [回退](docs/ROLLBACK.md)。
 
 ## 员工和开发者
 

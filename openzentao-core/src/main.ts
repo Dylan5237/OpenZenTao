@@ -49,12 +49,17 @@ async function start() {
   function scan() {
     if(!channel || stopped)return;
     running=channel.tick().then(result=>{
-      if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
+      if(conf.selfNotice)console.log(JSON.stringify({pilot:conf.selfNotice,...result}));
+      else if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
     },()=>console.error("企微扫描失败，本轮不重放未知回执")).finally(()=>{
-      if(!stopped)timer=setTimeout(scan,5000);
+      if(!stopped)timer=setTimeout(scan,conf.selfNotice?60_000-Date.now()%60_000:5000);
     });
   }
   const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin});
+  if(conf.selfNotice)server.on("request",(req,res)=>{
+    if(req.method==="POST" && req.url==="/v1/open_link")
+      res.once("finish",()=>console.log(JSON.stringify({noticeDetailStatus:res.statusCode})));
+  });
   server.requestTimeout=15000;
   server.headersTimeout=10000;
   let port: number;
