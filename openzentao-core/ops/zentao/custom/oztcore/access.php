@@ -167,7 +167,8 @@ trait OztNativeAccess
             [TABLE_USER, 'id,account,realname,deleted', "account IN (SELECT account FROM " . TABLE_TEAM . " WHERE type='execution' AND root IN ($sprints))"],
             [TABLE_PROJECT, 'id,name,status,`begin`,`end`', "id IN ($sprints)"],
             [TABLE_PRODUCT, 'id,name,status', "id IN ($products)"],
-            [TABLE_STORYSPEC, 'id,story,version,spec,verify', "story IN (SELECT id FROM " . TABLE_STORY . " WHERE product IN ($products))"],
+            [TABLE_STORYSPEC, 'id,story,version,SHA2(spec,256),SHA2(verify,256)',
+                "(story,version) IN (SELECT id,version FROM " . TABLE_STORY . " WHERE product IN ($products))"],
             [TABLE_RELATION, 'id,AType,AID,BType,BID,relation', "relation IN ('linkedto','linkedfrom') AND (AID IN (SELECT id FROM " . TABLE_STORY . " WHERE product IN ($products)) OR BID IN (SELECT id FROM " . TABLE_STORY . " WHERE product IN ($products)))"],
             [TABLE_MODULE, 'id,root,parent,type,deleted', "root IN ($products) AND type='story'"],
         ] as $index => [$table, $fields, $where]) {
@@ -205,7 +206,7 @@ trait OztNativeAccess
             FROM " . TABLE_ACTION . " a JOIN " . TABLE_HISTORY . " h ON h.action=a.id AND h.field='version'
             WHERE a.objectType='story'
                 AND a.objectID IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products)) GROUP BY bucket";
-        $digests = $this->rows(implode(' UNION ALL ', $proofs) . ' ORDER BY source,bucket');
+        $digests = $this->rows(implode(' UNION ALL ', $proofs) . ' ORDER BY source,bucket', [], true);
         foreach ($digests as $digest) {
             if (strlen((string)$digest['digest']) !== 64) $this->fail(503, 'invalid_scope_digest');
             hash_update($hash, $digest['source'] . '/' . $digest['bucket'] . '/' . $digest['digest']);

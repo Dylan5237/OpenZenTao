@@ -59,7 +59,7 @@ final class OztNative
                 foreach ($original as [$dao, $cache]) $dao->cache = $cache;
             }
             $body = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
-            if (strlen($body) > 33554432 || hrtime(true) - $started > 5000000000) $reader->fail(503, 'response_budget');
+            if (strlen($body) > 33554432 || hrtime(true) - $started > 9000000000) $reader->fail(503, 'response_budget');
             $status = 200;
         } catch (Throwable $error) {
             $denied = $error instanceof OztDenied;
@@ -107,11 +107,13 @@ final class OztNative
         return ['account' => $this->account, 'revision' => $this->policyEpoch, 'visibility' => $visibility] + $payload;
     }
 
-    private function rows(string $sql, array $params = []): array
+    private function rows(string $sql, array $params = [], bool $objectProof = false): array
     {
         if (!str_starts_with(ltrim($sql), 'SELECT ')) $this->fail(503, 'invalid_projection');
         $db = $this->app->dbh;
-        $statement = $db->prepare("SET STATEMENT max_statement_time=1.5, lock_wait_timeout=1
+        // The single live proof covers 21 sources. Keep it atomic and bounded separately.
+        $seconds = $objectProof ? '3.5' : '1.5';
+        $statement = $db->prepare("SET STATEMENT max_statement_time=$seconds, lock_wait_timeout=1
             FOR $sql LIMIT 100001 ROWS EXAMINED 2000000");
         if (!$statement || !$statement->execute($params)) $this->fail(503, 'read_unavailable');
         $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
