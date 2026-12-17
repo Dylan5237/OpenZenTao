@@ -755,7 +755,7 @@ import { parse } from './markdown.mjs';
 
       dom.syncIndicator.setAttribute('data-state', 'ok');
       dom.syncIndicatorText.textContent =
-        '自动同步正常 · 上次检查 ' + formatTime(state.lastCheckedAt);
+        '自动读取 · ' + formatTime(state.lastSuccessAt);
     } else if (state.lastError) {
       dom.body.classList.add('is-stale');
       dom.sidebarSyncBadge.setAttribute('data-state', 'stale');
@@ -856,6 +856,7 @@ import { parse } from './markdown.mjs';
       var key = pair.length > 1 ? pair.shift() : '';
       if (key === '当前阶段') { stage = pair.join('｜'); continue; }
       var block = el('div','brief-item');
+      block.dataset.topic = key;
       if (key) block.appendChild(el('strong','',key));
       appendRichText(block,pair.join('｜'),[]);
       (['主要阻塞','需要用户决策','需要独立复审'].includes(key) ? decisions : dom.boardSummary).appendChild(block);
@@ -1095,6 +1096,7 @@ import { parse } from './markdown.mjs';
         ' 条记录）';
     }
 
+    const focused = dom.filterStatusChips.contains(document.activeElement) ? document.activeElement : null;
     clearNode(dom.filterStatusChips);
     if (stats.totalStatusRows) {
       var all = el('button', 'filter-chip' + (state.selectedStatuses.size ? '' : ' is-active'), '全部');
@@ -1107,12 +1109,10 @@ import { parse } from './markdown.mjs';
       var key = stats.orderedStatusKeys[i];
       var count = stats.statusCounts.get(key) || 0;
       var active = state.selectedStatuses.has(key);
-      var tone = getStatusTone(key);
-
       var chip = el('button', 'filter-chip' + (active ? ' is-active' : ''));
       chip.type = 'button';
       chip.setAttribute('aria-pressed', active ? 'true' : 'false');
-      chip.appendChild(el('span', 'filter-chip-dot status-tone-' + tone));
+      chip.dataset.status = key;
       chip.appendChild(document.createTextNode(key));
       chip.appendChild(el('span', 'filter-chip-count', String(count)));
 
@@ -1123,6 +1123,10 @@ import { parse } from './markdown.mjs';
       })(key);
 
       dom.filterStatusChips.appendChild(chip);
+    }
+    if (focused) {
+      const next = Array.from(dom.filterStatusChips.children).find(btn => btn.dataset.status === focused.dataset.status);
+      next?.focus({preventScroll:true});
     }
   }
 
@@ -1169,7 +1173,7 @@ import { parse } from './markdown.mjs';
         'compact-num-link' +
           (isActive ? ' is-active' : '') +
           (dimmed ? ' is-dimmed' : ''),
-        section.cnNum
+        String(section.number).padStart(2, '0')
       );
       numBtn.href = '#section-' + section.number;
       numBtn.setAttribute('data-compact-section', String(section.number));
@@ -1199,6 +1203,7 @@ import { parse } from './markdown.mjs';
         });
       })(section.number);
       drawerLi.appendChild(drawerLink);
+      if (isActive) [link,numBtn,drawerLink].forEach(item => item.setAttribute("aria-current","location"));
       dom.compactTocDrawerList.appendChild(drawerLi);
     }
   }
@@ -1487,9 +1492,8 @@ import { parse } from './markdown.mjs';
   }
 
   function setActiveTocSection(sectionNumber) {
-    if (state.activeSectionNumber === sectionNumber) {
-      return;
-    }
+
+    if (state.activeSectionNumber === sectionNumber) return;
     state.activeSectionNumber = sectionNumber;
 
     var allLinks = document.querySelectorAll(
@@ -1502,8 +1506,10 @@ import { parse } from './markdown.mjs';
         elLink.getAttribute('data-compact-section') ||
         elLink.getAttribute('data-drawer-section');
       if (String(sectionNumber) === String(num)) {
+        elLink.setAttribute('aria-current', 'location');
         elLink.classList.add('is-active');
       } else {
+        elLink.removeAttribute('aria-current');
         elLink.classList.remove('is-active');
       }
     }
@@ -1521,6 +1527,7 @@ import { parse } from './markdown.mjs';
     var threshold = 135;
     if (dom.filterBar && !dom.filterBar.hidden && dom.filterBar.getBoundingClientRect) {
       var fRect = dom.filterBar.getBoundingClientRect();
+      dom.filterBar.classList.toggle('is-stuck', fRect.top <= parseFloat(getComputedStyle(dom.filterBar).top) + 1);
       if (fRect.bottom > 0 && fRect.bottom < window.innerHeight * 0.5) {
         threshold = fRect.bottom + 24;
       }
@@ -1546,13 +1553,15 @@ import { parse } from './markdown.mjs';
     state.scrollSpyLockUntil = Date.now() + 650;
     setActiveTocSection(sectionNumber);
     if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const inset = dom.filterBar.offsetHeight + parseFloat(getComputedStyle(dom.filterBar).top) + 16;
+      window.scrollTo({top: window.scrollY + target.getBoundingClientRect().top - inset, behavior: 'auto'});
     }
   }
 
   function closeCompactDrawer() {
     if (dom.compactTocDrawer && dom.compactTocToggle) {
       dom.compactTocDrawer.hidden = true;
+      dom.compactTocToggle.focus({preventScroll:true});
       dom.compactTocToggle.setAttribute('aria-expanded', 'false');
     }
   }
@@ -1740,6 +1749,7 @@ import { parse } from './markdown.mjs';
           'aria-expanded',
           nextHidden ? 'false' : 'true'
         );
+        if (!nextHidden) dom.compactTocDrawer.querySelector('a')?.focus({preventScroll:true});
       });
     }
 
@@ -1829,9 +1839,11 @@ import { parse } from './markdown.mjs';
       state.searchQuery = dom.searchInput.value = '';
       state.activeSectionNumber = 0;
       dom.body.classList.remove('is-stale');
-      dom.staleBanner.hidden = dom.refreshBtn.hidden = dom.syncIndicator.hidden = true;
+      dom.staleBanner.hidden = dom.refreshBtn.hidden = true;
+      dom.syncIndicator.dataset.state = 'local';
+      dom.syncIndicatorText.textContent = '本地快照 · 刷新返回默认项目';
       dom.sidebarSyncText.textContent = '本地快照 · 重新打开可更新';
-      dom.sidebarSyncBadge.dataset.state = 'ok';
+      dom.sidebarSyncBadge.dataset.state = 'local';
       document.querySelectorAll('a[href="/PROGRESS.md"]').forEach(link => link.hidden = true);
       document.getElementById('project-return').hidden = false;
       error.hidden = true;
@@ -1849,6 +1861,17 @@ import { parse } from './markdown.mjs';
     const picker = document.getElementById('project-file');
     document.getElementById('project-open').onclick = () => picker.click();
     picker.onchange = openProject;
+    const more = document.querySelector('.more-actions');
+    document.addEventListener('click', event => {
+      if (more.open && !more.querySelector('summary').contains(event.target)) more.open = false;
+    });
+    document.addEventListener('keydown', event => {
+      if (more.open && event.key === 'Escape') {
+        more.open = false;
+        more.querySelector('summary').focus();
+        event.stopImmediatePropagation();
+      }
+    }, true);
     document.getElementById('project-return').onclick = () => location.reload();
     cacheDomRefs();
     bindEvents();
