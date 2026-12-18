@@ -13,8 +13,9 @@
   - 支持 `my_work`（按类型/产品筛选指派给本人的未关闭需求、任务、Bug）与 `get_detail` 实时复核对象详情。
   - 按产品分批加载本人提出且未关闭的需求（`query_stories`），第 2 批起原样回传第 1 批的 `pageStamp`；若发生 `RESULT_CHANGED` 或回传 `pageStamp` 变化，立即丢弃旧数据并提示重新从第 1 页查询，绝不拼接旧页或冒充无数据。
   - 展示 `leafTaskCount` / `doneLeafTaskCount` / `openLeafTaskCount` 有效叶子进度与缺口，`null`、`TASK_PROGRESS_UNAVAILABLE`、`TASK_PROGRESS_PARTIAL`、`TASK_CLOSE_REASON_UNKNOWN`、`TASK_STATUS_UNKNOWN`、`0/0` 无有效任务及旧接口缺字段均明确标示不可判完成；`stage` / `assignedTo` 为 `null` 时保留“待核实”与 `STAGE_UNKNOWN` / `ASSIGNED_TO_UNKNOWN` 缺口。
-- **十种个人通知事件与 `#ref=` 鉴权跳转**：支持 `list_notifications`（覆盖 `task_due`、`task_rescheduled`、`design_handoff`、`bug_release_check`、`bug_accepted`、`task_digest`、`task_today`、`task_overdue`、`task_assigned`、`manager_rescheduled`）和 `open_link({ ref })`；严禁解析正文，直接展示 `manager_rescheduled` 结构化字段（`previousDeadline`、`deadline`、`direction`、`reason`、`actionId`）；`task_digest` 展示为 `kind="digest"`（`objectId=null`、`productId=null`），通过 `open_link` 打开后渲染 `{ kind: "digest", day, overdue, today, soon }`，其他事件仍展示各自对象详情。
-- **当前运行边界（以本人实际授权为准）**：是否开放写入、可确认动作、企微通知及可订阅事件，均以登录后 `capabilities`、`status`、`notice-status` 与服务端实际返回为准；本地工作台通知仅用于本地模拟联调，渠道受理不代表真人收到或验收；不加载外链，无写入或群发/广播入口，不接触密码、签名私钥、回调授权码或后台通知凭据。
+- **个人通知事件展示、专门授权/已关闭边界与 `#ref=` 鉴权跳转**：支持 `list_notifications` 和 `open_link({ ref })`，兼容展示服务端可返回的十类事件，但**本人自助仅可订阅六类个人任务事件**：`task_digest`（工作日 09:00 日报，含逾期、今日到期与未来 3 个工作日临期任务）、`task_today`、`task_overdue`、`task_assigned`、`task_rescheduled`、`task_due`（临期单发，按未来 3 个工作日识别）；`bug_accepted` 与 `manager_rescheduled` 仅管理员专门授权时可用，`bug_release_check`（D1）与 `design_handoff`（设计移交）已关闭（仅保留展示兼容与合成演练样例）。严禁解析正文，直接展示 `manager_rescheduled` 结构化字段（`previousDeadline`、`deadline`、`direction`、`reason`、`actionId`）；`task_digest` 展示为 `kind="digest"`（`objectId=null`、`productId=null`），通过 `open_link` 打开后渲染 `{ kind: "digest", day, overdue, today, soon }`，其他事件仍展示各自对象详情。
+- **正式企微开通与本地模拟边界**：正式企微通知请使用广场安装说明中的正式引导页——本人禅道账号一次登录后须在 15 分钟内完成企微扫码并复制回调地址、从本人可读产品中自主选择产品与六类个人任务事件、确认开通；首次网页成功开通会发送订阅确认消息，但静默时段（默认 20:00–08:30）、发送限额（默认每 24 小时最多 20 次尝试）、渠道或授权变化可能使其延后或未确认送达，**不保证本人实收**，可在页面停止发送通知；CLI `notice-subscribe` 仍独立重验密码。本地工作台的通知仅用于本地模拟联调，不代表真实企微开通或送达。
+- **当前运行边界（以本人实际授权为准）**：是否开放写入、可确认动作、企微通知及可订阅事件，均以登录后 `capabilities`、`status`、`notice-status` 与服务端实际返回为准；渠道受理不代表本人收到或验收；不加载外链，无写入或群发/广播入口，不接触密码、签名私钥、回调授权码或后台通知凭据。
 
 ## 启动方式
 
@@ -24,6 +25,8 @@
 node --use-system-ca openzentao.mjs login
 node --use-system-ca openzentao.mjs workbench
 ```
+
+本地工作台只读查询并支持本地模拟通知展示，不代替正式企微通知开通；正式开通请使用广场安装说明中的正式引导页，完成一次登录后 15 分钟内的本人扫码、复制回调地址、可读产品与六类个人任务事件选择及确认开通。
 
 ### 方式 2：独立模式启动（本地模拟联调或自定义前端开发）
 
@@ -45,11 +48,14 @@ node developer/workbench/server.mjs --port 4173
    - 使用 `credentialEpoch` + 分通道 `AbortController` 避免切号串数据与慢请求回填；
    - 完整保留 `untrusted: true`、`completeness`、`gaps`、`opId`、`pageStamp` 锁定、`RESULT_CHANGED` 整轮丢弃、以及 `UNAUTHORIZED`/`AUTH_CHANGED`（清全部个人数据）与 `RECIPIENT_UNAUTHORIZED`/`RECIPIENT_UNAVAILABLE`/`CHANNEL_DISABLED`（仅清通知缓存）的隔离处理。
 3. **无后端依赖接入**：也可直接将自定义界面对接本地 `node --use-system-ca openzentao.mjs <工具名> -`（stdin JSON）或 stdio MCP，完全无需自行处理登录态与本地加密存储。
-4. **本人自助企微通知（仅同源前端或本地 CLI）**：自定义前端如提供企微绑定、独立后台通知授权或停发，须通过同源受信 BFF 调用 `POST /v1/notice_status|notice_begin|notice_complete|notice_subscribe|notice_stop`，接口契约与回调处理见 `NOTIFICATIONS.md` 与 `developer/skills/openzentao-developer/SKILL.md` 第 7 节；令牌仅存内存，密码提交前清空且不落盘，收到 `/?code=...&state=...` 后立即清除地址栏参数并只向同源服务提交，绝不把密码、私钥或回调授权码交给 MCP、AI 模型或页面日志。员工个人电脑上可直接引导使用 `openzentao.mjs notice-*` 交互命令完成同样流程。
+4. **本人自助企微通知（仅同源前端或本人 CLI）**：自定义前端如提供企微绑定、通知授权或停发，须通过同源受信 BFF 调用 `POST /session/login`（引导式开通带 `noticeSetup: true`）与 `POST /v1/notice_status|notice_begin|notice_complete|notice_subscribe|notice_stop`，接口契约与回调处理见 `NOTIFICATIONS.md` 与 `developer/skills/openzentao-developer/SKILL.md` 第 7 节；这些接口不得注册为 MCP/AI 工具。
+   - **两种订阅路径择一**：与正式引导页一致的引导式开通，在带 `noticeSetup: true` 的登录后 **15 分钟内**提交 `notice_subscribe {productIds, events}`（不传密码），超时返回 `INVALID_INPUT` 须重新登录并在 15 分钟内确认开通；未采用该流程的自定义前端以及 CLI `notice-subscribe` 仍须以 `{productIds, events, password}` 独立重验本人密码，密码提交前清空且不落盘。
+   - **可读产品自主选**：只按 `notice_status` 返回的 `availableProductIds` / `availableEvents` 渲染可选项并由本人自主选择；自助仅六类个人任务事件（`task_digest`、`task_today`、`task_overdue`、`task_assigned`、`task_rescheduled`、`task_due`），`bug_accepted`/`manager_rescheduled` 仅专门授权，`bug_release_check`（D1）与 `design_handoff` 关闭。
+   - **回调与确认消息**：令牌仅存内存；扫码后复制完整回调地址粘贴提交，收到 `/?code=...&state=...` 立即转存内存并用 `history.replaceState` 清除地址栏参数；密码、私钥或回调授权码不得交给 MCP、AI 模型或写入页面日志、浏览器存储。首次网页成功开通会发送订阅确认消息，但静默时段、发送限额、渠道状态或授权变化可能使其延迟、被拒或未确认送达，`welcome` 与页面提示均**不保证实收**；不要自动重复订阅，停发调用 `notice_stop {}`（不撤销个人业务会话）。员工个人电脑上可直接使用 `openzentao.mjs notice-*` 交互命令，其中 `notice-subscribe` 独立重验密码。
 
 ## 本地合成验收步骤
 
 1. 在工作台输入本地合成 Core 地址（例如 `http://127.0.0.1:7819`），通过账号密码自主登录或存入本人业务令牌（授权后自动核验 `whoami` 与 `capabilities`），点击“检查服务”，确认仅展示只读工具、写入工具已被屏蔽。
 2. 在“指派给我的未关闭工作（my_work）”按类型/产品筛选并点击条目“详情”，核实 `get_detail` 与 `pageStamp` 分页；验证点击“退出并撤销会话”后服务端会话失效且页面全部数据清空。
 3. 在左栏“我提出的未关闭需求”点击“拉取产品”或输入 `productId`，点击“查询第 1 批”与“加载下一批”，核对 `pageStamp` 锁定、`stage` / `assignedTo` 为 `null` 时显示“待核实”、有效叶子进度列对 `null`/部分可见/无有效任务/旧缺字段的防误导提示、`STAGE_UNKNOWN` / `ASSIGNED_TO_UNKNOWN` / `TASK_PROGRESS_*` 缺口与错误状态（含 `error.code`、`error.message`、`opId`），以及 `RESULT_CHANGED` 或 `AUTH_CHANGED` 时丢弃旧数据重查。
-4. 在右栏“我的企微通知”点击“查询通知”，核对十种事件展示、`manager_rescheduled` 结构化改期原因与方向（不解析正文）及 `task_digest` 条目；点击“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取当前详情（`task_digest` 返回 `{ kind: "digest", day, overdue, today, soon }`，对象通知按 `data.id` 核对编号）。跨账号打开返回 `403 NOT_VISIBLE`，接收授权失效可返回 `403 RECIPIENT_UNAUTHORIZED`，过期返回 `410 LINK_EXPIRED`，不展示上一个账号的内容。
+4. 在右栏“我的企微通知”点击“查询通知”，核对兼容展示的事件（含六类个人任务事件、`manager_rescheduled` 结构化改期原因与方向、`task_digest` 条目；`bug_accepted` 与 `bug_release_check`/`design_handoff` 等仅在服务端实际返回或本地合成数据出现时按实际授权/关闭边界展示，不解析正文）；点击“鉴权打开”或通过 `#ref=<不透明ref>` 访问：验证未授权时先清除 hash 并等待个人凭据授权，授权后以当前本人令牌调用 `open_link` 读取当前详情（`task_digest` 返回 `{ kind: "digest", day, overdue, today, soon }`，对象通知按 `data.id` 核对编号）。跨账号打开返回 `403 NOT_VISIBLE`，接收授权失效可返回 `403 RECIPIENT_UNAUTHORIZED`，过期返回 `410 LINK_EXPIRED`，不展示上一个账号的内容。本地模拟通知仅用于联调展示，渠道受理不代表本人实收。

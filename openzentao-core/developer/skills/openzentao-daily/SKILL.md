@@ -13,14 +13,14 @@ description: 官方团队员工日常查询 Skill：使用本人 OpenZenTao 授�
   - 登记个人签名公钥（可选）：`node --use-system-ca openzentao.mjs enroll <本人私有目录>`（私钥只留在本机私有目录，绝不交给 AI）；撤销登记：`node --use-system-ca openzentao.mjs revoke-key`
   - 一键自检：`node --use-system-ca openzentao.mjs doctor` 或 `status`
   - 生成 MCP 配置：`node --use-system-ca openzentao.mjs mcp-config`
-  - 自助企微通知（仅本人交互式终端）：依次运行 `notice-status`、`notice-begin`、`notice-complete`、`notice-subscribe --products ... --events ...`、`notice-stop`；回调地址只粘贴到 `notice-complete` 的交互终端提示处，不放进命令行参数、聊天或日志；`notice-subscribe` 会由 CLI 在终端自行重验本人密码，AI 不参与输入或传递密码
+  - 自助企微通知（仅本人交互式终端或正式引导页）：优先引导本人在正式引导页用本人禅道账号**一次登录，并在 15 分钟内**完成：在本人企微扫码后复制完整回调地址粘贴回引导页（或本人已登录交互入口）、从本人可读产品中自主选择、勾选六类个人任务通知（`task_digest` 工作日 09:00 日报、`task_today`、`task_overdue`、`task_assigned`、`task_rescheduled`、`task_due` 未来 3 个工作日临期单发）并确认开通；首次网页成功开通会发送订阅确认消息，但静默时段、发送限额等不保证本人实收，可在页面随时停止发送通知。CLI 仍可用 `notice-status`、`notice-begin`、`notice-complete`、`notice-subscribe --products ... --events ...`、`notice-stop`，其中 `notice-subscribe` 会由 CLI 在终端独立重验本人账号密码；回调地址只粘贴到 `notice-complete` 的交互终端提示处，不放进命令行参数、聊天或日志；AI 不参与输入或传递密码、回调码
   - 自主退出并撤销当前会话：`node --use-system-ca openzentao.mjs logout`（随后重启/关闭 MCP 与工作台；若需紧急全端撤权，提示联系运维管理员将账号加入 `revoked` 或停用原生会话）
 - **会话启动核验**：新会话或切换账号时，先调用 `whoami({})` 核对本人账号与授权有效期，再调用 `capabilities({})` 核对运行模式、只读/可确认动作与通知渠道状态。身份不符或授权失效时立即停止并提示本人重新授权。
 
 ## 2. 实际授权边界（动态以服务返回为准）
 
 - **写入与可确认动作按实际授权**：员工包 CLI 与 MCP 工具目录以当前 MCP `tools/list` 或包内 `tools.json` 为准（本地拒绝 `confirm_operation`，个人签名留给独立终端）；服务端是否开放写入、可确认动作及具体范围**以登录后 `capabilities` 与服务端实际返回为准**，不得假设一律关闭或一律开放。当用户要求新建需求、拆分任务、改期、关闭、验收或审批时，先按 `capabilities` 与工具可见结果说明当前是否存在对应授权；未授权时明确告知当前入口不可执行，不尝试绕过或编造写入指令，转而提供可核对的只读事实清单（如需求状态、关联执行、负责人、缺陷发布证据）。如本人在策略允许范围内使用独立确认流程，按其终端指引操作，AI 不接触私钥。
-- **企微通知按本人实际授权**：通知渠道是否启用、本人是否完成企微绑定、可订阅产品/事件范围以及独立后台通知授权状态，**以 `capabilities`、`status`、`notice-status` 和服务端实际返回为准**，不得假设通知一律停用或一律可用。自助绑定、独立后台订阅与停发只通过本人交互式 CLI 或团队网页入口完成；AI、MCP 与 Skill 不接触密码、签名私钥、回调授权码与后台通知凭据，也不得代替本人执行 `notice-subscribe`。发布核对等事件是否可订阅/发送以实际授权为准，渠道受理不代表真人收到或验收。
+- **企微通知按本人实际授权**：通知渠道是否启用、本人是否完成企微绑定、可订阅产品/事件范围以及独立后台通知授权状态，**以 `capabilities`、`status`、`notice-status` 和服务端实际返回为准**，不得假设通知一律停用或一律可用。自助绑定、通知授权与停发只通过正式引导页/本人交互式 CLI 完成；AI、MCP 与 Skill 不接触密码、签名私钥、回调授权码与后台通知凭据，也不得代替本人执行 `notice-subscribe`。自助可订阅六类个人任务事件（含未来 3 个工作日临期单发与工作日 09:00 日报），产品由本人从可读范围自主选择；`bug_accepted` 与 `manager_rescheduled` 仅专门授权；`bug_release_check`（D1）与 `design_handoff` 已关闭（仅展示兼容/合成演练）。渠道受理、`welcome` 或页面提示不代表本人实际收到、已读或验收；静默（默认 20:00–08:30）与发送限额（默认每 24 小时最多 20 次尝试）可能延迟或停发，可通过引导页或 `notice-stop` 停发。
 
 ## 3. 自然语言问题到只读工具的映射
 
@@ -35,7 +35,8 @@ description: 官方团队员工日常查询 Skill：使用本人 OpenZenTao 授�
 | 分给我的缺陷有哪些 / 某缺陷修了吗 | `query_bugs({"assignedToMe":true,"openOnly":true})` 或按 `ids` 查指定缺陷；再用 `get_detail({"kind":"bug","id":401,"productId":1})` 核实详情（示例编号替换为实际编号）。 |
 | 这个缺陷随哪个构建或版本发布了 | `query_builds({"bugId":401})` 与 `query_releases({"bugId":401})` 查关联线索，再以 `get_detail` 中的 `resolved`、`resolvedBuildId`、`officiallyReleased`、`releaseIds` 与 `gaps` 分别报告解决、正式发布与验收。 |
 | 查某产品的执行和成员 | `query_executions({"productId":1})` 与 `query_members({"productId":1})`。 |
-| 我有哪些个人通知 | `list_notifications({"page":1,"limit":20})` 按 `ref` 去重；用 `open_link({"ref":"..."})` 重新鉴权取结构化详情或日报汇总。若返回 `CHANNEL_DISABLED` 或 `RECIPIENT_UNAVAILABLE`，如实说明通知未启用或接收授权不可用，不影响普通业务查询。 |
+| 我有哪些个人通知 | `list_notifications({"page":1,"limit":20})` 按 `ref` 去重；用 `open_link({"ref":"..."})` 重新鉴权取结构化详情或日报汇总。自助可订阅六类个人任务事件；`manager_rescheduled` 等专门授权事件按实际返回处理；若返回 `CHANNEL_DISABLED` 或 `RECIPIENT_UNAVAILABLE`，如实说明通知未启用或接收授权不可用，不影响普通业务查询。 |
+| 怎么开通或关闭企微通知 | 引导本人使用正式引导页（一次登录 15 分钟内完成扫码复制回调、选择可读产品与六类个人任务事件并确认开通，首次成功会发确认消息但不保证实收）或在本人终端运行 `notice-*` 命令（`notice-subscribe` 独立重验密码）；AI 不代办、不索取密码或回调地址。 |
 
 ## 4. 翻页一致性、防误导与输出规范
 

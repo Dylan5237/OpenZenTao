@@ -56,7 +56,7 @@ test("employee production routes bind, opt in, survive logout and restart, then 
    access:{origin:"https://core.example.org",ttlSeconds:600,accounts:"native-employees",revoked:[],reads:["task","product"],readOnly:true},
    channel:"wecom",personalNotice:true});
  write(join(dir,"wecom.json"),{version:1,channel:"wecom",app:{corpId:"testcorp",agentId:100001,workbenchUrl:"https://core.example.org/"},
-   recipients:[{account:"alice",externalId:"employee",productIds:[1],events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]}],schedule:{defaults:{quiet:null}},limits:demoSettings().limits});
+   recipients:[{account:"alice",externalId:"employee",productIds:[1],events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]}],schedule:{defaults:{quiet:null,alertSoon:true}},limits:demoSettings().limits});
  let posts=0;
  global.fetch=async (url,init)=>{
    if(new URL(url).pathname==="/cgi-bin/message/send"){
@@ -107,4 +107,41 @@ test("employee production routes bind, opt in, survive logout and restart, then 
  service.gateway.read=before;
  assert.equal((await call("status")).subscribed,false);
  assert.equal(service.store.db.prepare("SELECT count(*) n FROM notice_access").get().n,0);
+});
+
+test("legacy native snapshots enrich only subscribed products and matching personal assignments", async t=>{
+ const store=new Store(":memory:");t.after(()=>store.close());
+ const key=randomBytes(32);
+ const task={kind:"task",id:10,productId:1,title:"demo",status:"wait",assignedTo:"alice",openedBy:"alice",
+   revision:"v1",allowed:[],gaps:[],executionId:101,storyId:null,parentId:null,type:"devel",estimate:1,
+   deadline:"2026-12-21",assignmentId:17,deadlineEvents:[]};
+ const base={account:"alice",revision:"1",visibility:"1",nativeProducts:[1],gaps:[],unavailable:[]};
+ const native={base:"https://test.invalid",login:async()=>"test-notice-session",check:async()=>base,
+   read:async()=>({...base,rows:[{...task},{...task,id:11,productId:2}]})};
+ const access=new NoticeAccess(store,native,()=>key,()=>[]);
+ (await access.prepare("alice",{password:"fixture",events:["task_due"],productIds:[1]},()=>[])).save();
+ const previous=global.fetch;t.after(()=>{global.fetch=previous});
+ let action=17;
+ global.fetch=async(url,options)=>{
+   assert.equal(options.headers["X-OZT-Notice-Product"],"1");
+   return Response.json({...base,rows:[{...task,assignmentId:action,assignmentAt:1234}]},{headers:{"X-OZT-Notice-Product":"1"}});
+ };
+ const success=global.fetch;
+ const read=()=>access.read("alice","recipient",[1]);
+ assert.deepEqual((await read()).rows.map(x=>x.assignmentAt),[1234,undefined]);
+ global.fetch=async()=>Response.json({}, {status:503});
+ assert.equal((await read()).rows.length,2);
+ for(const gap of ["row_budget_or_warning","response_budget"]){
+   global.fetch=async()=>Response.json({gaps:[gap]},{status:503});
+   assert.deepEqual((await read()).rows.map(x=>[x.id,x.assignmentAt]),[[10,undefined],[11,undefined]]);
+ }
+ global.fetch=async()=>new Response(null,{status:403});
+ await assert.rejects(read(),{code:"AUTH_CHANGED"});
+ task.assignmentAt=null;
+ global.fetch=async()=>{throw Error("unnecessary request")};
+ assert.equal((await read()).rows[0].assignmentAt,null);
+ delete task.assignmentAt;
+ global.fetch=success;
+ action=18;
+ assert.equal((await read()).rows[0].assignmentAt,undefined);
 });

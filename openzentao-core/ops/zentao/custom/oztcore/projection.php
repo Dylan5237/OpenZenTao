@@ -280,16 +280,12 @@ trait OztProjection
             // Keep only the version used by the native task view, never the deleted relation.
             $deletedStoryVersions = [];
             $taskProduct = 'IF(t.story>0,s.product,m.root)';
-            $productJoin = $bound = '';
-            if ($this->noticeProduct === null) {
-                // Count every native execution/product link, including products outside the viewer's scope.
-                $productJoin = ' LEFT JOIN (SELECT project,MIN(product) product FROM ' . TABLE_PROJECTPRODUCT .
-                    " WHERE project IN ($sprintIds) GROUP BY project HAVING COUNT(DISTINCT product)=1 AND MIN(product)>0
-                    ) soleProduct ON soleProduct.project=t.execution";
-                $taskProduct = "IF(t.story=0 AND t.module=0,soleProduct.product,$taskProduct)";
-            } else {
-                $bound = " AND $taskProduct IN ($productIds)";
-            }
+            // Count every native execution/product link, including products outside the viewer's scope.
+            $productJoin = ' LEFT JOIN (SELECT project,MIN(product) product FROM ' . TABLE_PROJECTPRODUCT .
+                " WHERE project IN ($sprintIds) GROUP BY project HAVING COUNT(DISTINCT product)=1 AND MIN(product)>0
+                ) soleProduct ON soleProduct.project=t.execution";
+            $taskProduct = "IF(t.story=0 AND t.module=0,soleProduct.product,$taskProduct)";
+            $bound = $this->noticeProduct === null ? '' : " AND $taskProduct IN ($productIds)";
             $taskData = $this->rows('SELECT t.id,t.project,t.execution,t.story,t.parent,t.isParent,t.name,t.type,t.mode,t.status,
                 t.assignedTo,t.openedBy,t.estimate,t.deadline,t.estStarted,t.lastEditedDate,t.left,t.consumed,t.storyVersion,
                 t.module,t.closedReason,t.finishedBy,' . $taskProduct . ' product,
@@ -329,7 +325,7 @@ trait OztProjection
                     'finishedBy'=>$finishedBy,
                     'moduleId'=>(int)$r['module'] > 0 ? (int)$r['module'] : null,
                     'projectId'=>$project > 0 ? $project : null,
-                    'team'=>[], 'assignmentId'=>null, 'deadlineEvents'=>[]];
+                    'team'=>[], 'assignmentId'=>null, 'assignmentAt'=>null, 'deadlineEvents'=>[]];
                 if (!$task['storyId']) $task['gaps'][]=$r['story'] ? 'STORY_HIDDEN' : 'STORY_UNLINKED';
                 $tasks[$r['id']]=$task;
             }

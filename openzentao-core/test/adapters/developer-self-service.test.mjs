@@ -670,6 +670,9 @@ test("CLI、Skill 与安装示例已清理旧试点说法并补充自助通知�
     "普通员工只读入口默认停用",
     "真实企微仅本人试点",
     "真实企微仅本人单人试点",
+    "十类企微通知",
+    "十类企微个人通知",
+    "十种个人通知事件",
   ]) {
     assert.equal(all.includes(old), false, `旧试点说法仍在文档中: ${old}`);
   }
@@ -689,6 +692,25 @@ test("CLI、Skill 与安装示例已清理旧试点说法并补充自助通知�
     "revoke-key",
     "回调地址",
     "不落盘",
+    "noticeSetup",
+    "15 分钟",
+    "六类个人任务",
+    "工作日 09:00",
+    "未来 3 个工作日",
+    "task_due",
+    "订阅确认消息",
+    "不保证本人实收",
+    "静默",
+    "限额",
+    "availableProductIds",
+    "可读产品",
+    "专门授权",
+    "D1",
+    "design_handoff",
+    "bug_accepted",
+    "manager_rescheduled",
+    "独立重验",
+    "停止发送通知",
   ]) {
     assert.ok(all.includes(term), `缺少自助通知说明 ${term}`);
   }

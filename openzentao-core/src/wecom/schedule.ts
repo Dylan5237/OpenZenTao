@@ -169,6 +169,7 @@ export function resolvePolicy(
   schedule: Schedule | undefined,
   task: Entity<"task"> | undefined,
   account: string,
+  productId?: number,
 ): Policy | null {
   const result: Policy = {
     ...DEFAULT_POLICY,
@@ -183,7 +184,8 @@ export function resolvePolicy(
   }
   const applied = new Map<PolicyKey, Policy[PolicyKey]>();
   for (const entry of schedule?.overrides ?? []) {
-    if (!scopeApplies(entry.scope, task, account)) continue;
+    const productMatch = !task && entry.scope.kind === "product" && entry.scope.productId === productId;
+    if (!productMatch && !scopeApplies(entry.scope, task, account)) continue;
     for (const key of POLICY_KEYS) {
       const value = entry.policy[key];
       if (value === undefined) continue;

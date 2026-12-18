@@ -2,7 +2,7 @@ import {createCipheriv, createDecipheriv, randomBytes} from "node:crypto";
 import {z} from "zod";
 import type {Store} from "../core/store.js";
 import {BztError,expired} from "../core/errors.js";
-import type {ZenTao} from "../api/native.js";
+import {ZenTao} from "../api/native.js";
 import type {Principal} from "../core/model.js";
 import type {SelfServiceProjection} from "../wecom/self-service.js";
 
@@ -31,7 +31,40 @@ export class NoticeAccess implements SelfServiceProjection {
     }
     return this.principal(account,token,purpose);
   }
-  read(account:string,purpose:"collector"|"recipient"){return this.native.read(this.open(account,purpose));}
+  read(account:string,purpose:"collector"|"recipient", products:readonly number[]=[]){
+    const principal=this.open(account,purpose);
+    if(!products.length)return this.native.read(principal);
+    return this.withAssignments(principal,products);
+  }
+  private async withAssignments(principal:Principal,products:readonly number[]){
+    const account=principal.account;
+    const snapshot=await this.native.read(principal);
+    if(snapshot.account!==account)expired();
+    // Older multi-product projections omit assignment dates. Only enrich rows
+    // already visible to this subscriber, using the native per-product view.
+    const missing=snapshot.rows.filter(row=>row.kind==="task" && row.assignedTo===account &&
+      row.assignmentAt===undefined && products.includes(row.productId));
+    for(const product of new Set(missing.map(row=>row.productId))){
+      const source=new ZenTao(this.native.base,undefined,"production",product);
+      let detail;
+      try { detail=await source.read(principal); }
+      catch(error){
+        if(error instanceof BztError && ["UPSTREAM_UNAVAILABLE","RESULT_CHANGED","TRUNCATED"].includes(error.code))continue;
+        throw error;
+      }
+      if(detail.account!==account)expired();
+      const tasks=new Map(detail.rows.filter(row=>row.kind==="task").map(row=>[row.id,row]));
+      for(const row of missing){
+        if(row.kind!=="task" || row.productId!==product)continue;
+        const task=tasks.get(row.id);
+        if(!task || task.assignedTo!==account || !task.assignmentAt || !task.assignmentId ||
+           (row.assignmentId && row.assignmentId!==task.assignmentId))continue;
+        row.assignmentAt=task.assignmentAt;
+        row.assignmentId=task.assignmentId;
+      }
+    }
+    return snapshot;
+  }
   check(account:string,purpose:"collector"|"recipient"){return this.native.check(this.open(account,purpose));}
   stop(account:string){this.store.db.prepare("DELETE FROM notice_access WHERE account=?").run(account);}
   async prepare(account:string,input:unknown,interactive:()=>readonly string[]){
