@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import {
   chmodSync,
@@ -17,6 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { runLauncher } from "../../developer/access/openzentao.mjs";
+import { isWindowsPrivatePath } from "../../dist/core/signature.js";
 
 const CORE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const URL = "https://core.example.invalid";
@@ -27,6 +29,46 @@ function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "openzentao-self-service-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+function makePrivateDir(path) {
+  mkdirSync(path, { mode: 0o700 });
+  if (process.platform === "win32") {
+    const script =
+      "$ErrorActionPreference='Stop';" +
+      "$acl=[Security.AccessControl.DirectorySecurity]::new();" +
+      "$acl.SetAccessRuleProtection($true,$false);" +
+      "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;" +
+      "$r=[Security.AccessControl.FileSystemRights]'FullControl';" +
+      "$t=[Security.AccessControl.AccessControlType]::Allow;" +
+      "$i=[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit';" +
+      "$p=[Security.AccessControl.PropagationFlags]::None;" +
+      "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,$r,$i,$p,$t));" +
+      "[IO.Directory]::SetAccessControl($env:OZT_TEST_KEY_DIR,$acl)";
+    const root = process.env.SystemRoot;
+    if (!root) throw new Error("缺少 SystemRoot");
+    const exe = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const result = spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      env: { ...process.env, OZT_TEST_KEY_DIR: path },
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    if (result.status !== 0) throw new Error("测试密钥目录 ACL 设置失败");
+  }
+  return path;
+}
+
+function grantBroadAccess(target, spec) {
+  const root = process.env.SystemRoot;
+  if (!root) throw new Error("缺少 SystemRoot");
+  const exe = join(root, "System32", "icacls.exe");
+  const result = spawnSync(exe, [target, "/grant", "*S-1-1-0:" + spec], {
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  if (result.status !== 0) throw new Error("测试 ACL 授权失败");
 }
 
 function makeKeyPair() {
@@ -144,16 +186,16 @@ test("enroll 拒绝缺失、超限、损坏、不匹配或账号错配的本地�
     ).options;
 
   const empty = join(root, "empty");
-  mkdirSync(empty, { mode: 0o700 });
+  makePrivateDir(empty);
   await assert.rejects(() => runLauncher(["enroll", empty], options()), /密钥文件缺失或无效/);
 
   const wrongAccount = join(root, "wrong-account");
-  mkdirSync(wrongAccount, { mode: 0o700 });
+  makePrivateDir(wrongAccount);
   writeKeyPair(wrongAccount, "bob");
   await assert.rejects(() => runLauncher(["enroll", wrongAccount], options()), /密钥与本人账号不匹配/);
 
   const mismatch = join(root, "mismatch");
-  mkdirSync(mismatch, { mode: 0o700 });
+  makePrivateDir(mismatch);
   writeKeyPair(mismatch, "alice");
   const other = makeKeyPair();
   writeFileSync(join(mismatch, "public.json"), JSON.stringify({ account: "alice", publicKey: other.publicKey }), {
@@ -162,13 +204,13 @@ test("enroll 拒绝缺失、超限、损坏、不匹配或账号错配的本地�
   await assert.rejects(() => runLauncher(["enroll", mismatch], options()), /密钥文件不匹配/);
 
   const oversized = join(root, "oversized");
-  mkdirSync(oversized, { mode: 0o700 });
+  makePrivateDir(oversized);
   writeKeyPair(oversized, "alice");
   writeFileSync(join(oversized, "approver.json"), "{" + " ".repeat(5000) + "}", { mode: 0o600 });
   await assert.rejects(() => runLauncher(["enroll", oversized], options()), /密钥文件权限无效/);
 
   const broken = join(root, "broken");
-  mkdirSync(broken, { mode: 0o700 });
+  makePrivateDir(broken);
   writeKeyPair(broken, "alice");
   writeFileSync(join(broken, "public.json"), "{not-json", { mode: 0o600 });
   await assert.rejects(() => runLauncher(["enroll", broken], options()), /密钥文件无效/);
@@ -211,6 +253,67 @@ test("POSIX 密钥目录或文件权限过宽、符号链接均被拒绝", { ski
   symlinkSync(target, join(symlinked, "public.json"));
   await assert.rejects(() => runLauncher(["enroll", symlinked], options), /密钥文件缺失或无效/);
   assert.equal(calls, 0);
+});
+
+test("Windows 共享权限目录或文件中的旧明文密钥被拒绝且不发送请求", { skip: process.platform !== "win32" }, async (t) => {
+  const root = tempDir(t);
+  const sessionDir = join(root, "session");
+  let calls = 0;
+  const options = makeOptions(sessionDir, async () => {
+    calls += 1;
+    return ok({});
+  }).options;
+
+  const broadDir = join(root, "shared-legacy");
+  mkdirSync(broadDir);
+  grantBroadAccess(broadDir, "(OI)(CI)F");
+  writeKeyPair(broadDir, "alice");
+  await assert.rejects(() => runLauncher(["enroll", broadDir], options), /请使用本人私有目录/);
+
+  const broadFile = join(root, "broad-file");
+  makePrivateDir(broadFile);
+  writeKeyPair(broadFile, "alice");
+  grantBroadAccess(join(broadFile, "approver.json"), "R");
+  await assert.rejects(() => runLauncher(["enroll", broadFile], options), /密钥文件权限无效/);
+  assert.equal(calls, 0);
+});
+
+test("Windows 严格私有目录的旧明文密钥可登记，broad 父目录下新密钥加密并仅本人可访", { skip: process.platform !== "win32" }, async (t) => {
+  const root = tempDir(t);
+  const sessionDir = join(root, "session");
+  const logins = [];
+  const mock = async (target, init) => {
+    assert.equal(target, `${URL}/session/login`);
+    const body = JSON.parse(init.body);
+    logins.push(body);
+    const bytes = Buffer.from(JSON.stringify(["openzentao/enroll/1", "alice", body.registration.publicKey]));
+    assert.equal(verify(null, bytes, createPublicKey(body.registration.publicKey), Buffer.from(body.registration.proof, "base64url")), true);
+    assert.equal(init.body.includes("PRIVATE KEY"), false);
+    return ok({ account: "alice", token: TOKEN, expiresAt: Date.now() + 600_000 });
+  };
+
+  const legacy = join(root, "legacy-strict");
+  makePrivateDir(legacy);
+  writeKeyPair(legacy, "alice");
+  const legacyRun = makeOptions(sessionDir, mock);
+  assert.equal(await runLauncher(["enroll", legacy], legacyRun.options), 0);
+  assert.equal(logins.length, 1);
+
+  const broadParent = join(root, "shared-parent");
+  mkdirSync(broadParent);
+  grantBroadAccess(broadParent, "(OI)(CI)F");
+  assert.equal(isWindowsPrivatePath(broadParent, true), false);
+  const sealed = join(broadParent, "sealed-key");
+  const sealedRun = makeOptions(sessionDir, mock);
+  assert.equal(await runLauncher(["enroll", sealed], sealedRun.options), 0);
+  assert.equal(logins.length, 2);
+  assert.equal(isWindowsPrivatePath(broadParent, true), false);
+  assert.equal(isWindowsPrivatePath(sealed, true), true);
+  assert.equal(isWindowsPrivatePath(join(sealed, "public.json"), false), true);
+  assert.equal(isWindowsPrivatePath(join(sealed, "approver.json"), false), true);
+  const approverText = readFileSync(join(sealed, "approver.json"), "utf8");
+  assert.equal(approverText.includes("PRIVATE KEY"), false);
+  assert.equal(JSON.parse(approverText).protection, "dpapi");
 });
 
 test("revoke-key 重新验证本人并撤销签名，确认后清理本地会话", async (t) => {

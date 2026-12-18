@@ -259,6 +259,12 @@ function apiError(code, status = 400) {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 test("正式网页复用现有入口并移除全局只读和单人试点误导", () => {
   for (const forbidden of ["只读接入", "本页面仅提供查询", "此页面只读", "单人试点", "团队通知需要管理员另行配置"]) {
     assert.equal(HTML.includes(forbidden), false, forbidden);
@@ -515,6 +521,522 @@ test("未开放个人通知时按实际能力显示且不影响查询", async ()
     assert.match(badgeText, /个人通知未开放/);
     assert.equal(harness.elements.get("noticeCompleteForm").hidden, true);
     assert.equal(harness.elements.get("noticeSubscribeForm").hidden, true);
+  } finally {
+    harness.restore();
+  }
+});
+
+test("旧会话提交的企微验证响应不得把订阅产品渲染给新登录账号", async () => {
+  const aliceToken = "A".repeat(40);
+  const bobToken = "B".repeat(40);
+  const aliceStatus = {
+    bound: true,
+    subscribed: true,
+    channelEnabled: true,
+    productIds: [1],
+    events: ["task_digest"],
+    availableProductIds: [1, 2],
+    availableEvents: ["task_digest", "task_due"],
+  };
+  const bobStatus = {
+    bound: false,
+    subscribed: false,
+    channelEnabled: true,
+    productIds: [],
+    events: [],
+    availableProductIds: [2],
+    availableEvents: ["task_due"],
+  };
+  const products = [{ id: 1, title: "甲产品" }, { id: 2, title: "乙产品" }];
+  const capabilities = {
+    version: "1.0.0",
+    mode: "production",
+    channel: "wecom",
+    tools: [{ name: "my_work", access: "read" }],
+    actions: [],
+    unsupported: {},
+    confirmation: "独立个人签名",
+  };
+  const completeGate = deferred();
+  const harness = createHarness({
+    url: "https://core.example.test/",
+    fetchImpl: async (call) => {
+      const auth = call.options.headers?.Authorization ?? "";
+      if (call.path === "/session/login") {
+        return ok({
+          account: call.body.account,
+          token: call.body.account === "alice" ? aliceToken : bobToken,
+          expiresAt: Date.now() + 3600_000,
+        });
+      }
+      if (call.path === "/session/logout") return ok({ ok: true });
+      const isAlice = auth === "Bearer " + aliceToken;
+      if (call.path === "/v1/whoami") {
+        return ok({ account: isAlice ? "alice" : "bob", expiresAt: Date.now() + 3600_000, mode: "production" });
+      }
+      if (call.path === "/v1/capabilities") return ok(capabilities);
+      if (call.path === "/v1/query_products") {
+        return ok({ items: products, page: 1, limit: 100, total: 2, hasMore: false });
+      }
+      if (call.path === "/v1/my_work") {
+        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "0".repeat(64) });
+      }
+      if (call.path === "/v1/notice_status") return ok(isAlice ? aliceStatus : bobStatus);
+      if (call.path === "/v1/notice_complete") {
+        await completeGate.promise;
+        return ok({ ...aliceStatus, subscribed: true, productIds: [1] });
+      }
+      throw new Error("unexpected path " + call.path);
+    },
+  });
+  try {
+    await loadPage(harness);
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /独立后台通知已授权/);
+    assert.match(harness.elements.get("noticeState").textContent, /#1 甲产品/);
+
+    harness.elements.get("noticeCallbackInput").value = `https://core.example.test/?code=alice-code&state=${STATE}`;
+    const pendingComplete = harness.elements.get("noticeCompleteForm").onsubmit({ preventDefault() {} });
+    assert.ok(harness.calls.some((call) => call.path === "/v1/notice_complete"));
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("authIdentity").textContent, /bob/);
+    assert.match(harness.elements.get("noticeState").textContent, /尚未完成本人企微身份验证/);
+    assert.match(harness.elements.get("noticeProducts").allText(), /#2 乙产品/);
+    assert.equal(harness.elements.get("noticeProducts").allText().includes("甲产品"), false);
+
+    completeGate.resolve();
+    await pendingComplete;
+
+    assert.match(harness.elements.get("authIdentity").textContent, /bob/);
+    assert.match(harness.elements.get("noticeState").textContent, /尚未完成本人企微身份验证/);
+    assert.match(harness.elements.get("noticeProducts").allText(), /#2 乙产品/);
+    assert.equal(harness.elements.get("noticeProducts").allText().includes("甲产品"), false);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "");
+    assert.equal(harness.elements.get("noticeMessage").hidden, true);
+    const badgeText = harness.elements.get("authBadges").children.map((item) => item.textContent).join(" | ");
+    assert.match(badgeText, /个人通知未验证/);
+    assert.equal(badgeText.includes("个人通知已订阅"), false);
+  } finally {
+    harness.restore();
+  }
+});
+
+test("旧会话在途的验证链接与订阅响应在会话切换后被丢弃", async () => {
+  const aliceToken = "A".repeat(40);
+  const bobToken = "B".repeat(40);
+  const aliceStatus = {
+    bound: true,
+    subscribed: false,
+    channelEnabled: true,
+    productIds: [],
+    events: [],
+    availableProductIds: [1, 2],
+    availableEvents: ["task_digest", "task_due"],
+  };
+  const bobStatus = {
+    bound: false,
+    subscribed: false,
+    channelEnabled: true,
+    productIds: [],
+    events: [],
+    availableProductIds: [2],
+    availableEvents: ["task_due"],
+  };
+  const products = [{ id: 1, title: "甲产品" }, { id: 2, title: "乙产品" }];
+  const capabilities = {
+    version: "1.0.0",
+    mode: "production",
+    channel: "wecom",
+    tools: [{ name: "my_work", access: "read" }],
+    actions: [],
+    unsupported: {},
+    confirmation: "独立个人签名",
+  };
+  const aliceBeginGate = deferred();
+  const bobBeginGate = deferred();
+  const subscribeGate = deferred();
+  let beginCalls = 0;
+  const harness = createHarness({
+    url: "https://core.example.test/",
+    fetchImpl: async (call) => {
+      const auth = call.options.headers?.Authorization ?? "";
+      if (call.path === "/session/login") {
+        return ok({
+          account: call.body.account,
+          token: call.body.account === "alice" ? aliceToken : bobToken,
+          expiresAt: Date.now() + 3600_000,
+        });
+      }
+      if (call.path === "/session/logout") return ok({ ok: true });
+      const isAlice = auth === "Bearer " + aliceToken;
+      if (call.path === "/v1/whoami") {
+        return ok({ account: isAlice ? "alice" : "bob", expiresAt: Date.now() + 3600_000, mode: "production" });
+      }
+      if (call.path === "/v1/capabilities") return ok(capabilities);
+      if (call.path === "/v1/query_products") {
+        return ok({ items: products, page: 1, limit: 100, total: 2, hasMore: false });
+      }
+      if (call.path === "/v1/my_work") {
+        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "3".repeat(64) });
+      }
+      if (call.path === "/v1/notice_status") return ok(isAlice ? aliceStatus : bobStatus);
+      if (call.path === "/v1/notice_begin") {
+        beginCalls += 1;
+        await (isAlice ? aliceBeginGate.promise : bobBeginGate.promise);
+        return ok({
+          authorizationUrl: "https://login.work.weixin.qq.com/wwlogin/sso/login?appid=ww-test&state=" + STATE,
+          expiresAt: Date.now() + 300_000,
+        });
+      }
+      if (call.path === "/v1/notice_subscribe") {
+        await subscribeGate.promise;
+        return ok({
+          ...aliceStatus,
+          bound: true,
+          subscribed: true,
+          productIds: call.body.productIds,
+          events: call.body.events,
+        });
+      }
+      throw new Error("unexpected path " + call.path);
+    },
+  });
+  try {
+    await loadPage(harness);
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    const pendingBegin = harness.elements.get("noticeBegin").onclick();
+    assert.equal(beginCalls, 1);
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /尚未完成本人企微身份验证/);
+
+    aliceBeginGate.resolve();
+    await pendingBegin;
+    assert.equal(harness.elements.get("noticeAuthPanel").hidden, true);
+    assert.equal(harness.elements.get("noticeAuthLink").href, "");
+    assert.equal(harness.elements.get("noticeMessage").textContent, "");
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    const productInputs = harness.elements.get("noticeProducts").querySelectorAll("input");
+    productInputs[0].checked = true;
+    const eventInputs = harness.elements.get("noticeEvents").querySelectorAll("input");
+    eventInputs[0].checked = true;
+    harness.elements.get("noticePassword").value = "alice-notice-pw";
+    const pendingSubscribe = harness.elements.get("noticeSubscribeForm").onsubmit({ preventDefault() {} });
+    assert.ok(harness.calls.some((call) => call.path === "/v1/notice_subscribe"));
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    harness.elements.get("noticePassword").value = "bob-typed";
+    const pendingBobBegin = harness.elements.get("noticeBegin").onclick();
+    assert.equal(beginCalls, 2);
+    assert.equal(harness.elements.get("noticeBegin").disabled, true);
+
+    subscribeGate.resolve();
+    await pendingSubscribe;
+    assert.equal(harness.elements.get("noticePassword").value, "bob-typed");
+    assert.equal(harness.elements.get("noticeBegin").disabled, true);
+    assert.match(harness.elements.get("noticeMessage").textContent, /正在生成企微身份验证链接/);
+    assert.match(harness.elements.get("noticeState").textContent, /尚未完成本人企微身份验证/);
+    assert.match(harness.elements.get("noticeProducts").allText(), /#2 乙产品/);
+    assert.equal(harness.elements.get("noticeProducts").allText().includes("甲产品"), false);
+
+    bobBeginGate.resolve();
+    await pendingBobBegin;
+    assert.equal(harness.elements.get("noticeAuthPanel").hidden, false);
+  } finally {
+    harness.restore();
+  }
+});
+
+test("旧会话通知请求返回鉴权错误不得撤销新登录会话", async () => {
+  const aliceToken = "A".repeat(40);
+  const bobToken = "B".repeat(40);
+  const readyStatus = {
+    bound: true,
+    subscribed: false,
+    channelEnabled: true,
+    productIds: [],
+    events: [],
+    availableProductIds: [1],
+    availableEvents: ["task_digest"],
+  };
+  const capabilities = {
+    version: "1.0.0",
+    mode: "production",
+    channel: "wecom",
+    tools: [{ name: "my_work", access: "read" }],
+    actions: [],
+    unsupported: {},
+    confirmation: "独立个人签名",
+  };
+  const completeGate = deferred();
+  const harness = createHarness({
+    url: "https://core.example.test/",
+    fetchImpl: async (call) => {
+      const auth = call.options.headers?.Authorization ?? "";
+      if (call.path === "/session/login") {
+        return ok({
+          account: call.body.account,
+          token: call.body.account === "alice" ? aliceToken : bobToken,
+          expiresAt: Date.now() + 3600_000,
+        });
+      }
+      if (call.path === "/session/logout") return ok({ ok: true });
+      const isAlice = auth === "Bearer " + aliceToken;
+      if (call.path === "/v1/whoami") {
+        return ok({ account: isAlice ? "alice" : "bob", expiresAt: Date.now() + 3600_000, mode: "production" });
+      }
+      if (call.path === "/v1/capabilities") return ok(capabilities);
+      if (call.path === "/v1/query_products") {
+        return ok({ items: [{ id: 1, title: "产品一" }], page: 1, limit: 100, total: 1, hasMore: false });
+      }
+      if (call.path === "/v1/my_work") {
+        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "4".repeat(64) });
+      }
+      if (call.path === "/v1/notice_status") return ok(readyStatus);
+      if (call.path === "/v1/notice_complete") {
+        await completeGate.promise;
+        return apiError("AUTH_CHANGED", 401);
+      }
+      throw new Error("unexpected path " + call.path);
+    },
+  });
+  try {
+    await loadPage(harness);
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    harness.elements.get("noticeCallbackInput").value = `https://core.example.test/?code=alice-code&state=${STATE}`;
+    const pendingComplete = harness.elements.get("noticeCompleteForm").onsubmit({ preventDefault() {} });
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    const bobStateBefore = harness.elements.get("noticeState").textContent;
+
+    completeGate.resolve();
+    await pendingComplete;
+
+    assert.equal(harness.elements.get("login").hidden, true);
+    assert.equal(harness.elements.get("authBar").hidden, false);
+    assert.equal(harness.elements.get("noticeSection").hidden, false);
+    assert.match(harness.elements.get("authIdentity").textContent, /bob/);
+    assert.equal(harness.elements.get("noticeState").textContent, bobStateBefore);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "");
+    assert.doesNotMatch(harness.elements.get("status").textContent, /已清除本页全部数据/);
+  } finally {
+    harness.restore();
+  }
+});
+
+test("旧会话在途的停发请求在每次 await 后都被丢弃", async () => {
+  const aliceToken = "A".repeat(40);
+  const bobToken = "B".repeat(40);
+  const aliceStatus = {
+    bound: true,
+    subscribed: true,
+    channelEnabled: true,
+    productIds: [1],
+    events: ["task_digest"],
+    availableProductIds: [1, 2],
+    availableEvents: ["task_digest", "task_due"],
+  };
+  const bobStatus = {
+    bound: true,
+    subscribed: true,
+    channelEnabled: true,
+    productIds: [2],
+    events: ["task_digest"],
+    availableProductIds: [2],
+    availableEvents: ["task_digest", "task_due"],
+  };
+  const products = [{ id: 1, title: "甲产品" }, { id: 2, title: "乙产品" }];
+  const capabilities = {
+    version: "1.0.0",
+    mode: "production",
+    channel: "wecom",
+    tools: [{ name: "my_work", access: "read" }],
+    actions: [],
+    unsupported: {},
+    confirmation: "独立个人签名",
+  };
+  const firstStopGate = deferred();
+  const refreshGate = deferred();
+  let gateFirstStop = true;
+  let gateRefresh = false;
+  let markRefreshStarted = null;
+  const harness = createHarness({
+    url: "https://core.example.test/",
+    fetchImpl: async (call) => {
+      const auth = call.options.headers?.Authorization ?? "";
+      if (call.path === "/session/login") {
+        return ok({
+          account: call.body.account,
+          token: call.body.account === "alice" ? aliceToken : bobToken,
+          expiresAt: Date.now() + 3600_000,
+        });
+      }
+      if (call.path === "/session/logout") return ok({ ok: true });
+      const isAlice = auth === "Bearer " + aliceToken;
+      if (call.path === "/v1/whoami") {
+        return ok({ account: isAlice ? "alice" : "bob", expiresAt: Date.now() + 3600_000, mode: "production" });
+      }
+      if (call.path === "/v1/capabilities") return ok(capabilities);
+      if (call.path === "/v1/query_products") {
+        return ok({ items: products, page: 1, limit: 100, total: 2, hasMore: false });
+      }
+      if (call.path === "/v1/my_work") {
+        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "5".repeat(64) });
+      }
+      if (call.path === "/v1/notice_status") {
+        if (isAlice && gateRefresh) {
+          gateRefresh = false;
+          if (markRefreshStarted) markRefreshStarted();
+          await refreshGate.promise;
+          return ok({ ...aliceStatus, subscribed: false, productIds: [], events: [] });
+        }
+        return ok(isAlice ? aliceStatus : bobStatus);
+      }
+      if (call.path === "/v1/notice_stop") {
+        if (gateFirstStop) {
+          gateFirstStop = false;
+          await firstStopGate.promise;
+        }
+        return ok({ stopped: true });
+      }
+      throw new Error("unexpected path " + call.path);
+    },
+  });
+  const bobStatusCalls = () => harness.calls.filter((call) =>
+    call.path === "/v1/notice_status" && call.options.headers?.Authorization === "Bearer " + bobToken
+  ).length;
+  try {
+    await loadPage(harness);
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /#1 甲产品/);
+
+    const pendingFirstStop = harness.elements.get("noticeStop").onclick();
+    assert.ok(harness.calls.some((call) => call.path === "/v1/notice_stop"));
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /#2 乙产品/);
+    const bobCallsAfterLogin = bobStatusCalls();
+
+    firstStopGate.resolve();
+    await pendingFirstStop;
+    assert.equal(bobStatusCalls(), bobCallsAfterLogin);
+    assert.match(harness.elements.get("noticeState").textContent, /#2 乙产品/);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "");
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "alice";
+    harness.elements.get("password").value = "alice-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /#1 甲产品/);
+    gateRefresh = true;
+    const refreshStarted = new Promise((resolve) => { markRefreshStarted = resolve; });
+    const pendingSecondStop = harness.elements.get("noticeStop").onclick();
+    await refreshStarted;
+
+    await harness.elements.get("logout").onclick();
+    harness.elements.get("account").value = "bob";
+    harness.elements.get("password").value = "bob-pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /#2 乙产品/);
+
+    refreshGate.resolve();
+    await pendingSecondStop;
+    assert.match(harness.elements.get("authIdentity").textContent, /bob/);
+    assert.match(harness.elements.get("noticeState").textContent, /独立后台通知已授权/);
+    assert.match(harness.elements.get("noticeState").textContent, /#2 乙产品/);
+    assert.equal(harness.elements.get("noticeState").textContent.includes("甲产品"), false);
+    assert.equal(harness.elements.get("noticeProducts").allText().includes("甲产品"), false);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "");
+  } finally {
+    harness.restore();
+  }
+});
+
+test("通知状态读取故障时有效本人会话仍可调用停发", async () => {
+  const token = "C".repeat(40);
+  let statusAvailable = false;
+  const stopCalls = [];
+  const harness = createHarness({
+    url: "https://core.example.test/",
+    fetchImpl: async (call) => {
+      if (call.path === "/session/login") return ok({ account: call.body.account, token, expiresAt: Date.now() + 3600_000 });
+      if (call.path === "/v1/whoami") return ok({ account: "carol", expiresAt: Date.now() + 3600_000, mode: "production" });
+      if (call.path === "/v1/capabilities") {
+        return ok({
+          version: "1.0.0", mode: "production", channel: "wecom",
+          tools: [{ name: "my_work", access: "read" }],
+          actions: [], unsupported: {}, confirmation: "独立个人签名",
+        });
+      }
+      if (call.path === "/v1/query_products") {
+        return ok({ items: [{ id: 1, title: "产品一" }], page: 1, limit: 100, total: 1, hasMore: false });
+      }
+      if (call.path === "/v1/my_work") {
+        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "6".repeat(64) });
+      }
+      if (call.path === "/v1/notice_status") {
+        if (!statusAvailable) return apiError("UPSTREAM_UNAVAILABLE", 503);
+        return ok({
+          bound: true, subscribed: false, channelEnabled: true,
+          productIds: [], events: [],
+          availableProductIds: [1], availableEvents: ["task_digest"],
+        });
+      }
+      if (call.path === "/v1/notice_stop") {
+        stopCalls.push({ body: call.body, auth: call.options.headers.Authorization });
+        return ok({ stopped: true });
+      }
+      throw new Error("unexpected path " + call.path);
+    },
+  });
+  try {
+    await loadPage(harness);
+    harness.elements.get("account").value = "carol";
+    harness.elements.get("password").value = "pw";
+    await harness.elements.get("login").onsubmit({ preventDefault() {} });
+    assert.match(harness.elements.get("noticeState").textContent, /通知状态暂不可用/);
+    assert.equal(harness.elements.get("noticeStop").disabled, false);
+
+    await harness.elements.get("noticeStop").onclick();
+    assert.equal(stopCalls.length, 1);
+    assert.deepEqual(stopCalls[0].body, {});
+    assert.equal(stopCalls[0].auth, "Bearer " + token);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "已停止发送通知。");
+    assert.match(harness.elements.get("noticeState").textContent, /通知状态暂不可用/);
+    assert.equal(harness.elements.get("noticeStop").disabled, false);
+
+    statusAvailable = true;
+    await harness.elements.get("noticeStop").onclick();
+    assert.equal(stopCalls.length, 2);
+    assert.match(harness.elements.get("noticeState").textContent, /企微身份已验证，尚未授权通知/);
+    assert.equal(harness.elements.get("noticeMessage").textContent, "已停止发送通知。");
   } finally {
     harness.restore();
   }

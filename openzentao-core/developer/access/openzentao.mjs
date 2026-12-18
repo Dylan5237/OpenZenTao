@@ -148,7 +148,7 @@ function isPrivateOwner(stat, isWindows) {
   return isWindows || (stat.uid === process.getuid() && (stat.mode & 0o077) === 0);
 }
 
-function readKeyObject(file, isWindows) {
+function readKeyObject(file, isWindows, signatureApi) {
   let stat;
   try {
     stat = lstatSync(file);
@@ -156,7 +156,8 @@ function readKeyObject(file, isWindows) {
     fail("密钥文件缺失或无效。");
   }
   if (!stat.isFile()) fail("密钥文件缺失或无效。");
-  if (stat.size <= 0 || stat.size > PRIVATE_KEY_FILE_LIMIT || !isPrivateOwner(stat, isWindows)) {
+  if (stat.size <= 0 || stat.size > PRIVATE_KEY_FILE_LIMIT) fail("密钥文件权限无效。");
+  if (isWindows ? !signatureApi.isWindowsPrivatePath(file, false) : !isPrivateOwner(stat, false)) {
     fail("密钥文件权限无效。");
   }
   let fd;
@@ -169,7 +170,7 @@ function readKeyObject(file, isWindows) {
       fail("密钥文件缺失或无效。");
     }
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size <= 0 || opened.size > PRIVATE_KEY_FILE_LIMIT || !isPrivateOwner(opened, isWindows)) {
+    if (!opened.isFile() || opened.size <= 0 || opened.size > PRIVATE_KEY_FILE_LIMIT || (!isWindows && !isPrivateOwner(opened, false))) {
       fail("密钥文件权限无效。");
     }
     const buffer = Buffer.alloc(PRIVATE_KEY_FILE_LIMIT + 1);
@@ -188,23 +189,33 @@ function readKeyObject(file, isWindows) {
   }
 }
 
-function loadPersonalKey(keyDir, account, isWindows) {
+function loadPersonalKey(keyDir, account, isWindows, signatureApi) {
   let dir;
   try {
     dir = lstatSync(keyDir);
   } catch {
     fail("请使用本人私有目录。");
   }
-  if (!dir.isDirectory() || !isPrivateOwner(dir, isWindows)) fail("请使用本人私有目录。");
-  const publicFile = readKeyObject(join(keyDir, "public.json"), isWindows);
-  const approverFile = readKeyObject(join(keyDir, "approver.json"), isWindows);
+  if (!dir.isDirectory() || (isWindows ? !signatureApi.isWindowsPrivatePath(keyDir, true) : !isPrivateOwner(dir, false))) {
+    fail("请使用本人私有目录。");
+  }
+  const publicFile = readKeyObject(join(keyDir, "public.json"), isWindows, signatureApi);
+  const approverFile = readKeyObject(join(keyDir, "approver.json"), isWindows, signatureApi);
   if (publicFile.account !== account || approverFile.account !== account) fail("密钥与本人账号不匹配。");
-  if (typeof publicFile.publicKey !== "string" || typeof approverFile.privateKey !== "string") fail("密钥文件无效。");
+  if (typeof publicFile.publicKey !== "string" || typeof approverFile.privateKey !== "string" || !approverFile.privateKey) {
+    fail("密钥文件无效。");
+  }
+  let privateKeyPem;
+  try {
+    privateKeyPem = signatureApi.decodeApproverPrivateKey(approverFile, isWindows);
+  } catch {
+    fail("密钥文件无效。");
+  }
   let derived;
   let normalized;
   try {
     const publicKey = createPublicKey(publicFile.publicKey);
-    const privateKey = createPrivateKey(approverFile.privateKey);
+    const privateKey = createPrivateKey(privateKeyPem);
     if (publicKey.asymmetricKeyType !== "ed25519" || privateKey.asymmetricKeyType !== "ed25519") throw Error();
     normalized = publicFile.publicKey.replaceAll("\r\n", "\n");
     if (publicKey.export({ type: "spki", format: "pem" }) !== normalized) throw Error();
@@ -213,7 +224,7 @@ function loadPersonalKey(keyDir, account, isWindows) {
     fail("密钥文件无效。");
   }
   if (derived !== normalized) fail("密钥文件不匹配。");
-  return { publicKey: publicFile.publicKey, privateKey: approverFile.privateKey };
+  return { publicKey: publicFile.publicKey, privateKey: privateKeyPem };
 }
 
 function parseCallbackUrl(raw, serviceUrl) {
@@ -828,23 +839,23 @@ export async function runLauncher(argv = process.argv.slice(2), options = {}) {
     }
 
     if (keyDir) {
+      const signaturePath = existsSync(join(packageRoot, "dist/core/signature.js"))
+        ? join(packageRoot, "dist/core/signature.js")
+        : join(packageRoot, "..", "..", "dist", "core", "signature.js");
+      let signatureApi;
+      try {
+        signatureApi = await import(pathToFileURL(signaturePath).href);
+      } catch {
+        fail("无法创建本人私有密钥目录。");
+      }
       if (!existsSync(keyDir)) {
-        const signaturePath = existsSync(join(packageRoot, "dist/core/signature.js"))
-          ? join(packageRoot, "dist/core/signature.js")
-          : join(packageRoot, "..", "..", "dist", "core", "signature.js");
-        let issueKey;
         try {
-          ({ issueKey } = await import(pathToFileURL(signaturePath).href));
-        } catch {
-          fail("无法创建本人私有密钥目录。");
-        }
-        try {
-          issueKey(input.account, keyDir);
+          signatureApi.issueKey(input.account, keyDir);
         } catch {
           fail("无法创建本人私有密钥目录。");
         }
       }
-      const key = loadPersonalKey(keyDir, input.account, isWindows);
+      const key = loadPersonalKey(keyDir, input.account, isWindows, signatureApi);
       const bytes = Buffer.from(JSON.stringify(["openzentao/enroll/1", input.account, key.publicKey]));
       input.registration = { publicKey: key.publicKey, proof: sign(null, bytes, key.privateKey).toString("base64url") };
     }

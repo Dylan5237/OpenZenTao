@@ -101,7 +101,7 @@ export function openService(dir:string) {
         const subscription=name==="notice_subscribe"?Symbol():undefined;
         if(subscription)pending.set(p.account,subscription);
         try{
-          const access=subscription?await projection.prepare(p.account,raw):undefined;
+          const access=subscription?await projection.prepare(p.account,raw,()=>[p.nativeToken,...sessions.access().users.map(u=>u.nativeToken)]):undefined;
           const ctx=await auth.load(p);
           await auth.recheck(ctx,true);
           check();

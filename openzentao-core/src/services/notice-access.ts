@@ -1,4 +1,4 @@
-﻿import {createCipheriv, createDecipheriv, randomBytes} from "node:crypto";
+import {createCipheriv, createDecipheriv, randomBytes} from "node:crypto";
 import {z} from "zod";
 import type {Store} from "../core/store.js";
 import {BztError,expired} from "../core/errors.js";
@@ -27,13 +27,14 @@ export class NoticeAccess implements SelfServiceProjection {
   read(account:string,purpose:"collector"|"recipient"){return this.native.read(this.open(account,purpose));}
   check(account:string,purpose:"collector"|"recipient"){return this.native.check(this.open(account,purpose));}
   stop(account:string){this.store.db.prepare("DELETE FROM notice_access WHERE account=?").run(account);}
-  async prepare(account:string,input:unknown){
+  async prepare(account:string,input:unknown,interactive:()=>readonly string[]){
     const r=z.strictObject({password:z.string().min(1).max(1024),productIds:z.array(z.number()),events:z.array(z.string())}).safeParse(input);
     if(!r.success)throw new BztError("INVALID_INPUT","订阅需要本人重新验证",400);
     const {password,...scope}=r.data;
     const token=await this.native.login(account,password);
+    if(interactive().includes(token))expired();
     const identity=await this.native.check(this.principal(account,token,"recipient"));
-    if(identity.account!==account)expired();
+    if(interactive().includes(token) || identity.account!==account)expired();
     const iv=randomBytes(12),c=createCipheriv("aes-256-gcm",this.key(),iv);
     c.setAAD(Buffer.from(JSON.stringify([this.native.base,account])));
     const bytes=Buffer.concat([c.update(token),c.final()]);

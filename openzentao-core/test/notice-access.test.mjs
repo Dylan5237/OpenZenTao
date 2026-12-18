@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
 import {Store} from "../dist/core/store.js";
@@ -11,7 +11,9 @@ test("notification consent has its own sealed grant, fails closed across account
    check:async p=>({account:p.account}),read:async p=>({account:p.account,purpose:p.purpose})};
  const open=()=>new NoticeAccess(store,native,()=>key);
  const access=open();
- const pending=await access.prepare("alice",{password:"fixture",events:["task_due"],productIds:[1]});
+ const consent={password:"fixture",events:["task_due"],productIds:[1]};
+ await assert.rejects(access.prepare("alice",consent,()=>["test-notice-session"]),{code:"UNAUTHORIZED"});
+ const pending=await access.prepare("alice",consent,()=>[]);
  assert.throws(()=>access.read("alice","recipient"));
  assert.equal("password" in pending.scope,false);
  pending.save();
@@ -47,7 +49,7 @@ test("employee production routes bind, opt in, survive logout and restart, then 
    access:{origin:"https://core.example.org",ttlSeconds:600,accounts:"native-employees",revoked:[],reads:["task","product"],readOnly:true},
    channel:"wecom",personalNotice:true});
  write(join(dir,"wecom.json"),{version:1,channel:"wecom",app:{corpId:"testcorp",agentId:100001,workbenchUrl:"https://core.example.org/"},
-   recipients:[],limits:demoSettings().limits});
+   recipients:[{account:"alice",externalId:"employee",productIds:[1],events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]}],limits:demoSettings().limits});
  global.fetch=async url=>{
    const path=new URL(url).pathname;
    if(path==="/cgi-bin/gettoken")return Response.json({errcode:0,access_token:"mocked-access-token",expires_in:7200});
@@ -58,7 +60,7 @@ test("employee production routes bind, opt in, survive logout and restart, then 
  async function start(){
    service=openService(dir);
    service.gateway.login=async()=>randomBytes(18).toString("hex");
-   service.gateway.read=async()=>({...identity,nativeProducts:[1],gaps:[],unavailable:[],rows:[]});
+   service.gateway.read=async()=>({...identity,nativeProducts:[1],gaps:["STORY_TYPE_RESTRICTED"],unavailable:[],rows:[]});
    service.gateway.check=async()=>identity;
    return (await service.sessions.invoke("login",{account:"alice",password:"fixture"},"")).body.data.token;
  }

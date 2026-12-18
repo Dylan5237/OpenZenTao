@@ -3,6 +3,7 @@ import { schemas, type Change, type Input } from "../core/catalog.js";
 import { digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
 import { ContextView, validateEvent, type EventRow, type ObjectKind } from "./event-view.js";
 import { Discovery, initDiscovery, type Candidate, type Destination } from "./discovery.js";
+import { blockingNoticeGaps } from "./notice-gaps.js";
 import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
 import { BztError, denied } from "../core/errors.js";
 import type { Context, Output } from "../core/model.js";
@@ -701,7 +702,10 @@ export class Wecom implements Channel {
       const binding = this.auth.internal(cfg.account, "recipient");
       const ctx = await this.auth.load(binding.principal);
       await this.auth.recheck(ctx);
-      if(ctx.snapshot.gaps.length)return {cfg,sessionId:null,ctx:null,state:"transient",gap:"SNAPSHOT_PARTIAL"};
+      const gapsBlock = this.selfService
+        ? cfg.events.length === 0 || cfg.events.every(event => blockingNoticeGaps([event], ctx.snapshot.gaps).length > 0)
+        : ctx.snapshot.gaps.length > 0;
+      if (gapsBlock) return {cfg,sessionId:null,ctx:null,state:"transient",gap:"SNAPSHOT_PARTIAL"};
       return { cfg, sessionId: binding.principal.sessionId, ctx, state: "ready" };
     } catch (error) {
       if (isRevocation(error)) {
@@ -1361,7 +1365,10 @@ export class Wecom implements Channel {
           continue;
         }
       }
-      if (recipientCtx.snapshot.gaps.length) {
+      const snapshotGaps = this.selfService
+        ? blockingNoticeGaps([row.event_kind], recipientCtx.snapshot.gaps)
+        : recipientCtx.snapshot.gaps;
+      if (snapshotGaps.length) {
         addGap(gaps, "SNAPSHOT_PARTIAL");
         releaseClaim();
         continue;

@@ -1,3 +1,4 @@
+import { blockingNoticeGaps } from "./notice-gaps.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Config } from "../config.js";
@@ -87,7 +88,7 @@ function employeeGrants(access: AccessPolicy, account: string, products: readonl
 function allowedEvents(trusted: RecipientSettings | undefined, now: number): EventKind[] {
   if (trusted?.feedback?.minimalOnly) return [];
   const events = [...PERSONAL_EVENTS];
-  if (!trusted) return events;
+  if (!trusted) return [];
   if (trusted.manages?.length) events.push("manager_rescheduled");
   if (trusted.feedback && trusted.feedback.validUntil > now) events.push("bug_accepted");
   return events.filter(event => trusted.events.includes(event));
@@ -156,7 +157,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
   function mappingAllows(live: NoticePolicy, account: string, id: string) {
     const trusted = live.trusted.get(account);
     const owner = live.owners.get(memberId(id));
-    return !trusted?.feedback?.minimalOnly && (!trusted || memberId(trusted.externalId) === memberId(id)) &&
+    return !!trusted && !trusted.feedback?.minimalOnly && memberId(trusted.externalId) === memberId(id) &&
       (!owner || owner === account);
   }
 
@@ -246,6 +247,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     parse(emptyInput, body);
     assertPerson(user, snapshot);
     const live = enabledPolicy();
+    if (!live.trusted.has(user.account)) throw mappingConflict();
     if (live.trusted.get(user.account)?.feedback?.minimalOnly) denied();
     for (const [account, pending] of challenges) if (pending.expiresAt <= now()) challenges.delete(account);
     if (!challenges.has(user.account) && challenges.size >= 1000) {
@@ -311,7 +313,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     const trusted = live.trusted.get(user.account);
     const grants = employeeGrants(live.access, user.account, requested.productIds);
     const allowed = allowedEvents(trusted, now());
-    if (snapshot.gaps.length || requested.events.some(event => !allowed.includes(event) ||
+    if (blockingNoticeGaps(requested.events,snapshot.gaps).length || requested.events.some(event => !allowed.includes(event) ||
         snapshot.unavailable.includes(event === "bug_accepted" ? "bug" : "task")) ||
         requested.productIds.some(productId => !snapshot.nativeProducts.includes(productId) ||
           (trusted?.productIds && !trusted.productIds.includes(productId)) ||

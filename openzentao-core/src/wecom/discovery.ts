@@ -4,6 +4,7 @@ import type { Store } from "../core/store.js";
 import { digest } from "../core/trust.js";
 import { deadlineAction } from "../domain/util.js";
 import { ContextView, validateEvent, type ObjectKind } from "./event-view.js";
+import { blockingNoticeGaps } from "./notice-gaps.js";
 import { nativeReason, actionProof, feedbackTargets, managerMatches, riskEvent, scopeProof, verifiedRelease, type EventState } from "./facts.js";
 import { dayAt } from "./schedule.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
@@ -71,6 +72,7 @@ export class Discovery {
   }
   private emit(to:Destination,state:EventState,objectKind:ObjectKind,id:number,productId:number,
     key:string,title:string,body:string,expiresBase=this.now){
+    if(this.subscriber && blockingNoticeGaps([state.kind],this.ctx.snapshot.gaps).length)return false;
     const row={event_kind:state.kind,object_kind:objectKind,object_id:id,product_id:productId,account:to.cfg.account};
     if(!validateEvent(to.view,row,state,this.settings,this.now,false,this.team) ||
        !validateEvent(this.source,row,state,this.settings,this.now,true,this.team))return false;

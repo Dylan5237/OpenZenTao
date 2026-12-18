@@ -47,6 +47,8 @@ function fixture(t) {
         nativeToken: "interactive-native-token-" + account, expiresAt: now + day, epoch: 1, publicKey: "",
         grants: products.map(productId => ({ productId, reads: config.access.reads, actions: [] })),
       };
+      if (!settings.recipients.some(r=>r.account===account))
+        settings.recipients.push({account,externalId:"wx-"+account,productIds:products,events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]});
       users.set(account, user);
       nativeProducts.set(account, products);
       rows.set(account, []);
@@ -144,11 +146,12 @@ test("企微绑定要求本人会话、一次性扫码授权和唯一收件身�
   const bob = w.user("bob", [2]);
   const aliceScope = w.snapshot("alice");
   const bobScope = w.snapshot("bob");
-  w.settings.recipients = [{ account: "carol", externalId: "wx-carol", productIds: [1], events: assigned }];
+  w.settings.recipients = [...w.settings.recipients, { account: "carol", externalId: "wx-carol", productIds: [1], events: assigned }];
 
   assert.throws(() => w.subscribe(alice, [1]), { code: "WECOM_MEMBER_UNVERIFIED" });
   assert.throws(() => w.service.beginBinding(alice, bobScope, {}), { code: "AUTH_CHANGED" });
   assert.throws(() => w.service.beginBinding(alice, aliceScope, { externalId: "wx-carol" }), { code: "INVALID_INPUT" });
+  await assert.rejects(w.bind(alice,"wx-unused"),{code:"WECOM_BINDING_CONFLICT"});
   const begin = w.service.beginBinding(alice, aliceScope, {});
   const url = new URL(begin.authorizationUrl);
   const state = url.searchParams.get("state");

@@ -837,7 +837,7 @@ function renderNotice() {
   const beginBtn = el("noticeBegin");
   beginBtn.disabled = noticeBusy || !ready || !channelEnabled;
   beginBtn.textContent = bound ? "重新验证企微身份" : "开始企微身份验证";
-  el("noticeStop").disabled = noticeBusy || !ready;
+  el("noticeStop").disabled = noticeBusy || (noticeFeature !== "ready" && noticeFeature !== "error");
   el("noticeCompleteForm").hidden = !ready;
   el("noticeSubscribeForm").hidden = !ready;
   el("noticeComplete").disabled = noticeBusy;
@@ -929,8 +929,9 @@ async function loadNoticeStatus(expectedEpoch) {
   }
 }
 
-async function submitNoticeCallbackData(code, state) {
+async function submitNoticeCallbackData(code, state, expectedEpoch) {
   const result = await post("/v1/notice_complete", { code, state });
+  if (epoch !== expectedEpoch) return false;
   if (!isNoticeStatus(result?.data)) {
     throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
   }
@@ -941,6 +942,7 @@ async function submitNoticeCallbackData(code, state) {
   incomingCallback = null;
   noticeMessage = "企微身份验证已完成。";
   noticeMessageKind = "info";
+  return true;
 }
 
 async function handleIncomingCallback() {
@@ -949,14 +951,16 @@ async function handleIncomingCallback() {
     renderCallbackPanel();
     return;
   }
+  const expectedEpoch = epoch;
+  const callback = incomingCallback;
   noticeBusy = true;
   noticeMessage = "正在提交企微验证回调…";
   noticeMessageKind = "info";
   renderNotice();
   try {
-    const { code, state } = incomingCallback;
-    await submitNoticeCallbackData(code, state);
+    await submitNoticeCallbackData(callback.code, callback.state, expectedEpoch);
   } catch (err) {
+    if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
       handleAuthRevoked(err);
       return;
@@ -964,9 +968,11 @@ async function handleIncomingCallback() {
     noticeMessage = formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
-    noticeBusy = false;
-    renderNotice();
-    renderAuthBar();
+    if (epoch === expectedEpoch) {
+      noticeBusy = false;
+      renderNotice();
+      renderAuthBar();
+    }
   }
 }
 
@@ -975,13 +981,16 @@ el("copyCallbackUrl").onclick = async () => {
     el("callbackCopyStatus").textContent = "当前没有待复制的回调地址。";
     return;
   }
-  const copied = await copyText(incomingCallback.url);
+  const expectedEpoch = epoch;
+  const callbackUrl = incomingCallback.url;
+  const copied = await copyText(callbackUrl);
+  if (epoch !== expectedEpoch || !incomingCallback || incomingCallback.url !== callbackUrl) return;
   if (copied) {
     el("callbackFallbackWrap").hidden = true;
     el("callbackFallbackInput").value = "";
     el("callbackCopyStatus").textContent = "已复制完整回调地址，请粘贴到本人 CLI 或已登录的原网页交互输入中完成验证。";
   } else {
-    el("callbackFallbackInput").value = incomingCallback.url;
+    el("callbackFallbackInput").value = callbackUrl;
     el("callbackFallbackWrap").hidden = false;
     el("callbackCopyStatus").textContent = "无法自动复制，请手动选中并复制下方回调地址，不要发送给他人。";
   }
@@ -989,12 +998,14 @@ el("copyCallbackUrl").onclick = async () => {
 
 el("noticeBegin").onclick = async () => {
   if (!token || noticeBusy) return;
+  const expectedEpoch = epoch;
   noticeBusy = true;
   noticeMessage = "正在生成企微身份验证链接…";
   noticeMessageKind = "info";
   renderNotice();
   try {
     const result = await post("/v1/notice_begin", {});
+    if (epoch !== expectedEpoch) return;
     const url = safeAuthorizationUrl(result?.data?.authorizationUrl);
     const expiresAt = result?.data?.expiresAt;
     if (!url || typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
@@ -1004,6 +1015,7 @@ el("noticeBegin").onclick = async () => {
     noticeMessage = "已生成企微身份验证链接，请在有效期内用本人企微打开并完成验证。";
     noticeMessageKind = "info";
   } catch (err) {
+    if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
       handleAuthRevoked(err);
       return;
@@ -1011,15 +1023,20 @@ el("noticeBegin").onclick = async () => {
     noticeMessage = formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
-    noticeBusy = false;
-    renderNotice();
-    renderAuthBar();
+    if (epoch === expectedEpoch) {
+      noticeBusy = false;
+      renderNotice();
+      renderAuthBar();
+    }
   }
 };
 
 el("noticeCopyAuth").onclick = async () => {
   if (!noticeBeginInfo) return;
-  const copied = await copyText(noticeBeginInfo.authorizationUrl);
+  const expectedEpoch = epoch;
+  const beginInfo = noticeBeginInfo;
+  const copied = await copyText(beginInfo.authorizationUrl);
+  if (epoch !== expectedEpoch || noticeBeginInfo !== beginInfo) return;
   noticeMessage = copied ? "已复制企微授权链接，请在本人企微中打开。" : "复制失败，请允许浏览器剪贴板权限后重试。";
   noticeMessageKind = copied ? "info" : "warn";
   renderNoticeMessage();
@@ -1028,6 +1045,7 @@ el("noticeCopyAuth").onclick = async () => {
 el("noticeCompleteForm").onsubmit = async (event) => {
   event.preventDefault();
   if (!token || noticeBusy) return;
+  const expectedEpoch = epoch;
   const raw = el("noticeCallbackInput").value;
   el("noticeCallbackInput").value = "";
   const parsed = parseCallbackAddress(raw);
@@ -1042,8 +1060,9 @@ el("noticeCompleteForm").onsubmit = async (event) => {
   noticeMessageKind = "info";
   renderNotice();
   try {
-    await submitNoticeCallbackData(parsed.code, parsed.state);
+    await submitNoticeCallbackData(parsed.code, parsed.state, expectedEpoch);
   } catch (err) {
+    if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
       handleAuthRevoked(err);
       return;
@@ -1051,15 +1070,18 @@ el("noticeCompleteForm").onsubmit = async (event) => {
     noticeMessage = formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
-    noticeBusy = false;
-    renderNotice();
-    renderAuthBar();
+    if (epoch === expectedEpoch) {
+      noticeBusy = false;
+      renderNotice();
+      renderAuthBar();
+    }
   }
 };
 
 el("noticeSubscribeForm").onsubmit = async (event) => {
   event.preventDefault();
   if (!token || noticeBusy) return;
+  const expectedEpoch = epoch;
   const passwordInput = el("noticePassword");
   const password = passwordInput.value;
   passwordInput.value = "";
@@ -1101,6 +1123,7 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
   renderNotice();
   try {
     const result = await post("/v1/notice_subscribe", { productIds, events, password });
+    if (epoch !== expectedEpoch) return;
     if (!isNoticeStatus(result?.data)) {
       throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
     }
@@ -1110,6 +1133,7 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
     noticeMessage = "已保存独立后台通知授权。";
     noticeMessageKind = "info";
   } catch (err) {
+    if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
       handleAuthRevoked(err);
       return;
@@ -1117,43 +1141,60 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
     noticeMessage = formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
-    passwordInput.value = "";
-    noticeBusy = false;
-    renderNotice();
-    renderAuthBar();
+    if (epoch === expectedEpoch) {
+      passwordInput.value = "";
+      noticeBusy = false;
+      renderNotice();
+      renderAuthBar();
+    }
   }
 };
 
 el("noticeStop").onclick = async () => {
   if (!token || noticeBusy) return;
+  const expectedEpoch = epoch;
   noticeBusy = true;
   noticeMessage = "正在停止发送通知…";
   noticeMessageKind = "info";
   renderNotice();
   try {
     const result = await post("/v1/notice_stop", {});
+    if (epoch !== expectedEpoch) return;
     if (result?.data?.stopped !== true) {
       throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
     }
     noticeBeginInfo = null;
     try {
       const refreshed = await post("/v1/notice_status", {});
+      if (epoch !== expectedEpoch) return;
       if (isNoticeStatus(refreshed?.data)) {
         noticeStatus = refreshed.data;
+        noticeFeature = "ready";
+        noticeFeatureError = "";
       } else if (noticeStatus) {
         noticeStatus = { ...noticeStatus, subscribed: false, productIds: [], events: [] };
+        noticeFeature = "ready";
+        noticeFeatureError = "";
+      } else {
+        noticeFeature = "error";
+        noticeFeatureError = "服务暂不可用，请稍后重试。";
       }
-      noticeFeature = "ready";
-      noticeFeatureError = "";
     } catch (refreshErr) {
+      if (epoch !== expectedEpoch) return;
       if (refreshErr?.code === "UNAUTHORIZED" || refreshErr?.code === "AUTH_CHANGED") throw refreshErr;
-      if (noticeStatus) noticeStatus = { ...noticeStatus, subscribed: false, productIds: [], events: [] };
-      noticeFeature = "ready";
-      noticeFeatureError = "";
+      if (noticeStatus) {
+        noticeStatus = { ...noticeStatus, subscribed: false, productIds: [], events: [] };
+        noticeFeature = "ready";
+        noticeFeatureError = "";
+      } else {
+        noticeFeature = "error";
+        noticeFeatureError = formatErrorHint(refreshErr?.code, refreshErr?.opId);
+      }
     }
     noticeMessage = "已停止发送通知。";
     noticeMessageKind = "info";
   } catch (err) {
+    if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
       handleAuthRevoked(err);
       return;
@@ -1161,9 +1202,11 @@ el("noticeStop").onclick = async () => {
     noticeMessage = formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
-    noticeBusy = false;
-    renderNotice();
-    renderAuthBar();
+    if (epoch === expectedEpoch) {
+      noticeBusy = false;
+      renderNotice();
+      renderAuthBar();
+    }
   }
 };
 

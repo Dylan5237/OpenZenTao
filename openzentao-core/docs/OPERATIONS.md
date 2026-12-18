@@ -7,7 +7,7 @@
 ## 正式只读接入
 
 1. 核对开源 22.6、PHP 8.1、原生权限基线、容器及挂载，停在任何不一致处。在宿主机受限目录留存容器与镜像标识、已有 custom 完整备份及摘要。后端包根目录使用 Python 3.10+，在 Bash 下运行 `python3 ops/zentao/package.py > ozt.sh`。记录 SHA-256。对指定容器依次运行 `docker exec -i "$CID" bash -s -- check < ozt.sh`、同命令的 install 和 verify。撤下时先停独立 Core 服务，校验同一个包和扩展，再用 rollback。只操作本包固定路径。扩展不在持久卷时容器重建后先检查并恢复。核对旧接口、原生工作台和服务连续性。
-2. 原生代理只向指定 Core 主机开放 HTTPS。仅转发原生 POST /api.php/v1/tokens 和 GET /api.php/v2/my/oztcore 的 check、snapshot。校验主机和证书，限制请求体，关闭正文、凭据日志和代理重试。外侧 HTTPS 代理只向 Core 的回环监听转发 /v1/、/session/ 和 /healthz。根页使用 ops/production/index.html 和 access.js。登录限速、禁止缓存、禁止嵌入和跨站读写。不得暴露私有状态和目录索引。
+2. 原生 TLS 代理只接受 Core 主机请求。登录和查询保持原规则，写入在同一 server 中引入 ops/zentao/relay-writes.conf 并先执行 nginx -t，保持其他路径默认拒绝、代理不重试、只转发必要请求头。正式网页仅从本站加载 access.js，响应头 Content-Security-Policy 至少包含 default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'。根页和代理关闭访问日志与缓存，禁止记录企微回调参数、登录和订阅正文。正式企微应用登记根页 HTTPS 回调域，禁止转发给其他域。
 3. 新建独立受限状态目录，写入 server.json。accounts 显式列出允许接入的原生账号，或在批准开放员工自助只读时使用字符串 native-employees。revoked 优先拒绝。可选 productIds 对原生可见产品再次取交集，空数组不授权。reads 为查询对象上限。
 
 ```json
@@ -112,3 +112,7 @@ node scripts/accept-notifications.mjs
 离职先执行 `node dist/main.js revoke --state "$STATE" --account alice --purpose personal`，再删除该人的通知身份、订阅、反馈别名和管理范围，撤销原生会话。确认旧会话拒绝，保留历史账本。复职须重新核对个人密钥与企微映射。所有变更均使用同一个实例，无需重构建。名册、通知规则和凭据分别管理，停用任一人的通知无需撤销其查询。
 
 写入须同时满足 access.readOnly 为 false、成员有独立 Ed25519 publicKey、同一产品 grant.actions 明列动作以及原生权限。七个值为 task.create、task.reschedule、task.assign、task.relink、story.create、story.edit、story.assign。未授权时保持 readOnly 为 true 和 actions 为空。已获批的代理仅按需增加 POST v2/task/create、v2/story/create、v2/action/comment、v1/stories/{id}/change 或 assign、PUT v1/tasks/{id}，路径前缀 /api.php/。禁止代理自动重试。读扩展不执行写入。停写时先关闭授权，核实未决回执后再变更服务版本。
+
+### 员工自助运行
+生产模式 personalNotice=true、channel=wecom、access.accounts=native-employees。用 systemd LoadCredential 提供 wecom.env 和独立的 notice.key（32 个随机字节，64 位十六进制，加密保管并随备份保护）。配置 OZT_NATIVE_WEB_ORIGIN。wecom.json 的 recipients 取自已核准员工目录，不接受终端提交的收件人。扫码结果和可信目录一一匹配后才允许订阅，目录缺失或冲突仅阻断该员工。停发将 wecom.json 的 channel 设为 disabled。
+access.selfWrites 按 productId、accounts 和 actions 授权，accounts 是账号数组或明确授权的 native-employees。登记密钥不授予新权限，未授权动作默认关闭。
