@@ -336,3 +336,26 @@ test("原生独立授权撤销或紧急停发后不调用发件接口", async t 
   assert.equal((await w.channel.tick()).status, "disabled");
   assert.equal(w.posts.length, 0);
 });
+
+test("personal task scope follows live access and explicit selection, independent of the legacy roster", async t => {
+  const w = fixture(t);
+  const alice = w.user("alice", [1, 2]);
+  w.settings.recipients[0].productIds = [1];
+  await w.bind(alice, "wx-alice");
+  const status = () => w.service.status(alice, w.snapshot("alice"), {});
+  assert.deepEqual(status().availableProductIds, [1, 2]);
+  assert.deepEqual(status().productIds, []);
+  assert.throws(() => w.subscribe(alice, [3]));
+  w.subscribe(alice, [2]);
+  assert.deepEqual(status().productIds, [2]);
+  await w.channel.tick();
+  w.advance(minute);
+  w.task("alice", 11, 1);
+  w.task("alice", 12, 2);
+  assert.equal((await w.channel.tick()).accepted, 1);
+  assert.match(w.posts[0].markdown.content, /taskID=12/);
+  w.config.access.productIds = [1];
+  assert.deepEqual(status().availableProductIds, [1]);
+  assert.deepEqual(status().productIds, []);
+  assert.throws(() => w.subscribe(alice, [2]));
+});

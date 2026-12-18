@@ -94,6 +94,12 @@ function allowedEvents(trusted: RecipientSettings | undefined, now: number): Eve
   return events.filter(event => trusted.events.includes(event));
 }
 
+// Directory product lists govern delegated and feedback scopes. Personal tasks
+// follow the employee's live grants and explicit subscription instead.
+function inNoticeScope(trusted: RecipientSettings | undefined, productId: number, event: EventKind) {
+  return !!trusted && (PERSONAL_EVENTS.includes(event) || !!trusted.productIds?.includes(productId));
+}
+
 function canRead(grants: readonly Grant[], productId: number, event: EventKind): boolean {
   return grants.some(g => g.productId === productId && g.reads.includes(event === "bug_accepted" ? "bug" : "task"));
 }
@@ -173,8 +179,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     const grants = employeeGrants(live.access, row.account, selection.productIds);
     const events = allowedEvents(trusted, now()).filter(event => selection.events.includes(event));
     const productIds = selection.productIds.filter(productId =>
-      (!trusted?.productIds || trusted.productIds.includes(productId)) &&
-      events.every(event => canRead(grants, productId, event)) &&
+      events.every(event => inNoticeScope(trusted, productId, event) && canRead(grants, productId, event)) &&
       (!events.includes("bug_accepted") || live.settings.feedbackProducts?.some(p => p.productId === productId)));
     if (!productIds.length || !events.length) return null;
     const cfg: RecipientSettings = { ...trusted, account: row.account, externalId: row.external_id, events, productIds };
@@ -233,9 +238,11 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     const subscription = bound ? effectiveSubscription(live, row) : null;
     const trusted = live.trusted.get(user.account);
     const availableEvents = allowedEvents(trusted, now());
+    const currentGrants = employeeGrants(live.access, user.account, snapshot.nativeProducts);
     const availableProductIds = [...new Set(user.grants.map(g => g.productId))].filter(id =>
-      snapshot.nativeProducts.includes(id) && (!trusted?.productIds || trusted.productIds.includes(id)) &&
-      availableEvents.some(event => canRead(user.grants, id, event)));
+      snapshot.nativeProducts.includes(id) &&
+      availableEvents.some(event => inNoticeScope(trusted, id, event) && canRead(user.grants, id, event) &&
+        canRead(currentGrants, id, event)));
     return {
       bound, verifiedAt: bound ? row.verified_at : null, subscribed: !!subscription,
       channelEnabled: live.settings.channel === "wecom" && live.settings.limits.quota.max !== 0,
@@ -316,8 +323,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     if (blockingNoticeGaps(requested.events,snapshot.gaps).length || requested.events.some(event => !allowed.includes(event) ||
         snapshot.unavailable.includes(event === "bug_accepted" ? "bug" : "task")) ||
         requested.productIds.some(productId => !snapshot.nativeProducts.includes(productId) ||
-          (trusted?.productIds && !trusted.productIds.includes(productId)) ||
-          requested.events.some(event => !canRead(user.grants, productId, event) || !canRead(grants, productId, event)) ||
+          requested.events.some(event => !inNoticeScope(trusted, productId, event) || !canRead(user.grants, productId, event) || !canRead(grants, productId, event)) ||
           (requested.events.includes("bug_accepted") && !live.settings.feedbackProducts?.some(p => p.productId === productId)))) {
       denied();
     }
