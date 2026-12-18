@@ -288,6 +288,10 @@ function formatNoticeData(data) {
     add("可订阅产品范围", data.availableProductIds.length ? data.availableProductIds.join(", ") : "（无）");
   }
   if (Array.isArray(data.availableEvents)) {
+    if (data.channelEnabled === false) add("提示", "通知渠道已暂停，保留已保存的订阅");
+    else if (data.availableEvents.includes("task_due")) add("临期提醒", "未来 3 个工作日，日报已覆盖的同一提醒不重复发送");
+    else add("临期提醒", "当前策略、权限或数据范围不支持");
+    add("其他提醒", "Bug 受理和主管改期需要专门授权，发布反馈和设计移交暂未开放");
     add("可订阅事件", data.availableEvents.length ? data.availableEvents.join(", ") : "（无）");
   }
   if (typeof data.expiresAt === "number" && Number.isFinite(data.expiresAt)) {
