@@ -49,7 +49,7 @@ export class NoticeAccess implements SelfServiceProjection {
       let detail;
       try { detail=await source.read(principal); }
       catch(error){
-        if(error instanceof BztError && ["UPSTREAM_UNAVAILABLE","RESULT_CHANGED"].includes(error.code))continue;
+        if(error instanceof BztError && ["UPSTREAM_UNAVAILABLE","RESULT_CHANGED","TRUNCATED"].includes(error.code))continue;
         throw error;
       }
       if(detail.account!==account)expired();

@@ -131,6 +131,12 @@ test("legacy native snapshots enrich only subscribed products and matching perso
  assert.deepEqual((await read()).rows.map(x=>x.assignmentAt),[1234,undefined]);
  global.fetch=async()=>Response.json({}, {status:503});
  assert.equal((await read()).rows.length,2);
+ for(const gap of ["row_budget_or_warning","response_budget"]){
+   global.fetch=async()=>Response.json({gaps:[gap]},{status:503});
+   assert.deepEqual((await read()).rows.map(x=>[x.id,x.assignmentAt]),[[10,undefined],[11,undefined]]);
+ }
+ global.fetch=async()=>new Response(null,{status:403});
+ await assert.rejects(read(),{code:"AUTH_CHANGED"});
  task.assignmentAt=null;
  global.fetch=async()=>{throw Error("unnecessary request")};
  assert.equal((await read()).rows[0].assignmentAt,null);
