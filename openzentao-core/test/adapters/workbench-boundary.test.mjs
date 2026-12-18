@@ -17,7 +17,7 @@ test('工作台切换服务地址后不能将原账号的凭据发给另一服�
 
 test('正式工作台的个人工作空页只有在完整核实时才显示暂无工作',async()=>{
   const elements=new Map();
-  const element=()=>({value:'',textContent:'',hidden:false,replaceChildren(){},append(){}});
+  const element=()=>({value:'',textContent:'',hidden:false,setAttribute(){},replaceChildren(){},append(){}});
   const getElementById=id=>{
     if(!elements.has(id))elements.set(id,element());
     return elements.get(id);

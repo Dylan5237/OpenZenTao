@@ -458,6 +458,37 @@ test("登录后按实际权限显示，并可完成企微验证、显式订阅�
     assert.equal(subscribeCall.options.headers.Authorization, "Bearer " + token);
     subscribeGate.resolve();
     await subscribePromise;
+    const panel = id => harness.elements.get(id);
+    assert.equal(panel("wizard").hidden, true);
+    assert.equal(panel("finish").hidden, false);
+    assert.equal(panel("step4").className, "current");
+    const choices = panel("sceneList").children.filter(item => item.onclick);
+    assert.equal(choices.length, 10);
+    const titles = new Set([panel("drawTitle").textContent]);
+    for (let i = 1; i < choices.length; i++) {
+      await panel("drawNext").onclick();
+      titles.add(panel("drawTitle").textContent);
+    }
+    assert.equal(titles.size, 10);
+    await panel("drawCopy").onclick();
+    assert.match(panel("drawStatus").textContent, /已复制/);
+    panel("moreScenes").onclick();
+    assert.equal(panel("directory").hidden, false);
+    assert.equal(panel("drawPrompt").textContent, panel("prompt").textContent);
+    choices[3].onclick();
+    panel("returnDeck").onclick();
+    assert.equal(panel("directory").hidden, true);
+    assert.equal(panel("drawTitle").textContent, "准备团队晨会");
+    assert.equal(panel("sceneTitle").textContent, "准备团队晨会");
+    assert.match(panel("prompt").textContent, /晨会提纲/);
+    await panel("copy").onclick();
+    assert.match(panel("copyStatus").textContent, /已复制/);
+    panel("manage").onclick();
+    assert.equal(panel("noticeSubscribeForm").hidden, false);
+    assert.equal(panel("finish").hidden, true);
+    panel("cancelEdit").onclick();
+    assert.equal(panel("finish").hidden, false);
+    panel("manage").onclick();
     assert.equal(harness.elements.get("noticePassword").value, "");
     assert.match(harness.elements.get("noticeState").textContent, /独立后台通知已授权/);
     assert.match(harness.elements.get("noticeState").textContent, /#1 产品一/);
