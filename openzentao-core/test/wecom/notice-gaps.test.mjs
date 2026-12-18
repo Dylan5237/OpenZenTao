@@ -31,7 +31,7 @@ function fixture(t) {
   const settings = {
     version: 1, channel: "wecom", recipients: [],
     app: { corpId: "ww-fixture", agentId: 100001, workbenchUrl: "https://core.example.invalid/" },
-    schedule: { defaults: { quiet: null } },
+    schedule: { defaults: { quiet: null, alertSoon: true } },
     limits: { messageTtlMs: day, linkTtlMs: day, maxAttempts: 2, retryBaseMs: minute, quota: { max: 10, windowMs: day } },
   };
   const fixture = {

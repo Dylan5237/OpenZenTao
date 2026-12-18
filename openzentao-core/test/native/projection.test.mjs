@@ -28,11 +28,28 @@ function methodBody(source, signature) {
   throw new Error(`方法未闭合 ${signature}`);
 }
 
+test("普通多产品投影与单人通知投影同样返回可信最新指派时间并保留改期事实", () => {
+  // Both native projections share the same assignment and deadline-history queries.
+  assert.doesNotMatch(detail, /noticeProduct/);
+  assert.match(detail, /SELECT a\.objectID taskId,a\.id assignmentId,a\.date FROM ' \. TABLE_ACTION/);
+  assert.match(detail, /\$tasks\[\$taskId\]\['assignmentAt'\] = \$this->timestamp\(\$r\['date'\]\);/);
+  assert.doesNotMatch(detail, /assignmentAt'\]\s*=[^\n]*(?:time\(\)|\?\?)/);
+  assert.match(projection, /'assignmentAt'=>null/);
+  // Deadline history facts (including native reschedules) are not gated by noticeProduct.
+  const deadlineAt = detail.indexOf('$deadlineRows = $this->rows(');
+  assert.ok(deadlineAt > detail.indexOf('$assignments ='), "改期历史查询应在指派查询之后且无条件执行");
+  assert.ok(deadlineAt > 0);
+  assert.match(detail.slice(deadlineAt), /h\.field='deadline'/);
+  assert.match(detail.slice(deadlineAt), /TASK_DEADLINE_HISTORY_INCOMPLETE/);
+  assert.ok(access.includes("a.action IN ('assigned','opened')"));
+  assert.ok(!access.includes("a.action='assigned'"));
+});
+
 test("任务投影保留原生 type，并批量投影原生团队、指派与改期历史", () => {
   assert.doesNotMatch(projection, /【评审】/);
   assert.doesNotMatch(projection, /str_starts_with\(/);
   assert.match(projection, /'type'\s*=>\s*\(string\)\$r\['type'\]/);
-  for (const field of ["closedReason", "moduleId", "projectId", "assignmentId", "deadlineEvents"]) {
+  for (const field of ["closedReason", "moduleId", "projectId", "assignmentId", "assignmentAt", "deadlineEvents"]) {
     assert.ok(model.includes(`${field}:`), `model.ts 应冻结 ${field}`);
     assert.ok(projection.includes(`'${field}'`), `projection.php 应投影 ${field}`);
   }
@@ -44,8 +61,9 @@ test("任务投影保留原生 type，并批量投影原生团队、指派与改
   assert.match(detail, /TASK_TEAM_PARTIAL/);
   assert.match(detail, /TASK_TEAM_UNVERIFIED/);
   assert.match(detail, /TABLE_ACTION/);
-  assert.match(detail, /action='assigned'/);
-  assert.match(detail, /MAX\(id\) AS assignmentId/);
+  assert.match(detail, /action IN \('assigned','opened'\)/);
+  assert.match(detail, /MAX\(id\) lastId/);
+  assert.match(detail, /ON recent\.lastId=a\.id/);
   assert.match(detail, /GROUP BY objectID/);
   assert.match(detail, /h\.action=a\.id AND h\.field='deadline'/);
   assert.match(detail, /h\.`old` AS oldDeadline, h\.`new` AS newDeadline/);
@@ -122,11 +140,11 @@ test("新增查询保持只读、固定批量、参数只来自已校验 ID，�
 
 test("原生内容变化全部进入行 revision 与实时 visibility 指纹", () => {
   assert.match(detail, /\$task\['revision'\] = hash\('sha256', json_encode\(\[/);
-  assert.match(detail, /\$task\['revision'\], \$task\['status'\], \$task\['team'\], \$task\['assignmentId'\], \$task\['deadlineEvents'\], \$task\['gaps'\]/);
+  assert.match(detail, /\$task\['revision'\], \$task\['status'\], \$task\['team'\], \$task\['assignmentId'\], \$task\['assignmentAt'\], \$task\['deadlineEvents'\], \$task\['gaps'\]/);
   assert.match(detail, /\$story\['revision'\] = hash\('sha256', json_encode\(\[\$story\['revision'\], \$review\]/);
   for (const marker of [
     "TABLE_TASKTEAM", "TABLE_STORYREVIEW", "TABLE_HISTORY",
-    "a.action='assigned'", "h.field='deadline'", "h.field='version'",
+    "a.action IN ('assigned','opened')", "h.field='deadline'", "h.field='version'",
     "feedbackBy,resolvedBy,openedDate", "closedReason", "reviewedBy,reviewedDate",
   ]) {
     assert.ok(access.includes(marker), `access.php revision 应覆盖 ${marker}`);

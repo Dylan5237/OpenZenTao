@@ -359,3 +359,42 @@ test("personal task scope follows live access and explicit selection, independen
   assert.deepEqual(status().productIds, []);
   assert.throws(() => w.subscribe(alice, [2]));
 });
+
+test("personal due switch gates consent and resumes saved selection without replay", async t => {
+  const w = fixture(t);
+  const user = w.user("alice",[1]);
+  await w.bind(user,"wx-alice");
+  const status = () => w.service.status(user,w.snapshot("alice"),{});
+  const policy = w.settings.schedule.defaults;
+  assert.ok(!status().availableEvents.includes("task_due"));
+  assert.throws(()=>w.subscribe(user,[1],["task_due"]));
+  policy.alertSoon = true;
+  assert.ok(status().availableEvents.includes("task_due"));
+  w.subscribe(user,[1],["task_due"]);
+  w.task("alice",51,1);
+  assert.equal((await w.channel.tick()).sent,0);
+  policy.alertSoon = false;
+  assert.ok(!status().availableEvents.includes("task_due"));
+  policy.alertSoon = true;
+  assert.deepEqual(status().events,["task_due"]);
+  w.advance(minute);
+  w.task("alice",52,1);
+  assert.equal((await w.channel.tick()).accepted,1);
+  assert.match(w.posts[0].markdown.content,/taskID=52/);
+  w.restart();
+  assert.equal((await w.channel.tick()).sent,0);
+});
+
+test("product alert override controls visibility, consent and dispatch",async t=>{
+ const w=fixture(t), user=w.user("alice",[1,2]);
+ await w.bind(user,"wx-alice");
+ w.settings.schedule.overrides=[{scope:{kind:"product",productId:2},policy:{alertSoon:true}}];
+ const status=w.service.status(user,w.snapshot("alice"),{});
+ assert.ok(status.availableEvents.includes("task_due"));
+ assert.throws(()=>w.subscribe(user,[1],["task_due"]));
+ w.subscribe(user,[2],["task_due"]);
+ await w.channel.tick();
+ w.advance(minute);
+ w.task("alice",53,2);
+ assert.equal((await w.channel.tick()).accepted,1);
+});

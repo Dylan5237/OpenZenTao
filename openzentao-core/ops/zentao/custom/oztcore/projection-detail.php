@@ -95,19 +95,18 @@ trait OztProjectionDetail
         unset($task);
 
         // An id alone cannot distinguish a new assignment from newly visible history.
-        $assignments = $this->noticeProduct === null
-            ? 'SELECT objectID AS taskId, MAX(id) AS assignmentId FROM ' . TABLE_ACTION .
-                " WHERE objectType='task' AND action='assigned' AND objectID IN ($taskIds) GROUP BY objectID"
-            : 'SELECT a.objectID taskId,a.id assignmentId,a.date FROM ' . TABLE_ACTION . ' a JOIN
-                (SELECT objectID, MAX(id) lastId FROM ' . TABLE_ACTION .
-                " WHERE objectType='task' AND action IN ('assigned','opened') AND objectID IN ($taskIds) GROUP BY objectID)
-                recent ON recent.lastId=a.id";
+        // Both native projections need the latest assignment/opening action and its
+        // trusted action time; an invalid timestamp stays null and is never guessed.
+        $assignments = 'SELECT a.objectID taskId,a.id assignmentId,a.date FROM ' . TABLE_ACTION . ' a JOIN
+            (SELECT objectID, MAX(id) lastId FROM ' . TABLE_ACTION .
+            " WHERE objectType='task' AND action IN ('assigned','opened') AND objectID IN ($taskIds) GROUP BY objectID)
+            recent ON recent.lastId=a.id";
         foreach ($this->rows($assignments) as $r) {
             $taskId = (int)$r['taskId'];
             $assignmentId = (int)$r['assignmentId'];
             if (!isset($tasks[$taskId]) || $assignmentId < 1) continue;
             $tasks[$taskId]['assignmentId'] = $assignmentId;
-            if ($this->noticeProduct !== null) $tasks[$taskId]['assignmentAt'] = $this->timestamp($r['date']);
+            $tasks[$taskId]['assignmentAt'] = $this->timestamp($r['date']);
         }
 
         $deadlineRows = $this->rows(
@@ -160,7 +159,7 @@ trait OztProjectionDetail
             $task['deadlineEvents'] = $list;
             if ($broken) $task['gaps'][] = 'TASK_DEADLINE_HISTORY_INCOMPLETE';
             $task['revision'] = hash('sha256', json_encode([
-                $task['revision'], $task['status'], $task['team'], $task['assignmentId'], $task['deadlineEvents'], $task['gaps'],
+                $task['revision'], $task['status'], $task['team'], $task['assignmentId'], $task['assignmentAt'], $task['deadlineEvents'], $task['gaps'],
             ], JSON_THROW_ON_ERROR));
         }
         unset($task);

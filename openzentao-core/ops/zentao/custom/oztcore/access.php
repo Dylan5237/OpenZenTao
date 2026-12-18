@@ -207,12 +207,11 @@ trait OztNativeAccess
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(r.id,r.story,r.version,r.reviewer,r.result,r.reviewDate),256) ORDER BY r.id SEPARATOR ';'),256) digest
             FROM " . TABLE_STORYREVIEW . " r
             WHERE r.story IN (SELECT s.id FROM " . TABLE_STORY . " s WHERE s.product IN ($products)) GROUP BY bucket";
-        $assignment = $this->noticeProduct === null ? "a.action='assigned'" : "a.action IN ('assigned','opened')";
         $proofs[] = "SELECT 17 source, FLOOR(a.id/1000) bucket,
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest
             FROM " . TABLE_ACTION . " a
             WHERE a.objectType='task' AND a.objectID IN (SELECT t.id FROM " . TABLE_TASK . " t WHERE t.execution IN ($sprints))
-                AND ($assignment OR EXISTS (SELECT 1 FROM " . TABLE_HISTORY . " h WHERE h.action=a.id AND h.field='deadline'))
+                AND (a.action IN ('assigned','opened') OR EXISTS (SELECT 1 FROM " . TABLE_HISTORY . " h WHERE h.action=a.id AND h.field='deadline'))
             GROUP BY bucket";
         $proofs[] = "SELECT 18 source, FLOOR(a.id/1000) bucket,
             SHA2(GROUP_CONCAT(SHA2(JSON_ARRAY(a.id,a.objectType,a.objectID,a.actor,a.action,a.date,a.comment,a.extra),256) ORDER BY a.id SEPARATOR ';'),256) digest

@@ -17,7 +17,7 @@ type NoticePurpose = "recipient" | "collector";
 
 export type SelfServiceProjection = {
   /** Use the named employee's independent notification authorization and live native ACL. */
-  read(account: string, purpose: NoticePurpose): Promise<Snapshot>;
+  read(account: string, purpose: NoticePurpose, products?: readonly number[]): Promise<Snapshot>;
   check(account: string, purpose: NoticePurpose): Promise<Identity>;
 };
 
@@ -86,13 +86,25 @@ function employeeGrants(access: AccessPolicy, account: string, products: readonl
   return products.filter(inScope).map(productId => ({ productId, reads: access.reads, actions: [] }));
 }
 
-function allowedEvents(trusted: RecipientSettings | undefined, now: number): EventKind[] {
+function allowedEvents(trusted: RecipientSettings | undefined, now: number, settings: Settings, productId: number): EventKind[] {
   if (trusted?.feedback?.minimalOnly) return [];
   const events = [...PERSONAL_EVENTS];
   if (!trusted) return [];
   if (trusted.manages?.length) events.push("manager_rescheduled");
   if (trusted.feedback && trusted.feedback.validUntil > now) events.push("bug_accepted");
-  return events.filter(event => trusted.events.includes(event));
+  const policy = resolvePolicy(settings.schedule, undefined, trusted.account, productId);
+  return events.filter(event => {
+    if (!trusted.events.includes(event)) return false;
+    switch (event) {
+      case "task_due": return !!policy?.alertSoon && policy.soonWorkdays > 0;
+      case "task_today": return !!policy?.alertToday;
+      case "task_overdue": return !!policy?.alertOverdue;
+      case "task_assigned": return !!policy?.alertAssigned;
+      case "task_digest": return !!policy;
+      case "bug_accepted": return !!settings.feedbackProducts?.some(p => trusted.productIds?.includes(p.productId));
+      default: return true;
+    }
+  });
 }
 
 // Directory product lists govern delegated and feedback scopes. Personal tasks
@@ -179,7 +191,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     const selection = subscriptionInput.parse(JSON.parse(row.subscription));
     const trusted = live.trusted.get(row.account);
     const grants = employeeGrants(live.access, row.account, selection.productIds);
-    const events = allowedEvents(trusted, now()).filter(event => selection.events.includes(event));
+    const events = selection.events.filter(event => selection.productIds.some(id => allowedEvents(trusted, now(), live.settings, id).includes(event)));
     const productIds = selection.productIds.filter(productId =>
       events.every(event => inNoticeScope(trusted, productId, event) && canRead(grants, productId, event)) &&
       (!events.includes("bug_accepted") || live.settings.feedbackProducts?.some(p => p.productId === productId)));
@@ -211,7 +223,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
 
   const gateway: Gateway & { base: string } = {
     mode: "production", base: initial.nativeUrl, verified: [],
-    read: p => projection.read(p.account, "recipient"),
+    read: p => projection.read(p.account, "recipient", p.grants.filter(g=>g.reads.includes("task")).map(g=>g.productId)),
     check: p => projection.check(p.account, "recipient"),
     write: async () => denied(),
   };
@@ -227,7 +239,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
 
   function enabledPolicy() {
     const live = policy();
-    if (live.settings.channel !== "wecom") throw new BztError("CHANNEL_DISABLED", "未启用企微渠道", 409);
+    if (live.settings.channel !== "wecom" || live.settings.limits.quota.max === 0) throw new BztError("CHANNEL_DISABLED", "未启用企微渠道", 409);
     return live;
   }
 
@@ -239,15 +251,22 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     const bound = validBinding(live, row);
     const subscription = bound ? effectiveSubscription(live, row) : null;
     const trusted = live.trusted.get(user.account);
-    const availableEvents = allowedEvents(trusted, now());
     const currentGrants = employeeGrants(live.access, user.account, snapshot.nativeProducts);
+    const channelEnabled = live.settings.channel === "wecom" && live.settings.limits.quota.max !== 0;
+    const availableEvents = eventKindSchema.options.filter(event =>
+      channelEnabled &&
+      !snapshot.unavailable.includes(event === "bug_accepted" ? "bug" : "task") &&
+      !blockingNoticeGaps([event],snapshot.gaps).length &&
+      snapshot.nativeProducts.some(id => allowedEvents(trusted, now(), live.settings, id).includes(event) && inNoticeScope(trusted,id,event) &&
+        canRead(user.grants,id,event) && canRead(currentGrants,id,event) &&
+        (event !== "bug_accepted" || live.settings.feedbackProducts?.some(p => p.productId===id))));
     const availableProductIds = [...new Set(user.grants.map(g => g.productId))].filter(id =>
       snapshot.nativeProducts.includes(id) &&
-      availableEvents.some(event => inNoticeScope(trusted, id, event) && canRead(user.grants, id, event) &&
-        canRead(currentGrants, id, event)));
+      availableEvents.some(event => allowedEvents(trusted, now(), live.settings, id).includes(event) && inNoticeScope(trusted, id, event) && canRead(user.grants, id, event) &&
+        canRead(currentGrants, id, event) && (event !== "bug_accepted" || live.settings.feedbackProducts?.some(p => p.productId===id))));
     return {
       bound, verifiedAt: bound ? row.verified_at : null, subscribed: !!subscription,
-      channelEnabled: live.settings.channel === "wecom" && live.settings.limits.quota.max !== 0,
+      channelEnabled,
       productIds: subscription?.cfg.productIds ?? [], events: subscription?.cfg.events ?? [], availableProductIds, availableEvents,
     };
   }
@@ -321,11 +340,11 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     if (!validBinding(live, row)) throw new BztError("WECOM_MEMBER_UNVERIFIED", "请先完成本人企微验证", 403);
     const trusted = live.trusted.get(user.account);
     const grants = employeeGrants(live.access, user.account, requested.productIds);
-    const allowed = allowedEvents(trusted, now());
-    if (blockingNoticeGaps(requested.events,snapshot.gaps).length || requested.events.some(event => !allowed.includes(event) ||
+
+    if (blockingNoticeGaps(requested.events,snapshot.gaps).length || requested.events.some(event =>
         snapshot.unavailable.includes(event === "bug_accepted" ? "bug" : "task")) ||
         requested.productIds.some(productId => !snapshot.nativeProducts.includes(productId) ||
-          requested.events.some(event => !inNoticeScope(trusted, productId, event) || !canRead(user.grants, productId, event) || !canRead(grants, productId, event)) ||
+          requested.events.some(event => !allowedEvents(trusted,now(),live.settings,productId).includes(event) || !inNoticeScope(trusted, productId, event) || !canRead(user.grants, productId, event) || !canRead(grants, productId, event)) ||
           (requested.events.includes("bug_accepted") && !live.settings.feedbackProducts?.some(p => p.productId === productId)))) {
       denied();
     }

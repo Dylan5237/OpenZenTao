@@ -336,6 +336,7 @@ function showLogin(clearAccountInput = false) {
   el("noticeAuthPanel").hidden = true;
   el("noticeAuthLink").removeAttribute("href");
   el("noticeProducts").replaceChildren();
+  el("eventScopeHint").textContent = "";
   el("noticeEvents").replaceChildren();
 
   el("noticeCallbackInput").value = "";
@@ -961,9 +962,17 @@ function renderNotice() {
         checked: currentEvents.includes(event),
       })),
     );
+    const hints = [];
+    if (availableEvents.includes("task_due")) hints.push("临期按未来 3 个工作日计算，日报已覆盖的同一提醒不重复发送。");
+    else hints.push("临期提醒暂未开放或当前任务数据不可用。");
+    if (!availableEvents.includes("bug_accepted")) hints.push("Bug 受理提醒仅对已核验的反馈人及授权产品开放。");
+    if (!availableEvents.includes("manager_rescheduled")) hints.push("主管改期提醒需明确的管理范围。");
+    hints.push("发布反馈和设计移交暂缺核准依据，未开放。");
+    el("eventScopeHint").textContent = hints.join(" ");
     updateAllEvents();
   } else {
     el("noticeProducts").replaceChildren();
+    el("eventScopeHint").textContent = "";
     el("noticeEvents").replaceChildren();
   }
   renderNoticeMessage();
