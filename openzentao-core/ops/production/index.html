@@ -144,6 +144,10 @@ main:has(#finish:not([hidden])) header{margin-bottom:15px}
 #moreScenes:hover,#returnDeck:hover{background:#ebeaff}
 @media(max-width:900px){#drawCard{gap:14px;padding:14px;grid-template-columns:27% minmax(0,1fr)}#drawActions button{padding:9px 12px}#drawArt{min-height:190px}}
 @media(max-width:620px){#deck{width:94%}#drawCard{display:block;padding:18px}#drawArt{display:none}#drawContent{padding:0}#finish>h2{font-size:21px}}
+.extra-products{grid-column:1/-1}
+#allEvents,.more-products{color:#5044ce;background:transparent;border:0;font-size:14px;padding:5px 10px;min-height:0;cursor:pointer}
+.more-products{padding-left:0;margin-top:8px}
+#enter:disabled{opacity:1;cursor:progress}
 </style>
 <main>
 <header><div><b>◈</b> OpenZenTao</div><div class="row" id="sessionActions" hidden>
@@ -205,12 +209,9 @@ main:has(#finish:not([hidden])) header{margin-bottom:15px}
   </form>
   <form id="noticeSubscribeForm" class="notice-panel">
 
-    <p class="item-meta">选择要接收的提醒，再输入本人禅道密码确认。关闭网页后仍能收到通知。</p>
+    <p class="item-meta">选择产品和提醒，确认后即可开通。关闭网页后仍能收到通知。</p>
     <div><strong>产品范围</strong><div id="noticeProducts" class="check-grid"></div></div>
-    <div><strong>事件范围</strong><div id="noticeEvents" class="check-grid"></div></div>
-    <label>本人禅道密码
-      <input id="noticePassword" type="password" autocomplete="off" maxlength="1024" spellcheck="false">
-    </label>
+    <div><strong>事件范围</strong> <button type="button" id="allEvents">全选</button><div id="noticeEvents" class="check-grid"></div></div>
     <button id="noticeSubscribe" type="submit">确认开通</button>
   </form>
 </section>

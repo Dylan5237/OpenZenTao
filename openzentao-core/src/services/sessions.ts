@@ -9,7 +9,7 @@ import { changed, digest, hash, secret, userSchema, type User } from "../core/tr
 import { failure, type Invoke } from "../core/transport.js";
 
 import {registration,type PersonalKeys} from "./personal-keys.js";
-const login=z.strictObject({account:userSchema.shape.account,registration:registration.optional(),password:z.string().min(1).max(1024)});
+const login=z.strictObject({noticeSetup:z.literal(true).optional(),account:userSchema.shape.account,registration:registration.optional(),password:z.string().min(1).max(1024)});
 type Policy=NonNullable<Config["access"]>;
 
 function policyFor(policy:Policy,account:string){
@@ -21,6 +21,7 @@ function policyFor(policy:Policy,account:string){
 
 // A restart ends every session. No password, raw Core token or native token is persisted.
 export class Sessions {
+  prepareNotice?: (user:User,password:string)=>Promise<void>;
   private readonly active=new Map<string,User>();
   private readonly revisions=new Map<string,string>();
   // Keep at most one recent projection. Application must check it again before delivery.
@@ -99,6 +100,10 @@ export class Sessions {
     this.active.set(tokenHash,{account,tokenHash,nativeToken,expiresAt,purpose:"personal",grants:personal && !policy.readOnly?personal:grants,
       receiptGrants:personal??member?.grants.filter(g=>snapshot.nativeProducts.includes(g.productId)),epoch:member?.epoch??key?.epoch??1,publicKey:member?.publicKey??key?.pem??""});
     this.remember(digest(this.active.get(tokenHash)),snapshot);
+    if(input.data.noticeSetup && this.prepareNotice){
+      try { await this.prepareNotice(this.active.get(tokenHash)!,password); }
+      catch(error){this.active.delete(tokenHash);this.revisions.delete(tokenHash);throw error;}
+    }
     return {account,token,expiresAt};
   }
   invoke:Invoke=async(name,raw,token)=>{

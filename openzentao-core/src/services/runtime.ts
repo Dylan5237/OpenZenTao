@@ -1,3 +1,4 @@
+import {expired} from "../core/errors.js";
 import { BztError } from "../core/errors.js";
 import { NoticeAccess } from "./notice-access.js";
 import { openSelfServiceWecom } from "../wecom/self-service.js";
@@ -85,6 +86,13 @@ export function openService(dir:string) {
       });
       personal.recoverInterrupted();
       const app=new Application(store,auth,personal,sessions);
+      // Keep a distinct, uncommitted notification grant only for this live onboarding session.
+      const setup=new WeakMap<object,{until:number;save:()=>void}>();
+      sessions.prepareNotice=async(user,password)=>{
+        const grant=await projection.prepare(user.account,{password,productIds:[],events:[]},
+          ()=>[user.nativeToken,...sessions.access().users.map(u=>u.nativeToken)]);
+        setup.set(user,{until:clock()+15*60_000,save:grant.save});
+      };
       const pending=new Map<string,symbol>();
       app.personalNotice=async(name,raw,token)=>{
         const p=auth.bind(token).principal;
@@ -100,6 +108,7 @@ export function openService(dir:string) {
           pending.delete(p.account);
           return store.transaction(()=>{
             const result=service.stop(user,undefined,raw);
+            for(const u of sessions.access().users)if(u.account===p.account)setup.delete(u);
             projection.stop(p.account);
             return result;
           });
@@ -107,7 +116,13 @@ export function openService(dir:string) {
         const subscription=name==="notice_subscribe"?Symbol():undefined;
         if(subscription)pending.set(p.account,subscription);
         try{
-          const access=subscription?await projection.prepare(p.account,raw,()=>[p.nativeToken,...sessions.access().users.map(u=>u.nativeToken)]):undefined;
+          const guided=subscription && raw && typeof raw==="object" && !("password" in raw);
+          const grant=guided?setup.get(user):undefined;
+          if(guided && (!grant || grant.until<=clock()))throw new BztError("INVALID_INPUT","请重新登录后开通通知",400);
+          const access=grant?{scope:raw,save:()=>{
+            if(setup.get(user)!==grant || grant.until<=clock())expired();
+            grant.save();
+          }}:subscription?await projection.prepare(p.account,raw,()=>[p.nativeToken,...sessions.access().users.map(u=>u.nativeToken)]):undefined;
           const ctx=await auth.load(p);
           await auth.recheck(ctx,true);
           check();
