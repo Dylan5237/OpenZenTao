@@ -1,3 +1,4 @@
+import {isQuiet,resolvePolicy} from "./schedule.js";
 import { blockingNoticeGaps } from "./notice-gaps.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -123,6 +124,7 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     account TEXT PRIMARY KEY, external_id TEXT COLLATE NOCASE NOT NULL UNIQUE, app_key TEXT NOT NULL,
     trusted INTEGER NOT NULL, verified_at INTEGER NOT NULL, generation TEXT NOT NULL, subscription TEXT
   )`);
+  store.db.exec("CREATE TABLE IF NOT EXISTS wecom_welcome (id TEXT PRIMARY KEY, at INTEGER, status TEXT, receipt TEXT)");
   const lookup = store.db.prepare("SELECT * FROM wecom_employee_subscriptions WHERE account=?");
   const binding = (account: string) => lookup.get(account) as Binding | undefined;
 
@@ -344,5 +346,32 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
     return { stopped: true };
   }
 
-  return { service: { status, beginBinding, completeBinding, subscribe, stop }, channel };
+  function claimWelcome(user:User){
+    const row=binding(user.account);
+    if(!row?.subscription)return;
+    const id=digest([appKey,user.account]);
+    if(!store.db.prepare("INSERT OR IGNORE INTO wecom_welcome VALUES(?,?,?,NULL)").run(id,now(),"unknown").changes)return;
+    return async()=>{
+      let status="unknown",receipt:string|null=null;
+      try{
+        const selection=subscriptionInput.parse(JSON.parse(row.subscription!));
+        const result=await driver.welcome(user.account,row.external_id,selection.productIds.length,selection.events.length,()=>{
+          assertSession(user);
+          const live=enabledPolicy(),current=binding(user.account);
+          if(!current || current.generation!==row.generation || current.subscription!==row.subscription)return false;
+          const active=effectiveSubscription(live,current);
+          if(!active || active.cfg.productIds?.length!==selection.productIds.length || active.cfg.events.length!==selection.events.length)return false;
+          const time=now();
+          const policy=resolvePolicy(live.settings.schedule,undefined,user.account);
+          if(!policy || isQuiet(active.cfg.quiet??policy.quiet,time))return false;
+          return channel.reserveWelcome(id,live.settings,time);
+        });
+        status=result.status;
+        receipt=result.receiptId??null;
+      }catch{/* Never retry an uncertain POST or roll back consent. */}
+      store.db.prepare("UPDATE wecom_welcome SET status=?,receipt=? WHERE id=?").run(status,receipt,id);
+      return status;
+    };
+  }
+  return { service: { claimWelcome, status, beginBinding, completeBinding, subscribe, stop }, channel };
 }

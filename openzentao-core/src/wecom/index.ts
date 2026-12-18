@@ -299,6 +299,11 @@ export class Wecom implements Channel {
     // Legacy simulated receipts remain inspectable. Never replay them on a live channel.
     return row.source===this.instance(settings) || (!row.source && settings.channel==="simulated");
   }
+  reserveWelcome(id:string,settings:Settings,now:number){
+    if(this.quotaExhausted(now,settings))return false;
+    return this.store.db.prepare("INSERT OR IGNORE INTO wecom_quota VALUES(?,1,?)").run("welcome:"+id,now).changes===1;
+  }
+
   private quotaExhausted(now: number, settings: Settings): boolean {
     const {windowMs,max} = settings.limits.quota;
     if(max==="unlimited")return this.auth.gateway.mode!=="production";
@@ -320,7 +325,8 @@ export class Wecom implements Channel {
       JOIN wecom_messages m ON m.id = replace(usage.message_id, '.refresh', '')
       WHERE m.source = ? OR (m.source = '' AND ? = 'simulated')
     `).get(start, start, this.instance(settings), settings.channel);
-    return Number(row ? row.n : 0)>=max;
+    const welcomes=this.selfService?Number(this.store.db.prepare("SELECT count(*) n FROM wecom_quota WHERE at>=? AND message_id LIKE 'welcome:%'").get(start)!.n):0;
+    return Number(row ? row.n : 0)+welcomes>=max;
   }
 
   /** Called once when this process owns the data directory exclusively. */

@@ -128,11 +128,14 @@ export function openService(dir:string) {
           check();
           if(access){
             if(pending.get(p.account)!==subscription)changed();
-            return store.transaction(()=>{
+            const {result,welcome}=store.transaction(()=>{
+              const first=grant && !service.status(user,ctx.snapshot,{}).subscribed;
               const result=service.subscribe(user,ctx.snapshot,access.scope);
               access.save();
-              return result;
+              return {result,welcome:first?service.claimWelcome(user):undefined};
             });
+            if(!welcome)return result;
+            return {...result,welcome:await welcome().catch(()=>"unknown")};
           }
           switch(name){
             case "notice_begin":return service.beginBinding(user,ctx.snapshot,raw);
