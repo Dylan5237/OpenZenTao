@@ -1,10 +1,20 @@
 # OpenZenTao Core 1.0
 
-员工从内部应用广场取得接入包，按包内 ACCESS.md 使用本人禅道身份查询。员工服务保持只读，默认停用通知。团队服务通过成员名册和独立通知授权扩容，当前真实企微仍限本人。CLI 和 stdio MCP 复用 HTTP 服务。七类写入需管理员另行开放，当前仅隔离验证。管理员参见 [生产接入](docs/OPERATIONS.md) 和 [回退](docs/ROLLBACK.md)。
+将自己的 Skill 或工作台接入禅道，用 AI 管理需求和任务，在企微应用接收禅道通知。
+
+- 将禅道数据接入自己的 Skill 或工作台，自动整理个人待办、项目进度和团队晨报。
+- 用 AI 跟进禅道需求，查看负责人、关联任务和延期风险，按权限创建、指派任务或调整排期。
+- 在企微应用接收任务日报、新指派、临期、到期、逾期提醒和改期回执，点击消息直达禅道任务。
 
 ## 员工和开发者
 
-打开广场包中的 `agent/ACCESS.md`。登录后，让本地 AI 使用配套的 `openzentao-daily` Skill 查询本人工作。要做二次开发，让 AI 阅读 `openzentao-developer` Skill、`developer/AI_QUICKSTART.md` 和包内工具目录，通过已登录的 MCP 或 CLI 开发工作台或自定义 Skill。完整的服务端工具目录与员工版工具目录的权限范围不同。
+在公司 AI 应用广场搜索 **OpenZenTao**，点击「接入我的 Agent」，将安装指令交给本地 AI。广场 1.0.6 更新了应用简介和主要用途，员工接入包仍为 1.0.0，已安装的同事无需重装。
+
+- **日常查询**　用本人禅道账号登录后，让 AI 使用 `openzentao-daily`。例如「按产品列出我提出但还没关闭的需求，告诉我负责人、当前阶段和关联任务进度」。
+- **通知订阅**　在引导页关联本人企微，自选产品和提醒类型。关闭网页后仍可接收通知，随时可在引导页调整或停发。详见[个人通知说明](developer/access/NOTIFICATIONS.md)。
+- **自定义接入**　让 AI 使用 `openzentao-developer`，参考 [CLI 与 MCP 接入指南](developer/AI_QUICKSTART.md)和[自定义前端示例](developer/workbench/README.md)，将禅道数据接入已有工具。
+
+可用操作取决于本人禅道权限和团队授权。业务变更须先预览，再由本人在独立终端签名确认。管理员参见[生产接入](docs/OPERATIONS.md)和[回退](docs/ROLLBACK.md)。
 
 ## 本地合成体验
 
