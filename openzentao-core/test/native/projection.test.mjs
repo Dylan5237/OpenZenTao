@@ -161,7 +161,7 @@ test("任务投影输出原生 finishedBy 且只保留可见成员，并进入 r
   assert.match(access, /closedReason,finishedBy/);
 });
 
-test("原生项目限制隐藏执行或任务时只在可见产品行加 TASK_PROGRESS_PARTIAL", () => {
+test("原生项目限制隐藏执行或任务时报告覆盖缺口，隐藏对象明细不出范围", () => {
   assert.match(projection, /\$productGaps = \$productRowIndex = \[\];/);
   assert.match(projection, /if \(!\$this->projectCan\(\$project, 'execution', 'view'\)\) \{/);
   assert.match(projection, /if \(!\$this->projectCan\(\$project,'task','view'\) \|\| !\$this->projectCan\(\$project,'execution','task'\)\) \{/);
@@ -169,6 +169,18 @@ test("原生项目限制隐藏执行或任务时只在可见产品行加 TASK_PR
   assert.match(projection, /\$rows\[\$index\]\['gaps'\]\[\] = 'TASK_PROGRESS_PARTIAL';/);
   assert.doesNotMatch(projection, /'TASK_PROGRESS_PARTIAL'\s*\./);
   assert.doesNotMatch(projection, /TASK_PROGRESS_PARTIAL[^;]*\$(?:r|p)\[/);
+});
+
+test("无需求和模块的独立任务，仅以完整执行关联中唯一的产品归属提供只读明细", () => {
+  assert.match(projection, /SELECT project,MIN\(product\) product FROM ' \. TABLE_PROJECTPRODUCT \./);
+  assert.match(projection, /WHERE project IN \(\$sprintIds\) GROUP BY project HAVING COUNT\(DISTINCT product\)=1 AND MIN\(product\)>0/);
+  assert.match(projection, /soleProduct\.project=t\.execution/);
+  assert.match(projection, /IF\(t\.story=0 AND t\.module=0,soleProduct\.product,\$taskProduct\)/);
+  assert.match(projection, /if \(!\$p\) \{ \$gaps\[\]='TASK_PRODUCT_UNVERIFIED'; continue; \}/);
+  assert.match(projection, /\$executions\[\$e\]\[\$p\]\['projectId'\] !== \$project/);
+  assert.match(projection, /\$actions=\[\];\s*(?:\/\/[^\n]*\n\s*)?if \(\(int\)\$r\['story'\] > 0 \|\| \(int\)\$r\['module'\] > 0\)/);
+  assert.match(access, /SELECT id,project,product,branch FROM ' \. TABLE_PROJECTPRODUCT/);
+  assert.match(projection, /if \(\$unmarkedProductGaps\) \$gaps\[\] = 'TASK_PROGRESS_PARTIAL';/);
 });
 
 test("高版本需求缺少匹配版本历史边界或时间无效时不能沿用旧评审动作", () => {

@@ -3,7 +3,7 @@ import { schemas, tools, unsupported, actions, type Action, type Input, type Kin
 import { BztError, SessionEnded } from "../core/errors.js";
 import { today } from "../core/clock.js";
 import type { Context, Output, Snapshot } from "../core/model.js";
-import { failure, version, type Invoke } from "../core/transport.js";
+import { failure, version, type Invoke, type Reply } from "../core/transport.js";
 import type { Store } from "../core/store.js";
 import { digest, type Authority } from "../core/trust.js";
 import { resultSchemas } from "../core/result.js";
@@ -68,16 +68,23 @@ export class Application {
     this.operations=new Operations(store,auth,()=>channel?.eventSource?.());
     this.operations.recover();
   }
-  invoke:Invoke=async (name,raw,token)=>{
-    let opId:string=randomUUID();
+  personalNotice?: (name:string, raw:unknown, token:string)=>Promise<unknown>;
+  invoke:Invoke=(name,raw,token)=>this.invokeRequest(name,raw,token);
+  private async invokeRequest(name:string,raw:unknown,token:string,refreshed=false,opId:string=randomUUID()):Promise<Reply> {
     let actor="anonymous";
     let recentSession:string|undefined;
+    let refreshableRead=false;
     let cursor:string|undefined,owner:string|undefined;
     const known=Object.hasOwn(schemas,name);
     const method=known ? name as Method : "unsupported";
     try {
       const binding=this.auth.bind(token), p=binding.principal;
       actor=p.account;owner=p.sessionId;
+      if(this.personalNotice && /^notice_(session|status|begin|complete|subscribe|stop)$/.test(name)){
+        const data=await this.personalNotice(name,raw,token);
+        this.store.audit(this.auth.time(),actor,name,opId,"ok");
+        return {status:200,body:{ok:true,data,opId,untrusted:true,gaps:[],completeness:"complete"}};
+      }
       const readOnly=this.auth.gateway.mode==="production" && !p.grants.some(g=>g.actions.length);
       const receiptAccess=p.receiptGrants?.some(g=>g.actions.length);
       if(readOnly && (name==="get_operation" && !receiptAccess || name==="preview_operation" || name==="confirm_operation"))
@@ -110,7 +117,9 @@ export class Application {
         const reuse=cursor?this.pages.get(cursor):undefined;
         const command=["preview_operation","confirm_operation","get_operation"].includes(method);
         if(command)this.sessions?.forget(p.sessionId);
-        const recent=!cursor && !command?this.sessions?.lookup(p.sessionId):undefined;
+        refreshableRead=!cursor && this.auth.gateway.mode==="production" &&
+          (Object.hasOwn(readKinds,method) || method==="my_work" || method==="get_detail" || method==="capabilities");
+        const recent=!refreshed && !cursor && !command?this.sessions?.lookup(p.sessionId):undefined;
         if(recent)recentSession=p.sessionId;
         const ctx:Context=recent?{snapshot:recent,principal:p,asOfDay:today(now)}:reuse && reuse.session===p.sessionId && reuse.day===today(now)
           ? {snapshot:reuse.snapshot,principal:p,asOfDay:reuse.day}:await this.auth.load(p);
@@ -153,7 +162,7 @@ export class Application {
           }
         }
         if(!command){
-          await this.auth.recheck(ctx,!!cursor || !!recent);
+          await this.auth.recheck(ctx,!!cursor || !!recent || refreshableRead);
           if(!recent)this.sessions?.remember(p.sessionId,ctx.snapshot);
         }
       }
@@ -174,11 +183,10 @@ export class Application {
       return {status:200,body:{ok:true,opId,untrusted:true,completeness:gaps.length?"partial":"complete",gaps,data:output.data}};
     } catch(e) {
       if(cursor && this.pages.get(cursor)?.session===owner)this.pages.delete(cursor);
-      if(recentSession){
-        this.sessions?.forget(recentSession);
-        // Discard a changed projection and read once from the source. Never replay a command or continuation.
-        if(e instanceof BztError && e.code==="RESULT_CHANGED")return this.invoke(name,raw,token);
-      }
+      if(recentSession)this.sessions?.forget(recentSession);
+      // A refresh reads a new projection once, even if a concurrent request fills the cache.
+      if(!refreshed && (recentSession || refreshableRead) && e instanceof BztError && e.code==="RESULT_CHANGED")
+        return this.invokeRequest(name,raw,token,true,opId);
       const error=e instanceof BztError?e:new BztError("INTERNAL_ERROR","服务暂时不可用，请按操作编号核实",500);
       try {
         if(owner && !(error instanceof SessionEnded) && (method==="get_operation" || method==="confirm_operation") &&
@@ -189,6 +197,6 @@ export class Application {
       catch {return failure(503,"STORE_UNAVAILABLE","无法保存审计，请按操作编号核实",opId);}
       return failure(error.status,error.code,error.message,opId);
     }
-  };
+  }
   close(){this.pages.clear();this.store.close();}
 }

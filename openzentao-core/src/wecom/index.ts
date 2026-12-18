@@ -3,6 +3,7 @@ import { schemas, type Change, type Input } from "../core/catalog.js";
 import { digestDetail, feedbackProof, parseEventState, type EventState } from "./facts.js";
 import { ContextView, validateEvent, type EventRow, type ObjectKind } from "./event-view.js";
 import { Discovery, initDiscovery, type Candidate, type Destination } from "./discovery.js";
+import { blockingNoticeGaps } from "./notice-gaps.js";
 import { dayAt, isQuiet as inQuiet, resolvePolicy } from "./schedule.js";
 import { BztError, denied } from "../core/errors.js";
 import type { Context, Output } from "../core/model.js";
@@ -12,19 +13,21 @@ import { changed, hash, type Authority } from "../core/trust.js";
 import { query } from "../domain/query.js";
 import { deadlineAction, type DeadlineProbe } from "../domain/util.js";
 import type { Channel } from "../services/application.js";
-import { demoSettings, eventKinds, settingsSchema } from "./settings.js";
+import { demoSettings, eventKinds, selfServiceSettingsSchema, settingsSchema } from "./settings.js";
 import type { EventKind, RecipientSettings, Settings } from "./settings.js";
 import { SimulatedTransport } from "./transport.js";
 import type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
 
-export { demoSettings, settingsSchema, eventKinds } from "./settings.js";
+export { demoSettings, settingsSchema, selfServiceSettingsSchema, eventKinds } from "./settings.js";
 export type { EventKind, RecipientSettings, Settings } from "./settings.js";
 export { isTeamNoticeConfig, teamNotice } from "./team.js";
 export type { TeamNoticeRuntime } from "./team.js";
+export { openSelfServiceWecom } from "./self-service.js";
+export type { SelfServiceProjection, SelfServiceWecomOptions } from "./self-service.js";
 export { SimulatedTransport } from "./transport.js";
 export type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
 
-export type WecomOptions = { team?: boolean };
+export type WecomOptions = { team?: boolean; selfService?: boolean; personalAuthority?: Authority };
 
 type MessageStatus = "pending" | "retry" | "accepted" | "failed" | "unknown" | "expired" | "canceled";
 
@@ -172,6 +175,8 @@ export class Wecom implements Channel {
   private readonly transport: Transport;
   private readonly instanceId = randomBytes(12).toString("base64url");
   private readonly team: boolean;
+  private readonly selfService: boolean;
+  private readonly personalAuthority: Authority;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -184,11 +189,18 @@ export class Wecom implements Channel {
   ) {
     this.transport = transport ?? new SimulatedTransport();
     this.team = options?.team === true;
+    this.selfService = options?.selfService === true;
+    this.personalAuthority = options?.personalAuthority ?? auth;
     this.migrate();
   }
 
-  private isScanEvent(event:EventKind){
-    return this.auth.gateway.mode==="production" || (event!=="task_rescheduled" && event!=="design_handoff");
+  private needsCollector(event:EventKind){
+    return !this.selfService && (this.auth.gateway.mode==="production" || (event!=="task_rescheduled" && event!=="design_handoff"));
+  }
+
+  private validEvent(view: ContextView, row: EventRow, state: EventState, settings: Settings, now: number, collector = false) {
+    const scope = this.selfService ? { ...settings, collector: row.account } : settings;
+    return validateEvent(view, row, state, scope, now, collector, this.team);
   }
 
   private migrate(): void {
@@ -265,7 +277,8 @@ export class Wecom implements Channel {
 
   private currentSettings(): Settings | null {
     try {
-      const settings=settingsSchema.parse(this.settings());
+      const schema = this.selfService ? selfServiceSettingsSchema : settingsSchema;
+      const settings = schema.parse(this.settings());
       if(settings.channel!=="disabled" && (settings.channel==="wecom")!==(this.transport.name==="wecom-app"))return null;
       return settings;
     } catch {
@@ -275,7 +288,8 @@ export class Wecom implements Channel {
 
   private instance(settings:Settings){
     const g=this.auth.gateway;
-    return hash(JSON.stringify([...(this.team?["team"]:[]),g.mode,"base" in g?g.base:null,settings.channel,settings.app?.corpId,settings.app?.agentId]));
+    return hash(JSON.stringify([...(this.selfService?["self-service"]:this.team?["team"]:[]),
+      g.mode,"base" in g?g.base:null,settings.channel,settings.app?.corpId,settings.app?.agentId]));
   }
   eventSource():string|undefined {
     const settings=this.currentSettings();
@@ -313,8 +327,12 @@ export class Wecom implements Channel {
   recoverInterrupted(): { unknown: number; released: number } {
     let unknown = 0;
     let released = 0;
-    const settings = this.currentSettings();
-    if (!settings || settings.channel === "disabled") return {unknown, released};
+    const current = this.currentSettings();
+    if (!current) return {unknown, released};
+    // A restart during an emergency stop must still settle claims from the pinned app.
+    const settings: Settings = this.selfService && current.channel === "disabled" && current.app
+      ? { ...current, channel: "wecom" } : current;
+    if (settings.channel === "disabled") return {unknown, released};
     this.store.transaction(() => {
       const rows = this.store.db.prepare(
         `SELECT * FROM wecom_messages WHERE claim_id IS NOT NULL AND claim_id <> ''
@@ -536,7 +554,7 @@ export class Wecom implements Channel {
     if (ctx.principal.purpose !== "personal") {
       throw new BztError("FORBIDDEN", "仅本人可查看消息", 403);
     }
-    await this.auth.recheck(ctx);
+    await this.personalAuthority.recheck(ctx);
     const account = ctx.principal.account;
     let recipientCtx: Context;
     let recipientSession: string;
@@ -574,8 +592,8 @@ export class Wecom implements Channel {
         recipientView ??= new ContextView(recipientCtx);
         if (!openerView.hasVisible(row.object_kind, row.object_id, row.product_id)) continue;
         if (!recipientView.hasVisible(row.object_kind, row.object_id, row.product_id)) continue;
-        if (!validateEvent(openerView, row, state, settings, now, false, this.team)) continue;
-        if (!validateEvent(recipientView, row, state, settings, now, false, this.team)) continue;
+        if (!this.validEvent(openerView, row, state, settings, now)) continue;
+        if (!this.validEvent(recipientView, row, state, settings, now)) continue;
       } catch (error) {
         const failure = classifyCheckError(error);
         if (failure.state === "stale" || failure.state === "revoked") continue;
@@ -620,7 +638,7 @@ export class Wecom implements Channel {
     if (!/^[A-Za-z0-9_-]{24,128}$/.test(ref)) {
       throw new BztError("INVALID_INPUT", "消息引用无效", 400);
     }
-    await this.auth.recheck(ctx);
+    await this.personalAuthority.recheck(ctx);
     const account = ctx.principal.account;
     const raw = this.store.db.prepare("SELECT * FROM wecom_messages WHERE ref = ?").get(ref);
     if (!raw) denied();
@@ -655,8 +673,8 @@ export class Wecom implements Channel {
       const openerView = new ContextView(ctx);
       if (!openerView.hasVisible(row.object_kind, row.object_id, row.product_id)) denied();
       if (!recipientView.hasVisible(row.object_kind, row.object_id, row.product_id)) denied();
-      if (!validateEvent(recipientView, row, state, settings, now, false, this.team)) denied();
-      if (!validateEvent(openerView, row, state, settings, now, false, this.team)) denied();
+      if (!this.validEvent(recipientView, row, state, settings, now)) denied();
+      if (!this.validEvent(openerView, row, state, settings, now)) denied();
     } catch (error) {
       const failure = classifyCheckError(error);
       if (failure.state === "revoked") changed();
@@ -684,7 +702,10 @@ export class Wecom implements Channel {
       const binding = this.auth.internal(cfg.account, "recipient");
       const ctx = await this.auth.load(binding.principal);
       await this.auth.recheck(ctx);
-      if(ctx.snapshot.gaps.length)return {cfg,sessionId:null,ctx:null,state:"transient",gap:"SNAPSHOT_PARTIAL"};
+      const gapsBlock = this.selfService
+        ? cfg.events.length === 0 || cfg.events.every(event => blockingNoticeGaps([event], ctx.snapshot.gaps).length > 0)
+        : ctx.snapshot.gaps.length > 0;
+      if (gapsBlock) return {cfg,sessionId:null,ctx:null,state:"transient",gap:"SNAPSHOT_PARTIAL"};
       return { cfg, sessionId: binding.principal.sessionId, ctx, state: "ready" };
     } catch (error) {
       if (isRevocation(error)) {
@@ -721,25 +742,26 @@ export class Wecom implements Channel {
     const now = this.auth.time();
     const runtimes = new Map<string, RecipientRuntime>();
     for (const cfg of settings.recipients) {
-      if(cfg.feedback?.minimalOnly)continue;
+      if(cfg.feedback?.minimalOnly || (this.selfService && !cfg.events.length))continue;
       const runtime = await this.loadRecipientRuntime(cfg);
       runtimes.set(cfg.account, runtime);
       if (runtime.state !== "ready") addGap(gaps, runtime.gap ?? "RECIPIENT_UNAVAILABLE");
     }
     let collectorState: CollectorState = { state: "transient", ctx: null };
-    try {
-      const binding = this.auth.internal(settings.collector, "collector");
-      const ctx = await this.auth.load(binding.principal);
-      await this.auth.recheck(ctx);
-      collectorState = { state: "ready", ctx };
-    } catch (error) {
-      if (isRevocation(error)) {
-        collectorState = { state: "revoked", ctx: null };
-        addGap(gaps, "COLLECTOR_UNAVAILABLE");
-      } else {
-        const failure = classifyCheckError(error);
-        collectorState = { state: "transient", ctx: null };
-        addGap(gaps, failure.gap || "COLLECTOR_UNAVAILABLE");
+    if (!this.selfService) {
+      try {
+        const binding = this.auth.internal(settings.collector, "collector");
+        const ctx = await this.auth.load(binding.principal);
+        await this.auth.recheck(ctx);
+        collectorState = { state: "ready", ctx };
+      } catch (error) {
+        if (isRevocation(error)) {
+          collectorState = { state: "revoked", ctx: null };
+          addGap(gaps, "COLLECTOR_UNAVAILABLE");
+        } else {
+          const failure = classifyCheckError(error);
+          addGap(gaps, failure.gap || "COLLECTOR_UNAVAILABLE");
+        }
       }
     }
     // No baseline, candidate or outbox acknowledgement may cross a settings change
@@ -754,14 +776,36 @@ export class Wecom implements Channel {
     const production=this.auth.gateway.mode==="production";
     const observe=production && settings.limits.quota.max===0;
     const target=runtimes.get(settings.collector)?.ctx;
-    if(production && !this.team && (!target || !collectorState.ctx || collectorState.ctx.snapshot.gaps.length ||
+    if(production && !this.team && !this.selfService && (!target || !collectorState.ctx || collectorState.ctx.snapshot.gaps.length ||
        target.snapshot.revision!==collectorState.ctx.snapshot.revision || target.snapshot.visibility!==collectorState.ctx.snapshot.visibility)){
       addGap(gaps,"SNAPSHOT_PARTIAL");
       result.ok=false;
       result.status=this.status();
       return result;
     }
-    if(collectorState.ctx && !collectorState.ctx.snapshot.gaps.length){
+    const scan = (ctx: Context, destinations: Map<string, Destination>, subscriber?: string) => {
+      const scope = subscriber ? { ...settings, collector: ctx.principal.account } : settings;
+      const scanner = new Discovery(this.store, this.instance(settings), scope, ctx, destinations, now, gaps,
+        candidate => {
+          if (observe) return false;
+          const inserted = this.insertMessage(settings, candidate);
+          if (inserted) result.generated++;
+          return inserted;
+        }, production && !this.team, this.team, subscriber);
+      for (const kind of ["tasks", "bugs"] as const) {
+        try { this.store.transaction(() => scanner[kind]()); }
+        catch { addGap(gaps, "SNAPSHOT_PARTIAL"); }
+      }
+    };
+    if (this.selfService) {
+      for (const runtime of runtimes.values()) {
+        const { ctx, cfg, sessionId } = runtime;
+        if (!ctx || !sessionId || runtime.state !== "ready") continue;
+        try { this.auth.assertCurrent(ctx.principal); }
+        catch { addGap(gaps, "RECIPIENT_UNAVAILABLE"); continue; }
+        scan(ctx, new Map([[cfg.account, { cfg, sessionId, view: this.runtimeView(runtime) }]]), sessionId);
+      }
+    } else if(collectorState.ctx && !collectorState.ctx.snapshot.gaps.length){
       const collector=collectorState.ctx;
       const destinations=new Map<string,Destination>();
       for(const cfg of settings.recipients){
@@ -773,13 +817,7 @@ export class Wecom implements Channel {
         if(r?.ctx && r.sessionId && r.state==="ready")
           destinations.set(cfg.account,{cfg,sessionId:r.sessionId,view:this.runtimeView(r)});
       }
-      const scanner=new Discovery(this.store,this.instance(settings),settings,collector,destinations,now,gaps,
-        candidate=>{if(observe)return false;const inserted=this.insertMessage(settings,candidate);if(inserted)result.generated++;return inserted;},
-        production && !this.team, this.team);
-      for(const scan of ["tasks","bugs"] as const){
-        try{this.store.transaction(()=>scanner[scan]());}
-        catch{addGap(gaps,"SNAPSHOT_PARTIAL");}
-      }
+      scan(collector, destinations);
     }else if(collectorState.ctx){
       addGap(gaps,"SNAPSHOT_PARTIAL");
       collectorState={state:"transient",ctx:null};
@@ -1081,7 +1119,7 @@ export class Wecom implements Channel {
            (cfg.feedback?.minimalOnly && (cfg.feedback.validUntil<=now || feedbackProof(cfg)!==row.recipient_session))){
           cancelRow(row.id);continue;
         }
-        if (this.isScanEvent(row.event_kind)) {
+        if (this.needsCollector(row.event_kind)) {
           if (collector.state === "revoked") {
             cancelRow(row.id);
             continue;
@@ -1137,8 +1175,8 @@ export class Wecom implements Channel {
         }
         let valid: boolean;
         try {
-          valid = validateEvent(this.runtimeView(runtime), row, state, settings, now, false, this.team) &&
-            (!this.isScanEvent(row.event_kind) || (!!collectorView && validateEvent(collectorView,row,state,settings,now,true,this.team)));
+          valid = this.validEvent(this.runtimeView(runtime), row, state, settings, now) &&
+            (!this.needsCollector(row.event_kind) || (!!collectorView && this.validEvent(collectorView, row, state, settings, now, true)));
         } catch (error) {
           const failure = classifyCheckError(error);
           if (failure.state === "stale" || failure.state === "revoked") {
@@ -1276,7 +1314,7 @@ export class Wecom implements Channel {
         continue;
       }
       let freshCollector: Context | null = null;
-      if (this.isScanEvent(row.event_kind)) {
+      if (this.needsCollector(row.event_kind)) {
         settings = this.currentSettings();
         if (!settings) {
           addGap(gaps, "CHANNEL_INVALID");
@@ -1310,19 +1348,29 @@ export class Wecom implements Channel {
           continue;
         }
       }
-      // Load the recipient snapshot again after every other await; the final checks below are synchronous.
-      try {
-        recipientCtx = await this.auth.load(recipientPrincipal);
-        if(recipientCtx.snapshot.gaps.length){addGap(gaps,"SNAPSHOT_PARTIAL");releaseClaim();continue;}
-      } catch (error) {
-        if (isRevocation(error)) {
-          addGap(gaps, "RECIPIENT_UNAVAILABLE");
-          if (cancelClaimed()) out.canceled++;
-        } else {
-          const failure = classifyCheckError(error);
-          addGap(gaps, failure.gap || "RECIPIENT_UNAVAILABLE");
-          releaseClaim();
+      // The self-service scan and delivery use the same employee projection. A separate
+      // collector read needs a new recipient snapshot before checking both views.
+      if (!this.selfService) {
+        try {
+          recipientCtx = await this.auth.load(recipientPrincipal);
+        } catch (error) {
+          if (isRevocation(error)) {
+            addGap(gaps, "RECIPIENT_UNAVAILABLE");
+            if (cancelClaimed()) out.canceled++;
+          } else {
+            const failure = classifyCheckError(error);
+            addGap(gaps, failure.gap || "RECIPIENT_UNAVAILABLE");
+            releaseClaim();
+          }
+          continue;
         }
+      }
+      const snapshotGaps = this.selfService
+        ? blockingNoticeGaps([row.event_kind], recipientCtx.snapshot.gaps)
+        : recipientCtx.snapshot.gaps;
+      if (snapshotGaps.length) {
+        addGap(gaps, "SNAPSHOT_PARTIAL");
+        releaseClaim();
         continue;
       }
       let sendNow = this.auth.time();
@@ -1373,7 +1421,7 @@ export class Wecom implements Channel {
         if (expireClaimed()) out.expired++;
         continue;
       }
-      if (this.isScanEvent(row.event_kind)) {
+      if (this.needsCollector(row.event_kind)) {
         if (!freshCollector || settings.collector !== freshCollector.principal.account) {
           if (cancelClaimed()) out.canceled++;
           continue;
@@ -1415,9 +1463,9 @@ export class Wecom implements Channel {
       }
       let valid = false;
       try {
-        valid = validateEvent(new ContextView(recipientCtx), row, state, settings, sendNow, false, this.team) &&
+        valid = this.validEvent(new ContextView(recipientCtx), row, state, settings, sendNow) &&
           (!freshCollector || (!freshCollector.snapshot.gaps.length &&
-            validateEvent(new ContextView(freshCollector),row,state,settings,sendNow,true,this.team)));
+            this.validEvent(new ContextView(freshCollector), row, state, settings, sendNow, true)));
       } catch (error) {
         const failure = classifyCheckError(error);
         if (failure.state === "stale" || failure.state === "revoked") {
@@ -1484,8 +1532,8 @@ export class Wecom implements Channel {
         }
         const owned=this.store.db.prepare("SELECT id FROM wecom_messages WHERE id=? AND claim_id=? AND claim_stage=? AND event_state=?")
           .get(row.id,claimId,posts?"sending":"prepared",row.event_state);
-        if(!owned || !validateEvent(new ContextView(recipientCtx),row,state,actual,now,false,this.team) ||
-          (freshCollector && !validateEvent(new ContextView(freshCollector),row,state,actual,now,true,this.team)))changed();
+        if(!owned || !this.validEvent(new ContextView(recipientCtx), row, state, actual, now) ||
+          (freshCollector && !this.validEvent(new ContextView(freshCollector), row, state, actual, now, true)))changed();
       };
       // Rebuild from the authorized snapshot. Do not render the stored queue body or collector titles.
       const feedback=settings.feedbackProducts?.find(p=>p.productId===row.product_id);

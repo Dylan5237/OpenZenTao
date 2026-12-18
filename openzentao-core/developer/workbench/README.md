@@ -14,7 +14,7 @@
   - 按产品分批加载本人提出且未关闭的需求（`query_stories`），第 2 批起原样回传第 1 批的 `pageStamp`；若发生 `RESULT_CHANGED` 或回传 `pageStamp` 变化，立即丢弃旧数据并提示重新从第 1 页查询，绝不拼接旧页或冒充无数据。
   - 展示 `leafTaskCount` / `doneLeafTaskCount` / `openLeafTaskCount` 有效叶子进度与缺口，`null`、`TASK_PROGRESS_UNAVAILABLE`、`TASK_PROGRESS_PARTIAL`、`TASK_CLOSE_REASON_UNKNOWN`、`TASK_STATUS_UNKNOWN`、`0/0` 无有效任务及旧接口缺字段均明确标示不可判完成；`stage` / `assignedTo` 为 `null` 时保留“待核实”与 `STAGE_UNKNOWN` / `ASSIGNED_TO_UNKNOWN` 缺口。
 - **十种个人通知事件与 `#ref=` 鉴权跳转**：支持 `list_notifications`（覆盖 `task_due`、`task_rescheduled`、`design_handoff`、`bug_release_check`、`bug_accepted`、`task_digest`、`task_today`、`task_overdue`、`task_assigned`、`manager_rescheduled`）和 `open_link({ ref })`；严禁解析正文，直接展示 `manager_rescheduled` 结构化字段（`previousDeadline`、`deadline`、`direction`、`reason`、`actionId`）；`task_digest` 展示为 `kind="digest"`（`objectId=null`、`productId=null`），通过 `open_link` 打开后渲染 `{ kind: "digest", day, overdue, today, soon }`，其他事件仍展示各自对象详情。
-- **当前正式运行边界**：真实写入关闭；普通员工入口企微通知默认停用，真实企微仅经单独批准的本人单人试点运行；本地工作台通知仅用于本地模拟联调，真实发布反馈（D1 / `bug_release_check`）保持停发，渠道受理不代表真人收到或验收；不加载外链，无写入或群发/广播入口。
+- **当前运行边界（以本人实际授权为准）**：是否开放写入、可确认动作、企微通知及可订阅事件，均以登录后 `capabilities`、`status`、`notice-status` 与服务端实际返回为准；本地工作台通知仅用于本地模拟联调，渠道受理不代表真人收到或验收；不加载外链，无写入或群发/广播入口，不接触密码、签名私钥、回调授权码或后台通知凭据。
 
 ## 启动方式
 
@@ -45,6 +45,7 @@ node developer/workbench/server.mjs --port 4173
    - 使用 `credentialEpoch` + 分通道 `AbortController` 避免切号串数据与慢请求回填；
    - 完整保留 `untrusted: true`、`completeness`、`gaps`、`opId`、`pageStamp` 锁定、`RESULT_CHANGED` 整轮丢弃、以及 `UNAUTHORIZED`/`AUTH_CHANGED`（清全部个人数据）与 `RECIPIENT_UNAUTHORIZED`/`RECIPIENT_UNAVAILABLE`/`CHANNEL_DISABLED`（仅清通知缓存）的隔离处理。
 3. **无后端依赖接入**：也可直接将自定义界面对接本地 `node --use-system-ca openzentao.mjs <工具名> -`（stdin JSON）或 stdio MCP，完全无需自行处理登录态与本地加密存储。
+4. **本人自助企微通知（仅同源前端或本地 CLI）**：自定义前端如提供企微绑定、独立后台通知授权或停发，须通过同源受信 BFF 调用 `POST /v1/notice_status|notice_begin|notice_complete|notice_subscribe|notice_stop`，接口契约与回调处理见 `NOTIFICATIONS.md` 与 `developer/skills/openzentao-developer/SKILL.md` 第 7 节；令牌仅存内存，密码提交前清空且不落盘，收到 `/?code=...&state=...` 后立即清除地址栏参数并只向同源服务提交，绝不把密码、私钥或回调授权码交给 MCP、AI 模型或页面日志。员工个人电脑上可直接引导使用 `openzentao.mjs notice-*` 交互命令完成同样流程。
 
 ## 本地合成验收步骤
 

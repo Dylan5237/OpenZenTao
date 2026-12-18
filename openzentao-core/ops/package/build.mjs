@@ -198,6 +198,7 @@ function collectCore(root) {
   add("docs/ROLLBACK.md");
   add("ops/zentao/package.py");
   add("ops/zentao/switch.sh");
+  add("ops/zentao/relay-writes.conf");
   add("ops/production/index.html");
   add("ops/production/access.js");
   add("docs/CAPABILITIES.md");

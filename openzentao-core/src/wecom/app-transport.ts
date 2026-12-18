@@ -139,6 +139,10 @@ export function fixedWorkbenchUrl(value: string): string {
   return parsed.href;
 }
 
+export function isValidRecipient(value: unknown): value is string {
+  return typeof value === "string" && recipientPattern.test(value) && !value.toLowerCase().includes("@all");
+}
+
 export function parseAllowlist(
   allowlist: readonly { account: string; recipient: string }[],
 ): ReadonlyMap<string, string> {
@@ -151,11 +155,7 @@ export function parseAllowlist(
     if (typeof account !== "string" || !accountPattern.test(account)) {
       throw new TypeError("白名单账号无效");
     }
-    if (
-      typeof recipient !== "string" ||
-      !recipientPattern.test(recipient) ||
-      recipient.toLowerCase().includes("@all")
-    ) {
+    if (!isValidRecipient(recipient)) {
       throw new TypeError("白名单收件人无效");
     }
     if (mapping.has(account)) throw new Error("白名单账号重复");

@@ -290,7 +290,9 @@ export function openapi(tools: Tool[], sessions=false): OpenApiDocument {
       summary:login?"本人登录，返回 account、token 和 expiresAt":"撤销当前个人会话",
       requestBody:{required:true,content:{"application/json":{schema:{
         type:"object",additionalProperties:false,required:login?["account","password"]:[],
-        properties:login?{account:{type:"string"},password:{type:"string",format:"password",writeOnly:true}}:{}
+        properties:login?{account:{type:"string"},password:{type:"string",format:"password",writeOnly:true},
+          registration:{oneOf:[{const:"revoke"},{type:"object",additionalProperties:false,
+            required:["publicKey","proof"],properties:{publicKey:{type:"string"},proof:{type:"string"}}}]}}:{}
       }}}},
       responses:{"200":{description:"个人会话结果",content:{"application/json":{schema:{$ref:"#/components/schemas/Envelope"}}}}}
     }};

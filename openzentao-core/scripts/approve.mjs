@@ -1,8 +1,23 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync,readFileSync } from 'node:fs';
+import { dirname,resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { digest,issueKey,signPreview } from '../dist/core/signature.js';
+import { decodeApproverPrivateKey,digest,isWindowsPrivatePath,issueKey,signPreview } from '../dist/core/signature.js';
 import { createHttpClient } from '../dist/adapters/client.js';
+
+const KEY_FILE_LIMIT=4096;
+function readApproverKey(file){
+  const target=resolve(file),folder=dirname(target);
+  const stat=lstatSync(target),dir=lstatSync(folder);
+  if(!stat.isFile() || stat.isSymbolicLink() || stat.size<=0 || stat.size>KEY_FILE_LIMIT ||
+     !dir.isDirectory() || dir.isSymbolicLink())throw Error('key');
+  const isWindows=process.platform==='win32';
+  if(isWindows && (!isWindowsPrivatePath(folder,true) || !isWindowsPrivatePath(target,false)))throw Error('key');
+  const parsed=JSON.parse(readFileSync(target,'utf8'));
+  if(!parsed || typeof parsed!=='object' || Array.isArray(parsed) ||
+     typeof parsed.account!=='string' || typeof parsed.privateKey!=='string')throw Error('key');
+  return {account:parsed.account,privateKey:decodeApproverPrivateKey(parsed,isWindows)};
+}
 
 const {values}=parseArgs({options:{key:{type:'string'},op:{type:'string'},keygen:{type:'boolean'},
   account:{type:'string'},out:{type:'string'}}});
@@ -14,7 +29,7 @@ async function approve(){
     return;
   }
   if(!process.stdin.isTTY || !process.stdout.isTTY || !values.key || !values.op)throw Error('tty');
-  const {account,privateKey}=JSON.parse(readFileSync(values.key,'utf8'));
+  const {account,privateKey}=readApproverKey(values.key);
   const client=createHttpClient({url:process.env.OZT_URL,token:process.env.OZT_TOKEN});
   const response=await client.invoke('get_operation',{opId:values.op});
   const p=response.body.data;

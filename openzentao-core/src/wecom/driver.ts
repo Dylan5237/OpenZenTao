@@ -3,13 +3,17 @@ import {
   buildAppPayload,
   fixedWorkbenchUrl,
   isValidRef,
+  isValidRecipient,
   parseAllowlist,
 } from "./app-transport.js";
 import type { AppPayload } from "./app-transport.js";
 import type { OutgoingMessage, Transport, TransportReceipt } from "./transport.js";
+import { BztError } from "../core/errors.js";
+import { changed } from "../core/trust.js";
 
 const WECOM_API_ORIGIN = "https://qyapi.weixin.qq.com";
 const GET_TOKEN_URL = WECOM_API_ORIGIN + "/cgi-bin/gettoken";
+const GET_MEMBER_URL = WECOM_API_ORIGIN + "/cgi-bin/auth/getuserinfo";
 const SEND_MESSAGE_URL = WECOM_API_ORIGIN + "/cgi-bin/message/send";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -417,6 +421,44 @@ class WecomAppDriver implements Transport {
     }
   }
 
+  async verifyMember(code: string, assertCurrent: () => void): Promise<string> {
+    const unavailable = () => new BztError("WECOM_VERIFY_UNAVAILABLE", "企微身份验证暂不可用", 503);
+    if (!validOpaque(code, 512) || Buffer.byteLength(code, "utf8") > 512) {
+      throw new BztError("INVALID_INPUT", "企微授权码无效", 400);
+    }
+    assertCurrent();
+    const secret = this.readSecret();
+    if (secret === null) throw unavailable();
+    const token = await this.obtainToken(secret);
+    assertCurrent();
+    if (this.readSecret() !== secret) changed();
+    if (!token.ok || this.now() >= token.expiresAt) throw unavailable();
+
+    // The authorization code is single-use. Never repeat this request after an ambiguous reply.
+    const params = new URLSearchParams({ access_token: token.token, code });
+    const response = await limitedRequest(
+      this.request, GET_MEMBER_URL + "?" + params,
+      { method: "GET", redirect: "error" }, REQUEST_TIMEOUT_MS, RESPONSE_LIMIT_BYTES,
+    );
+    assertCurrent();
+    if (this.readSecret() !== secret) changed();
+    if (response.kind !== "response" || !response.ok) throw unavailable();
+    const parsed = parseJson(response.text);
+    if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value)) {
+      throw unavailable();
+    }
+    const { errcode, userid, openid, external_userid } = parsed.value as Record<string, unknown>;
+    if (typeof errcode === "number" && INVALID_TOKEN_CODES.has(errcode)) {
+      this.invalidateToken(token.token, secret);
+      throw unavailable();
+    }
+    if (typeof errcode === "number" && TRANSIENT_API_CODES.has(errcode)) throw unavailable();
+    if (errcode !== 0 || !isValidRecipient(userid) || openid || external_userid) {
+      throw new BztError("WECOM_MEMBER_UNVERIFIED", "未核实为本企业企微成员，请重新扫码", 403);
+    }
+    return userid;
+  }
+
   private checkCurrent(message: OutgoingMessage): TransportReceipt | null {
     if (message.assertCurrent === undefined) return null;
     try {
@@ -627,7 +669,9 @@ class WecomAppDriver implements Transport {
   }
 }
 
-/** Real WeCom self-built app driver. Performs no I/O until send() is called. */
-export function createAppDriver(options: AppDriverOptions): Transport {
+/** Real WeCom self-built app driver. The app token stays in this process. */
+export function createAppDriver(options: AppDriverOptions): Transport & {
+  verifyMember(code: string, assertCurrent: () => void): Promise<string>;
+} {
   return new WecomAppDriver(options);
 }

@@ -25,7 +25,7 @@ const recipientSchema = z.strictObject({
   quiet: z.strictObject({ from: hhmm, to: hhmm }).optional(),
 });
 
-export const settingsSchema = z.strictObject({
+const baseSettingsSchema = z.strictObject({
   version: z.literal(1),
   channel: z.enum(["disabled", "simulated","wecom"]),
   app:z.strictObject({corpId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),agentId:z.int().positive().max(2147483647),
@@ -59,10 +59,12 @@ export const settingsSchema = z.strictObject({
       windowMs: z.int().min(1).max(365 * 86400000),
     }),
   }),
-}).superRefine((value, ctx) => {
+});
+
+function validateSettings(value: z.output<typeof baseSettingsSchema>, ctx: z.RefinementCtx, selfService = false) {
   if(value.limits.quota.max==="unlimited" && (value.channel!=="wecom" || value.limits.quota.lifetimeMax!==undefined))
     ctx.addIssue({code:"custom",message:"不限额只允许单独批准的正式演示"});
-  if(value.channel==="wecom" && (!value.app || !value.recipients.length))
+  if(value.channel==="wecom" && (!value.app || (!selfService && !value.recipients.length)))
     ctx.addIssue({code:"custom",message:"自建应用必须明确配置和限定收件人"});
   const accounts = new Set<string>();
   const products=new Set(value.feedbackProducts?.map(item=>item.productId));
@@ -97,7 +99,11 @@ export const settingsSchema = z.strictObject({
       ctx.addIssue({ code: "custom", path: ["recipients", index, "quiet"], message: "静默时段不能为空或全天" });
     }
   }
-});
+}
+
+export const settingsSchema = baseSettingsSchema.superRefine((value, ctx) => validateSettings(value, ctx));
+export const selfServiceSettingsSchema = baseSettingsSchema.extend({ collector: account.default("self-service") })
+  .superRefine((value, ctx) => validateSettings(value, ctx, true));
 export type Settings = z.infer<typeof settingsSchema>;
 export type RecipientSettings = Settings["recipients"][number];
 
