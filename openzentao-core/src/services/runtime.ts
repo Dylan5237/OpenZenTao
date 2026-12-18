@@ -1,3 +1,4 @@
+import { BztError } from "../core/errors.js";
 import { NoticeAccess } from "./notice-access.js";
 import { openSelfServiceWecom } from "../wecom/self-service.js";
 import { selfServiceSettingsSchema } from "../wecom/settings.js";
@@ -71,7 +72,7 @@ export function openService(dir:string) {
       if(!creds)throw Error("员工通知凭据目录缺失");
       const key=()=>Buffer.from(readAppSecret(dir,join(creds,"notice.key")),"hex");
       if(key().length!==32)throw Error("通知授权加密密钥无效");
-      const projection=new NoticeAccess(store,gateway,key);
+      const projection=new NoticeAccess(store,gateway,key,()=>sessions.access().users.map(u=>u.nativeToken));
       const check=()=>{const c=current();if(!c.personalNotice)changed();return c;};
       const {service,channel:personal}=openSelfServiceWecom({
         store,config:check,settings:()=>selfServiceSettingsSchema.parse(readJson(join(dir,"wecom.json"))),
@@ -118,6 +119,13 @@ export function openService(dir:string) {
             case "notice_complete":return service.completeBinding(user,ctx.snapshot,raw);
             default:return service.status(user,ctx.snapshot,raw);
           }
+        }catch(error){
+          // A native failure does not end a valid Core session or its local stop capability.
+          if(error instanceof BztError && ["UNAUTHORIZED","AUTH_CHANGED"].includes(error.code)){
+            auth.assertCurrent(p);
+            throw new BztError("UPSTREAM_UNAVAILABLE","禅道身份暂不可用，仍可停止通知",503);
+          }
+          throw error;
         }finally{
           if(subscription && pending.get(p.account)===subscription)pending.delete(p.account);
         }

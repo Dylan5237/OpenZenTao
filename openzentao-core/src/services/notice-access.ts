@@ -9,7 +9,7 @@ import type {SelfServiceProjection} from "../wecom/self-service.js";
 // Only a fresh, explicit notification login may issue this grant. Never copy the
 // employee's interactive token. No write or generic request method is exposed.
 export class NoticeAccess implements SelfServiceProjection {
-  constructor(private store:Store,private native:ZenTao,private key:()=>Buffer){
+  constructor(private store:Store,private native:ZenTao,private key:()=>Buffer,private interactive:()=>readonly string[]){
     store.db.exec("CREATE TABLE IF NOT EXISTS notice_access(account TEXT PRIMARY KEY, sealed BLOB NOT NULL)");
   }
   private principal(account:string,nativeToken:string,purpose:"collector"|"recipient"):Principal{
@@ -20,9 +20,16 @@ export class NoticeAccess implements SelfServiceProjection {
     if(!row || !(row.sealed instanceof Uint8Array))expired();
     const bytes=Buffer.from(row.sealed);
     const d=createDecipheriv("aes-256-gcm",this.key(),bytes.subarray(0,12));
-    d.setAAD(Buffer.from(JSON.stringify([this.native.base,account])));
+    d.setAAD(Buffer.from(JSON.stringify(["notice-access-v2",this.native.base,account])));
     d.setAuthTag(bytes.subarray(12,28));
-    return this.principal(account,Buffer.concat([d.update(bytes.subarray(28)),d.final()]).toString(),purpose);
+    let token:string;
+    try{token=Buffer.concat([d.update(bytes.subarray(28)),d.final()]).toString();}
+    catch{expired();}
+    if(this.interactive().includes(token)){
+      this.stop(account);
+      expired();
+    }
+    return this.principal(account,token,purpose);
   }
   read(account:string,purpose:"collector"|"recipient"){return this.native.read(this.open(account,purpose));}
   check(account:string,purpose:"collector"|"recipient"){return this.native.check(this.open(account,purpose));}
@@ -36,9 +43,12 @@ export class NoticeAccess implements SelfServiceProjection {
     const identity=await this.native.check(this.principal(account,token,"recipient"));
     if(interactive().includes(token) || identity.account!==account)expired();
     const iv=randomBytes(12),c=createCipheriv("aes-256-gcm",this.key(),iv);
-    c.setAAD(Buffer.from(JSON.stringify([this.native.base,account])));
+    c.setAAD(Buffer.from(JSON.stringify(["notice-access-v2",this.native.base,account])));
     const bytes=Buffer.concat([c.update(token),c.final()]);
     const sealed=Buffer.concat([iv,c.getAuthTag(),bytes]);
-    return {scope,save:()=>this.store.db.prepare("INSERT OR REPLACE INTO notice_access VALUES(?,?)").run(account,sealed)};
+    return {scope,save:()=>{
+      if(interactive().includes(token) || this.interactive().includes(token))expired();
+      this.store.db.prepare("INSERT OR REPLACE INTO notice_access VALUES(?,?)").run(account,sealed);
+    }};
   }
 }

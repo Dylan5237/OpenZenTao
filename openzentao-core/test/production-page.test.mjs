@@ -979,7 +979,7 @@ test("旧会话在途的停发请求在每次 await 后都被丢弃", async () =
   }
 });
 
-test("通知状态读取故障时有效本人会话仍可调用停发", async () => {
+for (const statusCode of [401,503]) test("通知状态读取故障时有效本人会话仍可调用停发 "+statusCode, async () => {
   const token = "C".repeat(40);
   let statusAvailable = false;
   const stopCalls = [];
@@ -1002,7 +1002,7 @@ test("通知状态读取故障时有效本人会话仍可调用停发", async ()
         return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "6".repeat(64) });
       }
       if (call.path === "/v1/notice_status") {
-        if (!statusAvailable) return apiError("UPSTREAM_UNAVAILABLE", 503);
+        if (!statusAvailable) return apiError(statusCode===401?"UNAUTHORIZED":"UPSTREAM_UNAVAILABLE", statusCode);
         return ok({
           bound: true, subscribed: false, channelEnabled: true,
           productIds: [], events: [],

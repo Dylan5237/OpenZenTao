@@ -893,6 +893,22 @@ function renderNotice() {
   renderCallbackPanel();
 }
 
+async function fetchNoticeStatus(expectedEpoch) {
+  try {
+    return await post("/v1/notice_status", {});
+  } catch (err) {
+    if (epoch !== expectedEpoch) return;
+    if (err?.code === "UNAUTHORIZED") {
+      const verified = await post("/v1/whoami", {}).catch(() => null);
+      if (epoch !== expectedEpoch) return;
+      if (verified?.data?.account === account && account) {
+        err = { code: "UPSTREAM_UNAVAILABLE", opId: err.opId };
+      }
+    }
+    throw err;
+  }
+}
+
 async function loadNoticeStatus(expectedEpoch) {
   if (!token) return;
   if (noticeFeature === "idle") {
@@ -900,7 +916,7 @@ async function loadNoticeStatus(expectedEpoch) {
     renderNotice();
   }
   try {
-    const result = await post("/v1/notice_status", {});
+    const result = await fetchNoticeStatus(expectedEpoch);
     if (epoch !== expectedEpoch) return;
     if (!isNoticeStatus(result?.data)) {
       throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
@@ -1165,7 +1181,7 @@ el("noticeStop").onclick = async () => {
     }
     noticeBeginInfo = null;
     try {
-      const refreshed = await post("/v1/notice_status", {});
+      const refreshed = await fetchNoticeStatus(expectedEpoch);
       if (epoch !== expectedEpoch) return;
       if (isNoticeStatus(refreshed?.data)) {
         noticeStatus = refreshed.data;
