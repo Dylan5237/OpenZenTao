@@ -337,7 +337,7 @@ function showLogin(clearAccountInput = false) {
   el("noticeAuthLink").removeAttribute("href");
   el("noticeProducts").replaceChildren();
   el("noticeEvents").replaceChildren();
-  el("noticePassword").value = "";
+
   el("noticeCallbackInput").value = "";
   el("callbackCopyPanel").hidden = true;
   el("callbackFallbackWrap").hidden = true;
@@ -753,6 +753,30 @@ function renderCheckGroup(container, entries) {
     container.append(empty);
     return;
   }
+  if (container === el("noticeProducts")) {
+    const primary = entries.filter(e => [42,43,44].includes(Number(e.value)));
+    const other = entries.filter(e => !primary.includes(e));
+    if (primary.length && other.length) {
+      const more = document.createElement("details");
+      more.className = "extra-products";
+      more.open = other.some(e => e.checked);
+      const label = document.createElement("summary");
+      label.className = "more-products";
+      label.textContent = "其他产品（" + other.length + "）";
+      const grid = document.createElement("div");
+      grid.className = "check-grid";
+      renderCheckGroup(grid, other);
+      more.append(label, grid);
+      entries = primary;
+      appendChecks(container, entries);
+      container.append(more);
+      return;
+    }
+  }
+  appendChecks(container, entries);
+}
+
+function appendChecks(container, entries) {
   for (const entry of entries) {
     const label = document.createElement("label");
     const input = document.createElement("input");
@@ -765,6 +789,20 @@ function renderCheckGroup(container, entries) {
     container.append(label);
   }
 }
+
+function updateAllEvents() {
+  const inputs = Array.from(el("noticeEvents").querySelectorAll("input"));
+  const all = inputs.length && inputs.every(i => i.checked);
+  el("allEvents").textContent = all ? "取消全选" : "全选";
+  el("allEvents").disabled = noticeBusy || !inputs.length;
+  return !all;
+}
+el("noticeEvents").onchange = updateAllEvents;
+el("allEvents").onclick = () => {
+  const checked = updateAllEvents();
+  for (const input of el("noticeEvents").querySelectorAll("input")) input.checked = checked;
+  updateAllEvents();
+};
 
 function renderNoticeMessage() {
   const messageEl = el("noticeMessage");
@@ -834,7 +872,7 @@ function renderNotice() {
       stateEl.textContent = "尚未完成本人企微身份验证。请先点击「开始企微身份验证」，在企微中打开链接并提交回调地址。";
     } else if (!subscribed) {
       stateEl.className = "alert warn";
-      stateEl.textContent = "企微身份已验证，尚未授权通知。请选择产品与事件并重新输入本人禅道密码后保存。";
+      stateEl.textContent = "企微身份已验证，尚未授权通知。请选择产品与事件后确认开通。";
     } else {
       const productText = currentProducts.length
         ? currentProducts.map((id) => {
@@ -923,6 +961,7 @@ function renderNotice() {
         checked: currentEvents.includes(event),
       })),
     );
+    updateAllEvents();
   } else {
     el("noticeProducts").replaceChildren();
     el("noticeEvents").replaceChildren();
@@ -1136,9 +1175,7 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
   event.preventDefault();
   if (!token || noticeBusy) return;
   const expectedEpoch = epoch;
-  const passwordInput = el("noticePassword");
-  const password = passwordInput.value;
-  passwordInput.value = "";
+
   if (noticeFeature !== "ready" || noticeStatus?.bound !== true || noticeStatus?.channelEnabled === false) {
     noticeMessage = "请先完成本人企微身份验证并确认通知渠道已启用。";
     noticeMessageKind = "warn";
@@ -1165,18 +1202,12 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
     renderNoticeMessage();
     return;
   }
-  if (!password || password.length > 1024) {
-    noticeMessage = "请输入本人禅道密码以重新验证身份。";
-    noticeMessageKind = "warn";
-    renderNoticeMessage();
-    return;
-  }
   noticeBusy = true;
   noticeMessage = "正在提交显式通知授权…";
   noticeMessageKind = "info";
   renderNotice();
   try {
-    const result = await post("/v1/notice_subscribe", { productIds, events, password });
+    const result = await post("/v1/notice_subscribe", { productIds, events });
     if (epoch !== expectedEpoch) return;
     if (!isNoticeStatus(result?.data)) {
       throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
@@ -1193,11 +1224,11 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
       await handleAuthRevoked(err);
       return;
     }
-    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessage = err?.code === "INVALID_INPUT" ? "请重新登录，在 15 分钟内确认开通。" : formatErrorHint(err?.code, err?.opId);
     noticeMessageKind = "error";
   } finally {
     if (epoch === expectedEpoch) {
-      passwordInput.value = "";
+
       noticeBusy = false;
       renderNotice();
       renderAuthBar();
@@ -1273,13 +1304,14 @@ el("noticeStop").onclick = async () => {
 el("login").onsubmit = async (event) => {
   event.preventDefault();
   el("enter").disabled = true;
-  el("status").textContent = "正在核对本人禅道身份与授权范围…";
+  el("enter").textContent = "正在登录并核对权限…";
+  el("status").textContent = "";
   const enteredAccount = el("account").value.trim();
   const enteredPassword = el("password").value;
   el("password").value = "";
 
   try {
-    const result = await post("/session/login", { account: enteredAccount, password: enteredPassword }, { auth: undefined });
+    const result = await post("/session/login", { account: enteredAccount, password: enteredPassword, noticeSetup: true }, { auth: undefined });
     const data = result.data;
     if (!data || typeof data.token !== "string" || data.account !== enteredAccount) {
       throw Object.assign(new Error("AUTH_CHANGED"), { code: "AUTH_CHANGED", opId: result.opId });
@@ -1315,6 +1347,7 @@ el("login").onsubmit = async (event) => {
     el("status").textContent = formatErrorHint(err.code, err.opId);
   } finally {
     el("enter").disabled = false;
+    el("enter").textContent = "登录并继续 →";
   }
 };
 
@@ -1480,7 +1513,7 @@ el("manage").onclick = () => {
 };
 el("cancelEdit").onclick = () => {
   editing = false;
-  el("noticePassword").value = "";
+
   renderNotice();
 };
 

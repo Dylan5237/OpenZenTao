@@ -274,7 +274,7 @@ test("正式网页复用现有入口并移除全局只读和单人试点误导",
   assert.equal(meta, true);
   for (const marker of [
     'id="noticeSection"', 'id="noticeBegin"', 'id="noticeStop"', 'id="noticeCompleteForm"',
-    'id="noticeSubscribeForm"', 'id="noticePassword"', 'id="callbackCopyPanel"', 'id="copyCallbackUrl"',
+    'id="noticeSubscribeForm"', 'id="allEvents"', 'id="callbackCopyPanel"', 'id="copyCallbackUrl"',
   ]) {
     assert.ok(HTML.includes(marker), marker);
   }
@@ -341,7 +341,7 @@ test("登录后按实际权限显示，并可完成企微验证、显式订阅�
     channelEnabled: true,
     productIds: [],
     events: [],
-    availableProductIds: [1, 2],
+    availableProductIds: [1, 2, 42],
     availableEvents: ["task_digest", "task_due", "task_assigned", "task_rescheduled"],
   };
   const subscribeGate = {};
@@ -371,7 +371,6 @@ test("登录后按实际权限显示，并可完成企微验证、显式订阅�
         return ok(status);
       }
       if (call.path === "/v1/notice_subscribe") {
-        subscriptionAtFetch.value = harness.elements.get("noticePassword").value;
         subscriptionAtFetch.body = call.body;
         await new Promise((resolve) => { subscribeGate.resolve = resolve; });
         status = {
@@ -439,22 +438,24 @@ test("登录后按实际权限显示，并可完成企微验证、显式订阅�
 
     const productInputs = harness.elements.get("noticeProducts").querySelectorAll("input");
     const eventInputs = harness.elements.get("noticeEvents").querySelectorAll("input");
-    productInputs[0].checked = true;
+    assert.equal(productInputs[0].value, "42");
+    assert.equal(harness.elements.get("noticeProducts").querySelectorAll("details")[0].open, false);
+    productInputs[2].checked = true;
     productInputs[1].checked = true;
-    eventInputs[0].checked = true;
-    eventInputs[1].checked = true;
-    harness.elements.get("noticePassword").value = "notice-password";
+    const all = harness.elements.get("allEvents");
+    all.onclick();
+    assert.ok(eventInputs.every(i => i.checked));
+    all.onclick();
+    assert.ok(eventInputs.every(i => !i.checked));
+    all.onclick();
     const subscribePromise = harness.elements.get("noticeSubscribeForm").onsubmit({ preventDefault() {} });
-    assert.equal(harness.elements.get("noticePassword").value, "");
     const subscribeCall = harness.calls.find((call) => call.path === "/v1/notice_subscribe");
     assert.ok(subscribeCall);
     assert.equal(subscribeCall.path.startsWith("/"), true);
     assert.deepEqual(subscribeCall.body, {
       productIds: [1, 2],
-      events: ["task_digest", "task_due"],
-      password: "notice-password",
+      events: ["task_digest", "task_due", "task_assigned", "task_rescheduled"],
     });
-    assert.equal(subscriptionAtFetch.value, "");
     assert.equal(subscribeCall.options.headers.Authorization, "Bearer " + token);
     subscribeGate.resolve();
     await subscribePromise;
@@ -489,7 +490,6 @@ test("登录后按实际权限显示，并可完成企微验证、显式订阅�
     panel("cancelEdit").onclick();
     assert.equal(panel("finish").hidden, false);
     panel("manage").onclick();
-    assert.equal(harness.elements.get("noticePassword").value, "");
     assert.match(harness.elements.get("noticeState").textContent, /独立后台通知已授权/);
     assert.match(harness.elements.get("noticeState").textContent, /#1 产品一/);
     assert.equal(harness.elements.get("noticeMessage").textContent.includes("notice-password"), false);
@@ -766,7 +766,6 @@ test("旧会话在途的验证链接与订阅响应在会话切换后被丢弃",
     productInputs[0].checked = true;
     const eventInputs = harness.elements.get("noticeEvents").querySelectorAll("input");
     eventInputs[0].checked = true;
-    harness.elements.get("noticePassword").value = "alice-notice-pw";
     const pendingSubscribe = harness.elements.get("noticeSubscribeForm").onsubmit({ preventDefault() {} });
     assert.ok(harness.calls.some((call) => call.path === "/v1/notice_subscribe"));
 
@@ -774,14 +773,12 @@ test("旧会话在途的验证链接与订阅响应在会话切换后被丢弃",
     harness.elements.get("account").value = "bob";
     harness.elements.get("password").value = "bob-pw";
     await harness.elements.get("login").onsubmit({ preventDefault() {} });
-    harness.elements.get("noticePassword").value = "bob-typed";
     const pendingBobBegin = harness.elements.get("noticeBegin").onclick();
     assert.equal(beginCalls, 2);
     assert.equal(harness.elements.get("noticeBegin").disabled, true);
 
     subscribeGate.resolve();
     await pendingSubscribe;
-    assert.equal(harness.elements.get("noticePassword").value, "bob-typed");
     assert.equal(harness.elements.get("noticeBegin").disabled, true);
     assert.match(harness.elements.get("noticeMessage").textContent, /正在生成企微身份验证链接/);
     assert.match(harness.elements.get("noticeState").textContent, /尚未完成本人企微身份验证/);

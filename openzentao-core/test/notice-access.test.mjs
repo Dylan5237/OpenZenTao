@@ -69,7 +69,7 @@ test("employee production routes bind, opt in, survive logout and restart, then 
    service.gateway.login=async()=>randomBytes(18).toString("hex");
    service.gateway.read=async()=>({...identity,nativeProducts:[1],gaps:["STORY_TYPE_RESTRICTED"],unavailable:[],rows:[]});
    service.gateway.check=async()=>identity;
-   return (await service.sessions.invoke("login",{account:"alice",password:"fixture"},"")).body.data.token;
+   return (await service.sessions.invoke("login",{account:"alice",password:"fixture",noticeSetup:true},"")).body.data.token;
  }
  let token=await start();
  const call=async (name,input={})=>{
@@ -80,11 +80,12 @@ test("employee production routes bind, opt in, survive logout and restart, then 
  const {authorizationUrl}=await call("begin");
  const state=new URL(authorizationUrl).searchParams.get("state");
  assert.equal((await call("complete",{state,code:"fixturecode"})).bound,true);
- assert.equal((await call("subscribe",{events:["task_due"],productIds:[1],password:"fixture"})).subscribed,true);
+ assert.equal((await call("subscribe",{events:["task_due"],productIds:[1]})).subscribed,true);
  await service.sessions.invoke("logout",{},token);
  service.app.close();service=undefined;
  token=await start();
  assert.equal((await call("status")).subscribed,true);
+ assert.equal((await call("subscribe",{events:["task_due"],productIds:[1],password:"fixture"})).subscribed,true);
  const before=service.gateway.read;
  service.gateway.read=async()=>{const {expired}=await import("../dist/core/errors.js");expired()};
  const unavailable=await service.app.invoke("notice_status",{},token);
