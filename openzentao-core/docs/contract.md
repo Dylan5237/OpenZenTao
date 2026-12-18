@@ -25,3 +25,12 @@
 正式服务 OpenAPI 列出 POST /session/login（account、password）和 POST /session/logout（Bearer、空对象），均不作为 MCP 工具。员工 CLI 和 MCP 提供查询、preview_operation 与 get_operation，confirm_operation 由本人独立终端提交。以 capabilities 和实际对象授权为准。query_executions 支持可选 projectId，隐藏项目不匹配。策略变更只使受影响的会话失效。重新登录后须重新查询及预览，禁止沿用旧 pageStamp 或签名。
 
 本人改期通知在当前登录人与接收授权都能核实同一动作时返回 actionId、previousDeadline、direction 和 reason。没有原截止日时不推断方向，旧回执缺证时不补造字段。
+
+### 正式员工自助授权
+
+所有请求只发往已核实的正式 HTTPS 地址。密码、公钥登记证明、企微回调仅由本人交互终端或同源页面处理，不作为 MCP 工具参数。私钥留在本机。普通登录不改变授权。
+
+- 在登录请求中附加 `registration: {publicKey, proof}`，使用 Ed25519 对 UTF-8 编码的 `JSON.stringify(["openzentao/enroll/1",account,publicKey])` 签名，公钥为 SPKI PEM，证明为无填充 base64url。不同密钥不能覆盖已登记密钥。附加 `registration: "revoke"` 重新验证本人后撤销公钥和现有会话，返回 `{account,revoked:true}`。停订与签名撤销独立。
+- 以下为员工交互专用 POST 请求，沿用 Bearer 本人会话及统一响应。调用 `/v1/notice_status`、`/v1/notice_begin` 和 `/v1/notice_stop` 时传空对象。先查可用事件和产品，再由本人打开 begin 返回的 authorizationUrl，回调中的 code 和 state 仅提交给原登录会话的 `/v1/notice_complete`，不得交给其他人。
+- 本人明确同意后台读取后，向 `/v1/notice_subscribe` 提交 `{productIds,events,password}`。服务端另行登录并加密保存独立通知会话，不保存密码。退出日常会话不停止通知。原生会话失效后需要本人重新订阅。停订删除通知会话，保留企微绑定。
+- 查询返回 partial 时必须展示实际缺口，不能将空列表当作无工作。RESULT_CHANGED 时丢弃整轮分页结果后重查，不能自动重放写入。

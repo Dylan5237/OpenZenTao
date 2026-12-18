@@ -696,40 +696,32 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
     }
     case "my_work": {
       const q = schemas.my_work.parse(input);
+      const kinds = q.kind === undefined ? ["story", "task", "bug"] as const : [q.kind];
       if (q.productId !== undefined) {
-        const kinds: readonly Kind[] = q.kind === undefined ? ["story", "task", "bug"] : [q.kind];
         requireProductScope(ctx, kinds, q.productId);
       }
-      let partial = false;
-      let accessible = 0;
-      let storyRows: Entity<"story">[] = [];
-      let taskRows: Entity<"task">[] = [];
-      let bugRows: Entity<"bug">[] = [];
-      if (q.kind === "story" || q.kind === undefined) {
-        const rows = q.kind === "story" ? select(ctx, "story") : visibleRowsOrNull(ctx, "story");
-        if (rows === null) partial = true;
-        else {
-          accessible += 1;
-          storyRows = rows;
-        }
-      }
-      if (q.kind === "task" || q.kind === undefined) {
-        const rows = q.kind === "task" ? select(ctx, "task") : visibleRowsOrNull(ctx, "task");
-        if (rows === null) partial = true;
-        else {
-          accessible += 1;
-          taskRows = rows;
-        }
-      }
-      if (q.kind === "bug" || q.kind === undefined) {
-        const rows = q.kind === "bug" ? select(ctx, "bug") : visibleRowsOrNull(ctx, "bug");
-        if (rows === null) partial = true;
-        else {
-          accessible += 1;
-          bugRows = rows;
-        }
-      }
-      if (accessible === 0) denied();
+      const vi = new Visibility(ctx);
+      const nativeProducts = new Set(ctx.snapshot.nativeProducts);
+      const grants = ctx.principal.grants.filter(g => nativeProducts.has(g.productId) &&
+        (q.productId === undefined || q.productId === g.productId));
+      const products = new Set(grants.map(g => g.productId));
+      const gaps: string[] = [];
+      let accessible = false;
+      const workRows = <K extends "story" | "task" | "bug">(kind: K): Entity<K>[] => {
+        if (q.kind !== undefined && q.kind !== kind) return [];
+        const rows = q.kind === kind ? select(ctx, kind) : vi.rows(kind);
+        const readableProducts = new Set(rows === null ? [] : grants.filter(g => g.reads.includes(kind) &&
+          (g.executionIds === undefined || (kind !== "bug" && g.executionIds.length > 0))).map(g => g.productId));
+        accessible ||= readableProducts.size > 0;
+        if (readableProducts.size < products.size) addUnique(gaps, "MY_WORK_SOURCE_PARTIAL");
+        if (kind === "task" && ctx.snapshot.rows.some(row => readableProducts.has(row.productId) &&
+          row.gaps.includes("TASK_PROGRESS_PARTIAL"))) addUnique(gaps, "TASK_PROGRESS_PARTIAL");
+        return rows ?? [];
+      };
+      const storyRows = workRows("story");
+      const taskRows = workRows("task");
+      const bugRows = workRows("bug");
+      if (!accessible) denied();
       if(q.ids)ensureIdsVisible([...storyRows,...taskRows,...bugRows],q);
       const idSet = toIdSet(q.ids);
       const account = ctx.principal.account;
@@ -753,7 +745,6 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
       for (const r of bugRows) if (common(r) && assignedToMe(r)) entries.push({ kind: "bug", row: r });
       const order: Record<"story" | "task" | "bug", number> = { story: 0, task: 1, bug: 2 };
       entries.sort((a, b) => order[a.kind] - order[b.kind] || a.row.id - b.row.id);
-      const vi = new Visibility(ctx);
       const progress = new ProgressIndex(ctx, vi.rows("task"));
       const releases = releaseIndex(vi);
       return paginateRows(
@@ -765,7 +756,7 @@ export function query(ctx: Context, name: Method, input: unknown): Output {
           if (entry.kind === "task") return formatTask(entry.row, vi);
           return formatBug(entry.row, vi, releases);
         },
-        partial ? ["MY_WORK_SOURCE_PARTIAL"] : [],
+        gaps,
       );
     }
     case "get_detail": {

@@ -1,0 +1,82 @@
+﻿import test from "node:test";
+import assert from "node:assert/strict";
+import {randomBytes} from "node:crypto";
+import {Store} from "../dist/core/store.js";
+import {NoticeAccess} from "../dist/services/notice-access.js";
+
+test("notification consent has its own sealed grant, fails closed across accounts and survives restart",async t=>{
+ const store=new Store(":memory:");t.after(()=>store.close());
+ const key=randomBytes(32);
+ const native={base:"https://test.invalid",login:async()=>"test-notice-session",
+   check:async p=>({account:p.account}),read:async p=>({account:p.account,purpose:p.purpose})};
+ const open=()=>new NoticeAccess(store,native,()=>key);
+ const access=open();
+ const pending=await access.prepare("alice",{password:"fixture",events:["task_due"],productIds:[1]});
+ assert.throws(()=>access.read("alice","recipient"));
+ assert.equal("password" in pending.scope,false);
+ pending.save();
+ const row=store.db.prepare("SELECT sealed FROM notice_access").get();
+ assert(!Buffer.from(row.sealed).includes("test-notice-session"));
+ assert.deepEqual(await open().read("alice","recipient"),{account:"alice",purpose:"recipient"});
+ store.db.prepare("INSERT INTO notice_access VALUES('bob',?)").run(row.sealed);
+ assert.throws(()=>access.read("bob","recipient"));
+ access.stop("alice");
+ assert.throws(()=>open().read("alice","recipient"));
+});
+import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {openService} from "../dist/services/runtime.js";
+import {demoSettings} from "../dist/wecom/settings.js";
+
+test("employee production routes bind, opt in, survive logout and restart, then stop",async t=>{
+ const dir=mkdtempSync(join(tmpdir(),"ozt-self-"));
+ const creds=mkdtempSync(join(tmpdir(),"ozt-creds-"));
+ const env={CREDENTIALS_DIRECTORY:creds,OZT_NATIVE_WEB_ORIGIN:"https://web.example.org"};
+ for(const [k,v] of Object.entries(env)){
+   const prev=process.env[k];process.env[k]=v;
+   t.after(()=>{if(prev===undefined)delete process.env[k];else process.env[k]=prev});
+ }
+ const previous=global.fetch;
+ let service;
+ t.after(()=>{global.fetch=previous;service?.app.close();for(const path of [dir,creds])rmSync(path,{recursive:true,force:true})});
+ const write=(path,v)=>writeFileSync(path,typeof v==="string"?v:JSON.stringify(v),{mode:0o600});
+ write(join(creds,"notice.key"),randomBytes(32).toString("hex"));
+ write(join(creds,"wecom.env"),"BZT_WECOM_APP_SECRET=mockedappsecret");
+ write(join(dir,"server.json"),{mode:"production",port:7819,nativeUrl:"https://native.example.org",users:[],
+   access:{origin:"https://core.example.org",ttlSeconds:600,accounts:"native-employees",revoked:[],reads:["task","product"],readOnly:true},
+   channel:"wecom",personalNotice:true});
+ write(join(dir,"wecom.json"),{version:1,channel:"wecom",app:{corpId:"testcorp",agentId:100001,workbenchUrl:"https://core.example.org/"},
+   recipients:[],limits:demoSettings().limits});
+ global.fetch=async url=>{
+   const path=new URL(url).pathname;
+   if(path==="/cgi-bin/gettoken")return Response.json({errcode:0,access_token:"mocked-access-token",expires_in:7200});
+   if(path==="/cgi-bin/auth/getuserinfo")return Response.json({errcode:0,userid:"employee"});
+   throw Error("unexpected route");
+ };
+ const identity={account:"alice",revision:"1",visibility:"1"};
+ async function start(){
+   service=openService(dir);
+   service.gateway.login=async()=>randomBytes(18).toString("hex");
+   service.gateway.read=async()=>({...identity,nativeProducts:[1],gaps:[],unavailable:[],rows:[]});
+   service.gateway.check=async()=>identity;
+   return (await service.sessions.invoke("login",{account:"alice",password:"fixture"},"")).body.data.token;
+ }
+ let token=await start();
+ const call=async (name,input={})=>{
+   const reply=await service.app.invoke("notice_"+name,input,token);
+   assert.equal(reply.status,200,JSON.stringify(reply.body.error));return reply.body.data;
+ };
+ assert.equal((await call("status")).bound,false);
+ const {authorizationUrl}=await call("begin");
+ const state=new URL(authorizationUrl).searchParams.get("state");
+ assert.equal((await call("complete",{state,code:"fixturecode"})).bound,true);
+ assert.equal((await call("subscribe",{events:["task_due"],productIds:[1],password:"fixture"})).subscribed,true);
+ await service.sessions.invoke("logout",{},token);
+ service.app.close();service=undefined;
+ token=await start();
+ assert.equal((await call("status")).subscribed,true);
+ assert.equal((await call("stop")).stopped,true);
+ assert.equal((await call("status")).subscribed,false);
+ assert.equal(service.store.db.prepare("SELECT count(*) n FROM notice_access").get().n,0);
+});

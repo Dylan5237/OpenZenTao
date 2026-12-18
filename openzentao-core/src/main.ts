@@ -57,7 +57,7 @@ async function start() {
       if(conf.selfNotice)console.log(JSON.stringify({pilot:conf.selfNotice,...result}));
       else if(!result.ok)console.error(JSON.stringify({channel:result.status,gaps:result.gaps}));
     },()=>console.error("企微扫描失败，本轮不重放未知回执")).finally(()=>{
-      if(!stopped)timer=setTimeout(scan,conf.selfNotice || conf.teamNotice?60_000-Date.now()%60_000:5000);
+      if(!stopped)timer=setTimeout(scan,conf.selfNotice || conf.teamNotice || conf.personalNotice?60_000-Date.now()%60_000:5000);
     });
   }
   const server=createHttpServer(app.invoke,{sessions:sessions?.invoke,origin:conf.access?.origin});

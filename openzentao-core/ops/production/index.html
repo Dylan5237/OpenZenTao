@@ -2,7 +2,9 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenZenTao · 员工只读接入</title>
+<title>OpenZenTao · 员工个人接入</title>
+<meta name="referrer" content="no-referrer">
+<script type="module" src="/access.js"></script>
 <style>
 :root{font:15px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;color:#163237;background:#f4f7f6;--accent:#08634f;--accent-hover:#064f3f;--border:#dbe6e1;--muted:#526962;--surface:#f8fbfa;--warn-bg:#fff8db;--warn-border:#d4a72c;--err-bg:#ffebe9;--err-border:#cf222e;--err-text:#82071e;--ok-bg:#eaf7f1;--ok-border:#2d8a68}
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0}main{max-width:980px;margin:auto;padding:32px 4% 48px}
@@ -44,9 +46,15 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
 .guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
 .guide-card{border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);font-size:13px}
 .guide-card p{margin:6px 0}
+.notice-panel{margin-top:12px;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:grid;gap:10px}
+.notice-panel h3{margin:0}
+.check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 12px;margin:8px 0 4px}
+.check-grid label{display:flex;align-items:center;gap:6px;font-size:13px;color:#163237;min-width:0}
+.check-grid input[type=checkbox]{width:auto;margin:0;padding:0}
+#noticeMessage{margin:0}
 </style>
 <main>
-<header>OpenZenTao <span>1.0　/　团队员工个人只读接入</span></header>
+<header>OpenZenTao <span>1.0　/　员工个人接入</span></header>
 
 <section>
   <div class="row">
@@ -56,7 +64,7 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
       <button id="logout" type="button" class="danger" hidden>退出并撤销会话</button>
     </div>
   </div>
-  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求。本页面仅提供查询。</p>
+  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求，并管理本人独立后台通知授权。可用范围按当前账号实际权限显示。</p>
 
   <form class="row" id="login" method="post" action="/session/login">
     <label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
@@ -70,6 +78,7 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
       <div id="authBadges"></div>
     </div>
     <small id="authNotice">本页短期会话仅存于浏览器内存，密码不落盘。点击「退出并撤销会话」将立即撤销当前 Core 会话并清空页面数据。</small>
+    <div id="permissionSummary" class="item-meta"></div>
   </div>
 
   <div id="controls" hidden>
@@ -114,6 +123,58 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
   </div>
 </section>
 
+<section id="callbackCopyPanel" hidden>
+  <h2>完成本人企微验证</h2>
+  <div class="alert warn">已立即清除地址栏中的验证参数。当前页面没有原登录会话，请复制完整回调地址，粘贴到本人 CLI 或已登录的原网页交互输入中完成验证。请勿把回调地址发送给他人。</div>
+  <div class="toolbar">
+    <button id="copyCallbackUrl" type="button">复制完整回调地址</button>
+  </div>
+  <label id="callbackFallbackWrap" hidden>无法自动复制时，请手动选中并复制此地址
+    <input id="callbackFallbackInput" type="text" readonly autocomplete="off" spellcheck="false">
+  </label>
+  <p id="callbackCopyStatus" class="item-meta" role="status" aria-live="polite"></p>
+</section>
+
+<section id="noticeSection" hidden>
+  <div class="row">
+    <h2>本人独立后台通知</h2>
+    <div id="noticeBadges"></div>
+  </div>
+  <p>通知由 Core 独立后台在每次投递前核实本人权限后发送，不需要保持本页打开。企微身份与通知范围必须由本人在本页显式授权，可随时停发。</p>
+  <div id="noticeState" class="alert" role="status" aria-live="polite"></div>
+  <div id="noticeMessage" class="alert" hidden></div>
+  <div class="toolbar">
+    <button id="noticeBegin" type="button">开始企微身份验证</button>
+    <button id="noticeStop" type="button" class="danger">停止发送通知</button>
+  </div>
+  <div id="noticeAuthPanel" class="notice-panel" hidden>
+    <h3>在企微中打开授权链接</h3>
+    <p id="noticeAuthExpiry" class="item-meta"></p>
+    <div class="toolbar">
+      <a id="noticeAuthLink" target="_blank" rel="noopener noreferrer">在企微中打开授权链接</a>
+      <button id="noticeCopyAuth" type="button" class="secondary">复制授权链接</button>
+    </div>
+    <p class="item-meta">员工本人在企微打开链接后，会回调本服务根路径 <code>/?code=…&amp;state=…</code>，地址栏参数会立即清除。若回调页面没有原登录会话，请复制完整回调地址，粘贴到下方或本人 CLI。</p>
+  </div>
+  <form id="noticeCompleteForm" class="notice-panel">
+    <h3>提交企微回调地址</h3>
+    <label>粘贴完整回调地址（仅在本页交互提交，不写入浏览器存储）
+      <input id="noticeCallbackInput" type="text" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="/?code=...&amp;state=...">
+    </label>
+    <button id="noticeComplete" type="submit" class="secondary">完成企微身份验证</button>
+  </form>
+  <form id="noticeSubscribeForm" class="notice-panel">
+    <h3>显式授权独立后台通知</h3>
+    <p class="item-meta">仅发送所选产品与事件。保存时需要重新输入本人禅道密码，密码只发送到本页同源 Core 服务用于再次核实身份，不落盘、不写入浏览器存储。</p>
+    <div><strong>产品范围</strong><div id="noticeProducts" class="check-grid"></div></div>
+    <div><strong>事件范围</strong><div id="noticeEvents" class="check-grid"></div></div>
+    <label>本人禅道密码
+      <input id="noticePassword" type="password" autocomplete="off" maxlength="1024" spellcheck="false">
+    </label>
+    <button id="noticeSubscribe" type="submit">显式授权并保存通知</button>
+  </form>
+</section>
+
 <section>
   <h2>把禅道接入本地 AI 与自定义工作台</h2>
   <p>在公司 AI 应用广场搜索 <strong>OpenZenTao</strong>，下载 Agent 接入包并核对 SHA-256 摘要，解压到独立版本目录（需要 Node 24.11.0 至 24.x，无需 npm install 或后端）。</p>
@@ -133,12 +194,12 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
     <div class="guide-card">
       <h3>3. 退出、撤权与运行边界</h3>
       <p>本页离开前请点「退出并撤销会话」；本地终端运行 <code>node --use-system-ca openzentao.mjs logout</code> 撤销本机会话并关闭工作台/MCP。</p>
-      <p>如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。团队通知需要管理员另行配置身份与订阅。</p>
+      <p>个人后台通知可在登录后于本页显式授权或随时停发；如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。</p>
     </div>
   </div>
 </section>
 
-<small>网页会话仅保存在本页内存中，不写入浏览器存储。这里只展示你在原生禅道与 Core 均有权查看的数据；业务标题与说明均作为不可信业务数据展示。</small>
+<small>网页会话仅保存在本页内存中，不写入浏览器存储；通知授权密码仅在提交时发送至同源 Core 服务，不落盘。页面按当前账号在原生禅道与 Core 的实际权限展示和操作；业务标题与说明均作为不可信业务数据展示。</small>
 </main>
-<script type="module" src="/access.js"></script>
+
 </html>

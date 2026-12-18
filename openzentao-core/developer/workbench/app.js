@@ -742,7 +742,7 @@ void controller.init().then(async () => {
   clearTokenBtnEl.hidden = saveTokenBtnEl.hidden = true;
   passwordLoginRowEl.hidden = true;
   baseUrlEl.closest("section").querySelector(".muted-note").textContent =
-    "已绑定本机个人会话（严格只读，真实写入关闭）。可点击「退出并撤销会话」立即撤销服务端及本机会话，或关闭进程后在终端运行 logout。";
+    "已绑定本机个人会话（工作台仅提供只读查询，实际授权以服务端为准）。可点击「退出并撤销会话」立即撤销服务端及本机会话，或关闭进程后在终端运行 logout。";
   await controller.checkConnection();
   const result = await controller.saveToken("bound-session");
   if (result.ok) {

@@ -32,22 +32,26 @@ export function initDiscovery(store:Store){
 // Only the scan can advance an activation boundary. A failed projection cannot initialize an empty baseline.
 export class Discovery {
   private readonly source:ContextView;
+  private readonly factsSource: string;
   constructor(private store:Store, private instance:string, private settings:Settings,private ctx:Context,
     private destinations:Map<string,Destination>,private now:number,private gaps:string[],private insert:Insert,
-    private readonly selfPilot=false, private readonly team=false){
-    this.source=new ContextView(ctx);
+    private readonly selfPilot=false, private readonly team=false, private readonly subscriber?: string){
+    this.source = (subscriber ? destinations.get(ctx.principal.account)?.view : undefined) ?? new ContextView(ctx);
+    // Each subscription starts from its own visible history. The message ledger still deduplicates
+    // by event and account across consent changes and process restarts.
+    this.factsSource = subscriber ? digest([instance, ctx.principal.account, subscriber]) : instance;
   }
   private baseline(topic:string,high:number,values:()=>Initial[]=()=>[]):Baseline {
     const read=this.store.db.prepare("SELECT at,high,initial FROM wecom_baselines WHERE source=? AND topic=?");
-    const stored=read.get(this.instance,topic);
+    const stored=read.get(this.factsSource,topic);
     if(stored)return stored as Baseline;
     const row={at:this.now,high,initial:JSON.stringify(values())};
     this.store.db.prepare("INSERT OR IGNORE INTO wecom_baselines VALUES(?,?,?,?,?)")
-      .run(this.instance,topic,row.at,row.high,row.initial);
-    return read.get(this.instance,topic) as Baseline;
+      .run(this.factsSource,topic,row.at,row.high,row.initial);
+    return read.get(this.factsSource,topic) as Baseline;
   }
   private attention(key:string,code?:string){
-    const id=digest([this.instance,key]);
+    const id=digest([this.factsSource,key]);
     if(!code){
       this.store.db.prepare("UPDATE wecom_attention SET resolved=? WHERE key=? AND resolved IS NULL").run(this.now,id);
       return;
@@ -60,7 +64,7 @@ export class Discovery {
   // Bind the first verified attribution and the original event clock, independently of delivery.
   // Retrying discovery must not renew a notification or reroute an old event after a reassignment.
   private pin(key:string,proof:string){
-    const id=digest([this.instance,key]);
+    const id=digest([this.factsSource,key]);
     this.store.db.prepare("INSERT OR IGNORE INTO wecom_event_facts VALUES(?,?,?)").run(id,proof,this.now);
     const saved=this.store.db.prepare("SELECT proof, first_seen FROM wecom_event_facts WHERE key=?").get(id)!;
     return saved.proof===proof?Number(saved.first_seen):null;
@@ -76,7 +80,8 @@ export class Discovery {
   }
 
   bugs(){
-    if(!this.settings.recipients.some(r=>r.events.some(e=>e==="bug_accepted" || e==="bug_release_check")))return;
+    const recipients = this.subscriber ? [...this.destinations.values()].map(dst => dst.cfg) : this.settings.recipients;
+    if(!recipients.some(r=>r.events.some(e=>e==="bug_accepted" || e==="bug_release_check")))return;
     const bugs=select(this.ctx,"bug");
     const high=new Map<number,number>();
     for(const b of bugs)high.set(b.productId,Math.max(high.get(b.productId)??0,b.id));
@@ -101,6 +106,7 @@ export class Discovery {
       const evidence=this.settings.channel==="simulated" || (this.team && this.settings.approvedReleases?.length)?verifiedRelease(this.source.bug(bug.id)):null;
       const releaseAt=evidence?this.pin(key+":release:"+evidence.resolvedBuildId,"release"):null;
       for(const [account,proof] of targets){
+        if (this.subscriber && account !== this.ctx.principal.account) continue;
         const dst=this.destinations.get(account);
         const route=key+":"+account;
         const cfg=this.settings.recipients.find(c=>c.account===account)!;
@@ -128,8 +134,11 @@ export class Discovery {
     }
   }
   tasks(){
+    const personal = this.destinations.get(this.ctx.principal.account);
+    if (this.subscriber && !personal?.cfg.events.some(e => e !== "bug_accepted")) return;
     const tasks=select(this.ctx,"task");
-    const managers=this.settings.recipients.filter(r=>r.events.includes("manager_rescheduled"));
+    const managers=this.settings.recipients.filter(r=>r.events.includes("manager_rescheduled") &&
+      (!this.subscriber || r.account === this.ctx.principal.account));
     // Even an empty manager list is a recoverable routing gap. Discovery never writes a task.
     const high=new Map<number,number>();
     for(const task of tasks){
@@ -140,37 +149,23 @@ export class Discovery {
       if(this.ctx.principal.grants.some(g=>g.productId===p && g.reads.includes("task")))
         baselines.set(p,this.baseline("deadline:"+p,high.get(p)??0));
     }
-    const reasons=this.confirmedReasons();
+    const reasons = !this.selfPilot || managers.length ? this.confirmedReasons() : undefined;
     const historyGaps=new Set(this.store.db.prepare(
       "SELECT key FROM wecom_attention WHERE code='TASK_DEADLINE_HISTORY_INCOMPLETE' AND resolved IS NULL"
     ).all().map(r=>String(r.key)));
     for(const task of tasks){
       const base=baselines.get(task.productId);
       if(!base)continue;
-      if(this.selfPilot){
-        // This lane has no Core writes. Only the latest native change of a currently
-        // assigned leaf task may notify the owner, including a change by another actor.
-        const dst=this.destinations.get(this.ctx.principal.account);
-        if(!dst?.cfg.events.includes("task_rescheduled") || task.assignedTo!==dst.cfg.account ||
-           !this.source.scheduled(dst.cfg,this.now,this.settings).index.has(task.id))continue;
-        const incomplete=task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE");
-        this.attention("history:"+task.id,incomplete?"TASK_DEADLINE_HISTORY_INCOMPLETE":undefined);
-        const event=task.deadlineEvents?.at(-1);
-        if(incomplete || !event?.from || !event.to || event.to===event.from || event.to!==task.deadline ||
-           event.actionId<=base.high || event.at<=base.at || event.at>this.now || (task.assignmentId??0)>event.actionId)continue;
-        this.emit(dst,{kind:"task_rescheduled",deadline:event.to,actionId:event.actionId,nativeProof:actionProof(event)},
-          "task",task.id,task.productId,"deadline:"+task.id+":"+event.actionId,"任务改期",
-          "任务 #"+task.id+" 的截止日从 "+event.from+" 调整至 "+event.to,event.at);
-        continue;
-      }
+      const personalAction = this.selfPilot ? this.personalDeadline(task, base, personal) : null;
+      if (this.selfPilot && (!this.subscriber || !managers.length)) continue;
       if(task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE")){
         this.attention("history:"+task.id,"TASK_DEADLINE_HISTORY_INCOMPLETE");
         continue;
       }
-      if(historyGaps.size && historyGaps.delete(digest([this.instance,"history:"+task.id])))
+      if(historyGaps.size && historyGaps.delete(digest([this.factsSource,"history:"+task.id])))
         this.attention("history:"+task.id);
       for(const event of task.deadlineEvents??[]){
-        const own=reasons.get(task.id+":"+event.actionId);
+        const own=reasons?.get(task.id+":"+event.actionId);
         const core=own && own.actor===event.actor && own.to===event.to && own.from===event.from ? own : null;
         if((!core && (event.actionId<=base.high || event.at<Math.floor(base.at/1000)*1000)) || event.at>this.now ||
             event.at+Math.min(this.settings.limits.messageTtlMs,this.settings.limits.linkTtlMs)<=this.now)continue;
@@ -185,7 +180,7 @@ export class Discovery {
         const hit=managers.filter(m=>managerMatches(m,task,this.settings));
         this.attention(key,hit.length?undefined:"MANAGER_UNROUTED");
         for(const cfg of hit){
-          if(core?.actor===cfg.account && cfg.events.includes("task_rescheduled"))continue;
+          if (personalAction === event.actionId || (core?.actor===cfg.account && cfg.events.includes("task_rescheduled"))) continue;
           const dst=this.destinations.get(cfg.account);
           let ok=false;
           try{
@@ -202,6 +197,21 @@ export class Discovery {
       if(!dst.cfg.events.some(e=>["task_today","task_due","task_overdue","task_assigned","task_digest"].includes(e)))continue;
       try{this.personal(dst);}catch{if(!this.gaps.includes("SNAPSHOT_PARTIAL"))this.gaps.push("SNAPSHOT_PARTIAL");}
     }
+  }
+
+  private personalDeadline(task: Entity<"task">, base: Baseline, dst: Destination | undefined) {
+    // Only the latest native change of a currently assigned leaf task may notify its owner.
+    if (!dst?.cfg.events.includes("task_rescheduled") || task.assignedTo !== dst.cfg.account ||
+        !this.source.scheduled(dst.cfg, this.now, this.settings).index.has(task.id)) return null;
+    const incomplete = task.gaps.includes("TASK_DEADLINE_HISTORY_INCOMPLETE");
+    this.attention("history:" + task.id, incomplete ? "TASK_DEADLINE_HISTORY_INCOMPLETE" : undefined);
+    const event = task.deadlineEvents?.at(-1);
+    if (incomplete || !event?.from || !event.to || event.to === event.from || event.to !== task.deadline ||
+        event.actionId <= base.high || event.at <= base.at || event.at > this.now || (task.assignmentId ?? 0) > event.actionId) return null;
+    const emitted = this.emit(dst, { kind: "task_rescheduled", deadline: event.to, actionId: event.actionId, nativeProof: actionProof(event) },
+      "task", task.id, task.productId, "deadline:" + task.id + ":" + event.actionId, "任务改期",
+      "任务 #" + task.id + " 的截止日从 " + event.from + " 调整至 " + event.to, event.at);
+    return emitted ? event.actionId : null;
   }
 
   private personal(dst:Destination){

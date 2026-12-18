@@ -529,6 +529,45 @@ test("my_work 严格按当前指派本人，支持 kind 与筛选分页", () => 
   assertNoSensitive(all);
 });
 
+test("my_work 按请求产品核实来源覆盖，其他产品的权限不能证明零条完整", () => {
+  const ctx = makeCtx({
+    rows: [row("product", 1, 1), row("product", 2, 2)],
+    grants: [grant(1, ["task"]), grant(2, ["story", "task", "bug"])],
+  });
+  const partial = query(ctx, "my_work", { productId: 1, openOnly: true });
+  assert.equal(partial.data.total, 0);
+  assert.deepEqual(partial.gaps, ["MY_WORK_SOURCE_PARTIAL"]);
+  assert.deepEqual(query(ctx, "my_work", {}).gaps, ["MY_WORK_SOURCE_PARTIAL"]);
+  assert.deepEqual(query(ctx, "my_work", { productId: 1, kind: "task" }).gaps, []);
+  assert.deepEqual(query(ctx, "my_work", { productId: 2 }).gaps, []);
+  assert.throws(() => query(ctx, "my_work", { productId: 1, kind: "bug" }), { code: "NOT_VISIBLE" });
+  ctx.snapshot.unavailable.push("task");
+  assert.throws(() => query(ctx, "my_work", { productId: 1 }), { code: "NOT_VISIBLE" });
+  assert.throws(() => query(ctx, "my_work", { productId: 1, kind: "task" }), { code: "SOURCE_UNAVAILABLE" });
+});
+
+test("my_work 不将按执行授权的 Bug 读取视为已覆盖", () => {
+  const ctx = makeCtx({
+    rows: [row("product", 1, 1)],
+    grants: [grant(1, ["story", "task", "bug"], [], { executionIds: [10] })],
+  });
+  assert.deepEqual(query(ctx, "my_work", { productId: 1 }).gaps, ["MY_WORK_SOURCE_PARTIAL"]);
+  assert.throws(() => query(ctx, "my_work", { productId: 1, kind: "bug" }), { code: "NOT_VISIBLE" });
+});
+
+test("my_work 无可见任务时也保留执行覆盖和产品未核实的缺口", () => {
+  const ctx = makeCtx({
+    rows: [row("product", 1, 1, { gaps: ["TASK_PROGRESS_PARTIAL"] }), row("product", 2, 2)],
+    grants: [grant(1, ["task"]), grant(2, ["task"])],
+  });
+  const tasks = productId => query(ctx, "my_work", { productId, kind: "task", openOnly: true });
+  assert.equal(tasks(1).data.total, 0);
+  assert.deepEqual(tasks(1).gaps, ["TASK_PROGRESS_PARTIAL"]);
+  assert.deepEqual(tasks(2).gaps, []);
+  ctx.snapshot.gaps.push("TASK_PRODUCT_UNVERIFIED");
+  assert.ok(tasks(1).gaps.includes("TASK_PRODUCT_UNVERIFIED"));
+});
+
 test("get_detail 返回直接对象并严格校验可见性", () => {
   const ctx = fixture();
   const out = query(ctx, "get_detail", { kind: "story", id: 1 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configSchema } from "../../dist/config.js";
 import { ZenTao } from "../../dist/api/native.js";
+import { BztError } from "../../dist/core/errors.js";
 import { openService } from "../../dist/services/runtime.js";
 import { createHttpServer, listenLoopback } from "../../dist/adapters/http.js";
 import { Sessions } from "../../dist/services/sessions.js";
@@ -59,6 +60,91 @@ test("本人接入复核原生账号、过期、撤权、重登和退出",async(
   const c=await start();
   assert.equal((await sessions.invoke("logout",{},c.data.token)).status,200);
   assert.deepEqual(sessions.access().users,[]);
+});
+
+test("登录期间快照变化只重读一次，授权变化立即拒绝",async t=>{
+  for(const [scenario,code,readsExpected,checksExpected] of [
+    ["native-change",null,2,1],
+    ["content-change",null,2,2],
+    ["persistent-change","RESULT_CHANGED",2,2],
+    ["native-revocation","AUTH_CHANGED",1,1],
+    ["local-revocation","AUTH_CHANGED",1,0],
+  ])await t.test(scenario,async()=>{
+    let logins=0,reads=0,checks=0,policy=access;
+    const source={
+      login:async()=>{logins++;return nativeToken;},
+      read:async()=>{
+        reads++;
+        if(scenario==="local-revocation")policy={...access,revoked:[login.account]};
+        if(reads===1 && ["native-change","local-revocation"].includes(scenario))
+          throw new BztError("RESULT_CHANGED","native read changed");
+        return {...snapshot(),visibility:reads===1 || scenario==="persistent-change"?"stale":identity.visibility};
+      },
+      check:async()=>{
+        checks++;
+        return scenario==="native-revocation"?{...identity,revision:"revoked"}:identity;
+      },
+    };
+    const sessions=new Sessions(()=>policy,source,()=>1000);
+    const {body}=await sessions.invoke("login",login,"");
+    assert.equal(body.error?.code,code??undefined);
+    assert.equal(body.ok,code===null);
+    assert.equal(sessions.access().users.length,code===null?1:0);
+    assert.deepEqual([logins,reads,checks],[1,readsExpected,checksExpected]);
+  });
+});
+
+test("正式查询只刷新首次业务读取，续页和撤权均拒绝交付旧结果",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"ozt-query-snapshot-"));
+  writeFileSync(join(dir,"server.json"),JSON.stringify({...conf,access:{...access,productIds:[1,2]}}));
+  const {app,auth,gateway,sessions}=openService(dir);
+  t.after(()=>{app.close();rmSync(dir,{recursive:true,force:true});});
+  gateway.login=async()=>nativeToken;
+  gateway.read=async()=>snapshot();
+  gateway.check=async()=>identity;
+  const {body:{data:{token}}}=await sessions.invoke("login",login,"");
+  const session=auth.bind(token).principal.sessionId;
+  const call=(input={})=>app.invoke("query_products",input,token);
+
+  for(const [scenario,code,readsExpected,checksExpected] of [
+    ["native-change",null,2,1],
+    ["content-change",null,2,2],
+    ["persistent-change","RESULT_CHANGED",2,2],
+    ["native-revocation","AUTH_CHANGED",1,1],
+    ["truncation","TRUNCATED",1,0],
+  ])await t.test(scenario,async()=>{
+    sessions.forget(session);
+    let reads=0,checks=0;
+    gateway.read=async()=>{
+      reads++;
+      if(reads===1 && scenario==="native-change")throw new BztError("RESULT_CHANGED","native read changed");
+      if(scenario==="truncation")throw new BztError("TRUNCATED","native read truncated",503);
+      const fresh=reads===2 && scenario!=="persistent-change";
+      const data=snapshot();
+      data.rows[0].title=fresh?"fresh product":"stale product";
+      return {...data,visibility:fresh?identity.visibility:"stale"};
+    };
+    gateway.check=async()=>{
+      checks++;
+      return scenario==="native-revocation"?{...identity,revision:"revoked"}:identity;
+    };
+    const {body}=await call();
+    assert.equal(body.error?.code,code??undefined);
+    assert.equal(body.ok,code===null);
+    if(code===null)assert.equal(body.data.items[0].title,"fresh product");
+    else assert.equal(body.data,undefined);
+    assert.deepEqual([reads,checks],[readsExpected,checksExpected]);
+  });
+
+  gateway.read=async()=>snapshot();
+  gateway.check=async()=>identity;
+  const first=await call({limit:1});
+  assert.equal(first.body.data.hasMore,true);
+  gateway.read=async()=>{assert.fail("续页竞态不可刷新快照");};
+  gateway.check=async()=>({...identity,visibility:"updated"});
+  const next=await call({page:2,limit:1,pageStamp:first.body.data.pageStamp});
+  assert.equal(next.body.error.code,"RESULT_CHANGED");
+  assert.equal(next.body.data,undefined);
 });
 
 test("正式 HTTP 只接受可信同源或非浏览器请求，实时复核并禁止操作回执触发写入",async t=>{

@@ -11,7 +11,7 @@ description: 通过 OpenZenTao Core 公开 API（与 HTTP/CLI/MCP 共用契约�
 
 ## 契约与安全红线
 
-1. **只读与凭据隔离**：广场员工包通过 `openzentao.mjs stories` 复用本机受保护的个人短期会话；隔离或自定义进程方式通过环境变量 `OZT_URL`（回环 HTTP 或 HTTPS）与个人业务令牌 `OZT_TOKEN` 运行，拒绝重定向（`redirect: "manual"`）；本 Skill 为纯只读（真实写入关闭），绝不索取密码或私钥、绝不将私钥交给任意 Skill、绝不触发写入。
+1. **只读与凭据隔离**：广场员工包通过 `openzentao.mjs stories` 复用本机受保护的个人短期会话；隔离或自定义进程方式通过环境变量 `OZT_URL`（回环 HTTP 或 HTTPS）与个人业务令牌 `OZT_TOKEN` 运行，拒绝重定向（`redirect: "manual"`）；本 Skill 只执行只读查询，实际可用能力与授权以 `capabilities` 和服务端返回为准，绝不索取密码、签名私钥或回调授权码，绝不将私钥交给任意 Skill、绝不触发写入或确认。
 2. **协议共用**：脚本直连 `POST $OZT_URL/v1/query_stories`，与 CLI（`openzentao.mjs query_stories -` / `node dist/adapters/cli.js query_stories`）及 MCP（`tools/call`）共用同一输入参数、返回 Envelope、错误码和 `pageStamp` 语义。
 3. **第 1 页请求载荷严格限定为**：
    ```json

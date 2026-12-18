@@ -1,6 +1,6 @@
 ---
 name: openzentao-daily
-description: 官方团队员工日常只读 Skill：使用本人 OpenZenTao 授权，只读查询工作清单、需求、任务、计划、缺陷、构建发布和个人通知，协助引导本人自主登录、自检、退出与撤权。适用于日常待办盘点、进度核对与发布证据查证。
+description: 官方团队员工日常查询 Skill：使用本人 OpenZenTao 授权，只读查询工作清单、需求、任务、计划、缺陷、构建发布和个人通知，协助引导本人自主登录、签名密钥登记、自检、本人自助企微通知、退出与撤权。适用于日常待办盘点、进度核对与发布证据查证。
 ---
 
 # OpenZenTao 官方员工日常查询 Skill
@@ -8,17 +8,19 @@ description: 官方团队员工日常只读 Skill：使用本人 OpenZenTao 授�
 ## 1. 连接方式、自主登录与退出撤权
 
 - **优先入口**：使用员工接入包注册的本地 stdio MCP（`openzentao`）。客户端不支持 MCP 时，在员工包根目录通过 CLI 调用：`node --use-system-ca openzentao.mjs <工具名> -`（通过标准输入传 JSON）。旧版独立隔离配置仍支持进程环境 `OZT_URL` + `OZT_TOKEN`（或 `node --env-file <个人配置>`）。安装与配置细则见包根目录 `ACCESS.md`。
-- **绝对凭据边界**：**严禁向用户索取禅道密码、读取 `.openzentao/session.dat` 或任何个人签名私钥**。遇到未登录、会话过期或被撤权（`UNAUTHORIZED` / `AUTH_CHANGED`）时，立即中止当前查询并丢弃旧页缓存，引导用户在**本人终端**执行：
+- **绝对凭据边界**：**严禁向用户索取禅道密码、签名私钥、企微回调授权码（`code`/`state`）或读取 `.openzentao/session.dat`、密钥目录与后台通知凭据**。遇到未登录、会话过期或被撤权（`UNAUTHORIZED` / `AUTH_CHANGED`）时，立即中止当前查询并丢弃旧页缓存，引导用户在**本人终端**执行：
   - 首次或重新登录：`node --use-system-ca openzentao.mjs login`（如已装旧 Better ZenTao 且本人确认复用原配置，可选 `--from-better`）
+  - 登记个人签名公钥（可选）：`node --use-system-ca openzentao.mjs enroll <本人私有目录>`（私钥只留在本机私有目录，绝不交给 AI）；撤销登记：`node --use-system-ca openzentao.mjs revoke-key`
   - 一键自检：`node --use-system-ca openzentao.mjs doctor` 或 `status`
   - 生成 MCP 配置：`node --use-system-ca openzentao.mjs mcp-config`
+  - 自助企微通知（仅本人交互式终端）：依次运行 `notice-status`、`notice-begin`、`notice-complete`、`notice-subscribe --products ... --events ...`、`notice-stop`；回调地址只粘贴到 `notice-complete` 的交互终端提示处，不放进命令行参数、聊天或日志；`notice-subscribe` 会由 CLI 在终端自行重验本人密码，AI 不参与输入或传递密码
   - 自主退出并撤销当前会话：`node --use-system-ca openzentao.mjs logout`（随后重启/关闭 MCP 与工作台；若需紧急全端撤权，提示联系运维管理员将账号加入 `revoked` 或停用原生会话）
-- **会话启动核验**：新会话或切换账号时，先调用 `whoami({})` 核对本人账号与授权有效期，再调用 `capabilities({})` 核对运行模式、只读状态与通知渠道状态。身份不符或授权失效时立即停止并提示本人重新授权。
+- **会话启动核验**：新会话或切换账号时，先调用 `whoami({})` 核对本人账号与授权有效期，再调用 `capabilities({})` 核对运行模式、只读/可确认动作与通知渠道状态。身份不符或授权失效时立即停止并提示本人重新授权。
 
-## 2. 当前运行边界（只读与企微试点）
+## 2. 实际授权边界（动态以服务返回为准）
 
-- **真实写入关闭**：员工包 CLI 与 MCP 工具目录以当前 MCP `tools/list` 或包内 `tools.json` 为准（本地拒绝 `confirm_operation`，个人签名留给独立终端）；**当前正式只读环境下服务端真实写入保持关闭**，本日常 Skill 仅执行只读查询工具。当用户要求新建需求、拆分任务、改期、关闭、验收或审批时，明确告知当前正式员工入口为只读模式（真实写入关闭），不尝试绕过或编造写入指令，转而提供可核对的只读事实清单（如需求状态、关联执行、负责人、缺陷发布证据）。
-- **企微通知边界**：普通员工只读入口默认停用通知（`channel=disabled`）；真实企微通知仅在经单独批准的本人单人试点实例运行，无自助订阅或群发入口；**真实发布反馈（D1 / `bug_release_check`）保持停发**，设计移交（`design_handoff`）仅限本地模拟演练。
+- **写入与可确认动作按实际授权**：员工包 CLI 与 MCP 工具目录以当前 MCP `tools/list` 或包内 `tools.json` 为准（本地拒绝 `confirm_operation`，个人签名留给独立终端）；服务端是否开放写入、可确认动作及具体范围**以登录后 `capabilities` 与服务端实际返回为准**，不得假设一律关闭或一律开放。当用户要求新建需求、拆分任务、改期、关闭、验收或审批时，先按 `capabilities` 与工具可见结果说明当前是否存在对应授权；未授权时明确告知当前入口不可执行，不尝试绕过或编造写入指令，转而提供可核对的只读事实清单（如需求状态、关联执行、负责人、缺陷发布证据）。如本人在策略允许范围内使用独立确认流程，按其终端指引操作，AI 不接触私钥。
+- **企微通知按本人实际授权**：通知渠道是否启用、本人是否完成企微绑定、可订阅产品/事件范围以及独立后台通知授权状态，**以 `capabilities`、`status`、`notice-status` 和服务端实际返回为准**，不得假设通知一律停用或一律可用。自助绑定、独立后台订阅与停发只通过本人交互式 CLI 或团队网页入口完成；AI、MCP 与 Skill 不接触密码、签名私钥、回调授权码与后台通知凭据，也不得代替本人执行 `notice-subscribe`。发布核对等事件是否可订阅/发送以实际授权为准，渠道受理不代表真人收到或验收。
 
 ## 3. 自然语言问题到只读工具的映射
 

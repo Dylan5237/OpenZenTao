@@ -1,6 +1,18 @@
 const el = (id) => document.getElementById(id);
 
 const KIND_LABELS = { story: "需求", task: "任务", bug: "Bug" };
+const NOTICE_EVENT_LABELS = {
+  task_digest: "个人任务日报",
+  task_today: "今日到期",
+  task_due: "即将到期",
+  task_overdue: "已逾期",
+  task_assigned: "新任务指派",
+  task_rescheduled: "本人改期回执",
+  manager_rescheduled: "管理范围改期",
+  design_handoff: "设计移交",
+  bug_accepted: "Bug 已受理",
+  bug_release_check: "Bug 已发布",
+};
 const PROGRESS_PARTIAL_GAPS = new Set([
   "TASK_PROGRESS_PARTIAL",
   "TASK_CLOSE_REASON_UNKNOWN",
@@ -13,6 +25,15 @@ let token;
 let account = "";
 let expiresAt = null;
 let serviceCaps = null;
+let productCatalog = new Map();
+let noticeStatus = null;
+let noticeFeature = "idle"; // idle | loading | ready | unsupported | error
+let noticeFeatureError = "";
+let noticeBeginInfo = null;
+let noticeMessage = "";
+let noticeMessageKind = "info";
+let noticeBusy = false;
+let incomingCallback = null;
 let view = "work"; // "work" | "stories"
 let page = 1;
 let stamp;
@@ -21,6 +42,32 @@ let totalCount = 0;
 let epoch = 0;
 let activeQueryController = null;
 let activeDetailController = null;
+
+function captureIncomingCallback() {
+  if (typeof location === "undefined") return null;
+  const search = location.search || "";
+  if (!search || search === "?") return null;
+  const params = new URLSearchParams(search);
+  if (!params.has("code") && !params.has("state")) return null;
+  const code = params.get("code");
+  const state = params.get("state");
+  const originalUrl = location.href;
+  try {
+    const clean = (location.pathname || "/") + (location.hash || "");
+    history.replaceState(null, "", clean);
+  } catch {
+    // The in-memory copy is still discarded; keep the page usable.
+  }
+  if (
+    typeof code === "string" && code.length > 0 && code.length <= 512 &&
+    typeof state === "string" && state.length > 0 && state.length <= 128
+  ) {
+    return { code, state, url: originalUrl };
+  }
+  return null;
+}
+
+
 
 function formatTime(ms) {
   if (typeof ms !== "number" || !Number.isFinite(ms)) return "待核实";
@@ -84,6 +131,9 @@ function abortInFlight() {
 }
 
 async function post(path, body, { auth = token, signal } = {}) {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
+    throw Object.assign(new Error("INVALID_PATH"), { code: "INVALID_PATH" });
+  }
   const response = await fetch(path, {
     method: "POST",
     cache: "no-store",
@@ -137,16 +187,52 @@ function formatErrorHint(code, opId) {
     case "FORBIDDEN":
       return `当前账号无权访问该范围，请核对产品授权${suffix}。`;
     case "INVALID_INPUT":
-      return `请填写有效的禅道账号与密码${suffix}。`;
+      return `请检查填写内容（账号、密码或所选范围）是否符合要求${suffix}。`;
     case "RESULT_CHANGED":
       return `列表在翻页期间发生变化（RESULT_CHANGED），已丢弃旧页数据，请从第 1 页重新查询${suffix}。`;
     case "CROSS_SITE_FORBIDDEN":
       return `请求来源不被允许，请直接从正式入口页面访问${suffix}。`;
     case "READ_ONLY":
-      return `当前正式环境为只读模式，真实写入已关闭${suffix}。`;
+      return `当前账号缺少该操作的变更授权（READ_ONLY），真实写入未开启${suffix}。`;
+    case "UNSUPPORTED":
+      return `当前服务未开放此操作${suffix}。`;
+    case "CHANNEL_DISABLED":
+      return `个人通知渠道未启用或已停发${suffix}。`;
+    case "WECOM_STATE_INVALID":
+      return `企微验证已失效或与当前登录会话不匹配，请重新发起本人验证${suffix}。`;
+    case "WECOM_BINDING_CONFLICT":
+      return `企微身份与现有绑定或可信映射冲突，请联系管理员核对${suffix}。`;
+    case "WECOM_MEMBER_UNVERIFIED":
+      return `尚未完成本人企微身份验证或未核实为本企业成员${suffix}。`;
+    case "WECOM_VERIFY_UNAVAILABLE":
+      return `企微身份验证暂不可用，请稍后重试${suffix}。`;
     default:
       return `服务暂不可用或请求未完成（${code || "UNAVAILABLE"}）${suffix}，请稍后重试。`;
   }
+}
+
+function permissionInfo(caps) {
+  const tools = Array.isArray(caps?.tools) ? caps.tools.filter((item) => item && typeof item === "object") : [];
+  const actions = Array.isArray(caps?.actions) ? caps.actions.filter((item) => item && typeof item === "object") : [];
+  const usableTools = tools.filter((item) => typeof item.access === "string" && item.access !== "restricted" && item.access !== "unsupported");
+  const writeActions = actions.filter((item) => typeof item.access === "string" && item.access !== "restricted" && item.access !== "unsupported");
+  return { tools, usableTools, actions, writeActions };
+}
+
+function renderPermissionSummary() {
+  const summary = el("permissionSummary");
+  if (!summary) return;
+  if (!serviceCaps) {
+    summary.textContent = "";
+    return;
+  }
+  const info = permissionInfo(serviceCaps);
+  const writeText = info.writeActions.length
+    ? `已授权变更 ${info.writeActions.map((item) => item.kind).join("、")}（须在独立终端签名确认）`
+    : "无写入授权";
+  summary.textContent =
+    `当前账号实际权限：查询工具 ${info.usableTools.length}/${info.tools.length} 可用；${writeText}。` +
+    "数据与操作仅按原生禅道与 Core 的实际授权处理。";
 }
 
 function renderAuthBar() {
@@ -167,17 +253,32 @@ function renderAuthBar() {
     span.textContent = text;
     badges.append(span);
   };
-  addBadge("此页面只读", "ok");
-  if(serviceCaps?.actions?.some(a=>a.access==="confirmation_required"))
-    addBadge("另有授权动作，需在独立终端确认");
-  const channel = serviceCaps?.channel;
-  if (channel === "disabled") {
-    addBadge("企微通知未启用");
-  } else if (channel) {
-    addBadge(`通知状态：${channel}`, "warn");
-  } else {
-    addBadge("仅本人授权范围");
+  const permissions = permissionInfo(serviceCaps);
+  if (permissions.tools.length > 0) {
+    const usable = permissions.usableTools.length;
+    const all = permissions.tools.length;
+    addBadge(`查询工具 ${usable}/${all} 可用`, usable === all ? "ok" : "warn");
   }
+  if (permissions.writeActions.length > 0) {
+    addBadge(`变更授权 ${permissions.writeActions.length} 项（需独立终端确认）`, "warn");
+  } else if (serviceCaps) {
+    addBadge("当前账号无写入授权");
+  }
+  if (noticeFeature === "ready" && noticeStatus) {
+    if (!noticeStatus.channelEnabled) addBadge("个人通知渠道未启用", "warn");
+    else if (noticeStatus.subscribed) addBadge("个人通知已订阅", "ok");
+    else if (noticeStatus.bound) addBadge("个人通知未订阅");
+    else addBadge("个人通知未验证");
+  } else if (noticeFeature === "unsupported") {
+    addBadge("个人通知未开放");
+  } else if (noticeFeature === "error") {
+    addBadge("通知状态待核实", "warn");
+  } else {
+    const channel = serviceCaps?.channel;
+    if (channel === "disabled") addBadge("通知渠道未启用", "warn");
+    else if (channel) addBadge(`通知渠道：${channel}`, "warn");
+  }
+  renderPermissionSummary();
 }
 
 function clearDetail() {
@@ -201,6 +302,15 @@ function showLogin(clearAccountInput = false) {
   account = "";
   expiresAt = null;
   serviceCaps = null;
+  productCatalog = new Map();
+  noticeStatus = null;
+  noticeFeature = "idle";
+  noticeFeatureError = "";
+  noticeBeginInfo = null;
+  noticeMessage = "";
+  noticeMessageKind = "info";
+  noticeBusy = false;
+  incomingCallback = null;
   page = 1;
   stamp = undefined;
   clearList();
@@ -215,6 +325,22 @@ function showLogin(clearAccountInput = false) {
   el("logout").hidden = true;
   el("next").hidden = true;
   el("title").textContent = "查看我的工作";
+  el("noticeSection").hidden = true;
+  el("noticeState").textContent = "";
+  el("noticeMessage").hidden = true;
+  el("noticeMessage").textContent = "";
+  el("noticeBadges").replaceChildren();
+  el("noticeAuthPanel").hidden = true;
+  el("noticeAuthLink").removeAttribute("href");
+  el("noticeProducts").replaceChildren();
+  el("noticeEvents").replaceChildren();
+  el("noticePassword").value = "";
+  el("noticeCallbackInput").value = "";
+  el("callbackCopyPanel").hidden = true;
+  el("callbackFallbackWrap").hidden = true;
+  el("callbackFallbackInput").value = "";
+  el("callbackCopyStatus").textContent = "";
+  el("permissionSummary").textContent = "";
   if (clearAccountInput) {
     el("account").value = "";
   }
@@ -262,10 +388,16 @@ async function loadIdentityAndProducts(expectedEpoch) {
   renderAuthBar();
 
   if (prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.data?.items)) {
+    const items = prodRes.value.data.items;
+    productCatalog = new Map(
+      items
+        .filter((prod) => prod && Number.isSafeInteger(prod.id))
+        .map((prod) => [prod.id, typeof prod.title === "string" ? prod.title : "产品"]),
+    );
     const select = el("productFilter");
     const prev = select.value;
     select.replaceChildren(new Option("全部可见产品", ""));
-    for (const prod of prodRes.value.data.items) {
+    for (const prod of items) {
       const label = `#${prod.id} ${typeof prod.title === "string" ? prod.title : "产品"}`;
       select.append(new Option(label, String(prod.id)));
     }
@@ -463,7 +595,8 @@ async function query(reset = false) {
     const stalled = Boolean(data.hasMore) && data.items.length === 0;
     if (stalled) allGaps.add("PAGINATION_STALLED");
 
-    if (result.completeness === "partial" || allGaps.size > 0) {
+    const partial = result.completeness === "partial" || allGaps.size > 0;
+    if (partial) {
       el("gapAlert").hidden = false;
       el("gapAlert").textContent =
         `部分字段、进度或关联未能完整核实（缺口：${[...allGaps].join(", ") || "PARTIAL"}），未核实字段保持“待核实”，不可据此判完成。`;
@@ -477,7 +610,8 @@ async function query(reset = false) {
 
     if (loadedItems.length === 0 && totalCount === 0 && !data.hasMore) {
       el("status").textContent =
-        view === "work"
+        partial ? "当前可见结果为 0 项。查询仍有缺口，无法确认当前筛选下是否还有记录。"
+          : view === "work"
           ? "已核实：当前筛选下暂无指派给本人的未关闭工作（total=0）。"
           : "已核实：当前筛选下暂无本人提出且未关闭的需求（total=0）。";
     } else {
@@ -507,6 +641,532 @@ async function query(reset = false) {
   }
 }
 
+function isNoticeStatus(data) {
+  return Boolean(data) && typeof data === "object" && !Array.isArray(data);
+}
+
+function safeAuthorizationUrl(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) return null;
+  try {
+    const url = new URL(raw, location.origin);
+    if (url.protocol === "https:") return url.toString();
+    if (url.protocol === "http:" && url.origin === location.origin) return url.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseCallbackAddress(raw, origin = location.origin) {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return { error: "请粘贴完整回调地址。" };
+  if (text.length > 4096) return { error: "回调地址过长，请核对后重试。" };
+  let url;
+  try {
+    url = new URL(text, origin + "/");
+  } catch {
+    return { error: "回调地址格式无效，请复制完整的本服务回调地址。" };
+  }
+  if (url.origin !== origin) return { error: "请粘贴本服务的同源回调地址。" };
+  if (url.pathname !== "/") return { error: "回调地址必须是本服务根路径。" };
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  if (!code || !state || code.length > 512 || state.length > 128) {
+    return { error: "回调地址缺少有效的 code 或 state。" };
+  }
+  return { code, state };
+}
+
+function renderCallbackPanel() {
+  const panel = el("callbackCopyPanel");
+  if (!panel) return;
+  const show = Boolean(incomingCallback && !token);
+  panel.hidden = !show;
+  if (!show) {
+    el("callbackFallbackWrap").hidden = true;
+    el("callbackFallbackInput").value = "";
+    el("callbackCopyStatus").textContent = "";
+  }
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to an explicit selection copy without persisting the value.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    if (typeof area.select === "function") area.select();
+    const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+    area.remove();
+    return Boolean(copied);
+  } catch {
+    return false;
+  }
+}
+
+function renderCheckGroup(container, entries) {
+  container.replaceChildren();
+  if (entries.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "item-meta";
+    empty.textContent = "当前没有可授权项";
+    container.append(empty);
+    return;
+  }
+  for (const entry of entries) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = String(entry.value);
+    input.checked = Boolean(entry.checked);
+    const text = document.createElement("span");
+    text.textContent = entry.label;
+    label.append(input, text);
+    container.append(label);
+  }
+}
+
+function renderNoticeMessage() {
+  const messageEl = el("noticeMessage");
+  if (!messageEl) return;
+  if (!noticeMessage) {
+    messageEl.hidden = true;
+    messageEl.textContent = "";
+    messageEl.className = "alert";
+    return;
+  }
+  messageEl.hidden = false;
+  messageEl.className = "alert" + (noticeMessageKind === "error" ? " error" : noticeMessageKind === "warn" ? " warn" : "");
+  messageEl.textContent = noticeMessage;
+}
+
+function renderNotice() {
+  const section = el("noticeSection");
+  if (!section) return;
+  if (!token) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const stateEl = el("noticeState");
+  const badges = el("noticeBadges");
+  badges.replaceChildren();
+  const addBadge = (text, cls = "") => {
+    const span = document.createElement("span");
+    span.className = cls ? `badge ${cls}` : "badge";
+    span.textContent = text;
+    badges.append(span);
+  };
+
+  const normalizeIds = (value) => Array.isArray(value)
+    ? [...new Set(value.filter((item) => typeof item === "number" && Number.isSafeInteger(item) && item > 0))]
+    : [];
+  const normalizeEvents = (value) => Array.isArray(value)
+    ? [...new Set(value.filter((item) => typeof item === "string" && item.length > 0 && item.length <= 80))]
+    : [];
+
+  let bound = false;
+  let subscribed = false;
+  let channelEnabled = false;
+  let currentProducts = [];
+  let currentEvents = [];
+  let availableProducts = [];
+  let availableEvents = [];
+
+  if (noticeFeature === "ready" && noticeStatus) {
+    bound = noticeStatus.bound === true;
+    subscribed = noticeStatus.subscribed === true;
+    channelEnabled = noticeStatus.channelEnabled !== false;
+    currentProducts = normalizeIds(noticeStatus.productIds);
+    currentEvents = normalizeEvents(noticeStatus.events);
+    availableProducts = normalizeIds(noticeStatus.availableProductIds);
+    availableEvents = normalizeEvents(noticeStatus.availableEvents);
+
+    addBadge(channelEnabled ? "通知渠道已启用" : "通知渠道未启用或停发", channelEnabled ? "ok" : "warn");
+    addBadge(bound ? "企微身份已验证" : "企微身份未验证", bound ? "ok" : "");
+    addBadge(subscribed ? "独立通知已授权" : "独立通知未订阅", subscribed ? "ok" : "");
+
+    if (!channelEnabled) {
+      stateEl.className = "alert warn";
+      stateEl.textContent = "个人通知渠道当前未启用或已停发，暂时无法新发起验证或保存订阅。";
+    } else if (!bound) {
+      stateEl.className = "alert warn";
+      stateEl.textContent = "尚未完成本人企微身份验证。请先点击「开始企微身份验证」，在企微中打开链接并提交回调地址。";
+    } else if (!subscribed) {
+      stateEl.className = "alert warn";
+      stateEl.textContent = "企微身份已验证，尚未授权通知。请选择产品与事件并重新输入本人禅道密码后保存。";
+    } else {
+      const productText = currentProducts.length
+        ? currentProducts.map((id) => {
+          const title = productCatalog.get(id);
+          return title ? `#${id} ${title}` : `#${id}`;
+        }).join("、")
+        : "无";
+      const eventText = currentEvents.length
+        ? currentEvents.map((event) => NOTICE_EVENT_LABELS[event] ?? event).join("、")
+        : "无";
+      stateEl.className = "alert";
+      stateEl.textContent = `独立后台通知已授权：产品 ${productText}；事件 ${eventText}。`;
+    }
+  } else if (noticeFeature === "unsupported") {
+    addBadge("个人通知未开放");
+    stateEl.className = "alert warn";
+    stateEl.textContent = "当前服务未开放本人通知接口。";
+  } else if (noticeFeature === "error") {
+    addBadge("通知状态待核实", "warn");
+    stateEl.className = "alert error";
+    stateEl.textContent = `通知状态暂不可用：${noticeFeatureError || "请稍后重试"}`;
+  } else {
+    addBadge("通知状态读取中");
+    stateEl.className = "alert";
+    stateEl.textContent = "正在读取本人通知授权状态…";
+  }
+
+  const ready = noticeFeature === "ready";
+  const beginBtn = el("noticeBegin");
+  beginBtn.disabled = noticeBusy || !ready || !channelEnabled;
+  beginBtn.textContent = bound ? "重新验证企微身份" : "开始企微身份验证";
+  el("noticeStop").disabled = noticeBusy || !ready;
+  el("noticeCompleteForm").hidden = !ready;
+  el("noticeSubscribeForm").hidden = !ready;
+  el("noticeComplete").disabled = noticeBusy;
+  el("noticeSubscribe").disabled = noticeBusy || !ready || !bound || !channelEnabled;
+
+  const authPanel = el("noticeAuthPanel");
+  const authLink = el("noticeAuthLink");
+  if (!noticeBeginInfo) {
+    authPanel.hidden = true;
+    authLink.removeAttribute("href");
+    el("noticeCopyAuth").disabled = true;
+  } else {
+    authPanel.hidden = false;
+    const validUrl = safeAuthorizationUrl(noticeBeginInfo.authorizationUrl);
+    const expired = typeof noticeBeginInfo.expiresAt !== "number" || !Number.isFinite(noticeBeginInfo.expiresAt) ||
+      noticeBeginInfo.expiresAt <= Date.now();
+    const remaining = formatRemaining(noticeBeginInfo.expiresAt);
+    el("noticeAuthExpiry").textContent =
+      `授权链接有效期至 ${formatTime(noticeBeginInfo.expiresAt)}${remaining ? `（${remaining}）` : ""}` +
+      (expired ? "，已过期，请重新发起验证。" : "。");
+    if (validUrl) {
+      authLink.setAttribute("href", validUrl);
+      authLink.hidden = false;
+      el("noticeCopyAuth").disabled = false;
+    } else {
+      authLink.removeAttribute("href");
+      authLink.hidden = true;
+      el("noticeCopyAuth").disabled = true;
+    }
+  }
+
+  if (ready && noticeStatus) {
+    renderCheckGroup(
+      el("noticeProducts"),
+      availableProducts.map((id) => {
+        const title = productCatalog.get(id);
+        return { value: id, label: title ? `#${id} ${title}` : `#${id}`, checked: currentProducts.includes(id) };
+      }),
+    );
+    renderCheckGroup(
+      el("noticeEvents"),
+      availableEvents.map((event) => ({
+        value: event,
+        label: NOTICE_EVENT_LABELS[event] ?? event,
+        checked: currentEvents.includes(event),
+      })),
+    );
+  } else {
+    el("noticeProducts").replaceChildren();
+    el("noticeEvents").replaceChildren();
+  }
+  renderNoticeMessage();
+  renderCallbackPanel();
+}
+
+async function loadNoticeStatus(expectedEpoch) {
+  if (!token) return;
+  if (noticeFeature === "idle") {
+    noticeFeature = "loading";
+    renderNotice();
+  }
+  try {
+    const result = await post("/v1/notice_status", {});
+    if (epoch !== expectedEpoch) return;
+    if (!isNoticeStatus(result?.data)) {
+      throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
+    }
+    noticeStatus = result.data;
+    noticeFeature = "ready";
+    noticeFeatureError = "";
+    renderNotice();
+    renderAuthBar();
+  } catch (err) {
+    if (epoch !== expectedEpoch) return;
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    if (err?.code === "UNSUPPORTED") {
+      noticeFeature = "unsupported";
+      noticeStatus = null;
+    } else {
+      noticeFeature = "error";
+      noticeStatus = null;
+      noticeFeatureError = formatErrorHint(err?.code, err?.opId);
+    }
+    renderNotice();
+    renderAuthBar();
+  }
+}
+
+async function submitNoticeCallbackData(code, state) {
+  const result = await post("/v1/notice_complete", { code, state });
+  if (!isNoticeStatus(result?.data)) {
+    throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
+  }
+  noticeStatus = result.data;
+  noticeFeature = "ready";
+  noticeFeatureError = "";
+  noticeBeginInfo = null;
+  incomingCallback = null;
+  noticeMessage = "企微身份验证已完成。";
+  noticeMessageKind = "info";
+}
+
+async function handleIncomingCallback() {
+  if (!incomingCallback) return;
+  if (!token) {
+    renderCallbackPanel();
+    return;
+  }
+  noticeBusy = true;
+  noticeMessage = "正在提交企微验证回调…";
+  noticeMessageKind = "info";
+  renderNotice();
+  try {
+    const { code, state } = incomingCallback;
+    await submitNoticeCallbackData(code, state);
+  } catch (err) {
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessageKind = "error";
+  } finally {
+    noticeBusy = false;
+    renderNotice();
+    renderAuthBar();
+  }
+}
+
+el("copyCallbackUrl").onclick = async () => {
+  if (!incomingCallback) {
+    el("callbackCopyStatus").textContent = "当前没有待复制的回调地址。";
+    return;
+  }
+  const copied = await copyText(incomingCallback.url);
+  if (copied) {
+    el("callbackFallbackWrap").hidden = true;
+    el("callbackFallbackInput").value = "";
+    el("callbackCopyStatus").textContent = "已复制完整回调地址，请粘贴到本人 CLI 或已登录的原网页交互输入中完成验证。";
+  } else {
+    el("callbackFallbackInput").value = incomingCallback.url;
+    el("callbackFallbackWrap").hidden = false;
+    el("callbackCopyStatus").textContent = "无法自动复制，请手动选中并复制下方回调地址，不要发送给他人。";
+  }
+};
+
+el("noticeBegin").onclick = async () => {
+  if (!token || noticeBusy) return;
+  noticeBusy = true;
+  noticeMessage = "正在生成企微身份验证链接…";
+  noticeMessageKind = "info";
+  renderNotice();
+  try {
+    const result = await post("/v1/notice_begin", {});
+    const url = safeAuthorizationUrl(result?.data?.authorizationUrl);
+    const expiresAt = result?.data?.expiresAt;
+    if (!url || typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
+      throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
+    }
+    noticeBeginInfo = { authorizationUrl: url, expiresAt };
+    noticeMessage = "已生成企微身份验证链接，请在有效期内用本人企微打开并完成验证。";
+    noticeMessageKind = "info";
+  } catch (err) {
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessageKind = "error";
+  } finally {
+    noticeBusy = false;
+    renderNotice();
+    renderAuthBar();
+  }
+};
+
+el("noticeCopyAuth").onclick = async () => {
+  if (!noticeBeginInfo) return;
+  const copied = await copyText(noticeBeginInfo.authorizationUrl);
+  noticeMessage = copied ? "已复制企微授权链接，请在本人企微中打开。" : "复制失败，请允许浏览器剪贴板权限后重试。";
+  noticeMessageKind = copied ? "info" : "warn";
+  renderNoticeMessage();
+};
+
+el("noticeCompleteForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!token || noticeBusy) return;
+  const raw = el("noticeCallbackInput").value;
+  el("noticeCallbackInput").value = "";
+  const parsed = parseCallbackAddress(raw);
+  if (parsed.error) {
+    noticeMessage = parsed.error;
+    noticeMessageKind = "warn";
+    renderNoticeMessage();
+    return;
+  }
+  noticeBusy = true;
+  noticeMessage = "正在提交企微验证回调…";
+  noticeMessageKind = "info";
+  renderNotice();
+  try {
+    await submitNoticeCallbackData(parsed.code, parsed.state);
+  } catch (err) {
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessageKind = "error";
+  } finally {
+    noticeBusy = false;
+    renderNotice();
+    renderAuthBar();
+  }
+};
+
+el("noticeSubscribeForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!token || noticeBusy) return;
+  const passwordInput = el("noticePassword");
+  const password = passwordInput.value;
+  passwordInput.value = "";
+  if (noticeFeature !== "ready" || noticeStatus?.bound !== true || noticeStatus?.channelEnabled === false) {
+    noticeMessage = "请先完成本人企微身份验证并确认通知渠道已启用。";
+    noticeMessageKind = "warn";
+    renderNoticeMessage();
+    return;
+  }
+  const selected = (container) => Array.from(container.querySelectorAll("input"))
+    .filter((input) => input.type === "checkbox" && input.checked)
+    .map((input) => input.value);
+  const productIds = selected(el("noticeProducts"))
+    .map((value) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0);
+  const events = selected(el("noticeEvents"))
+    .filter((value) => typeof value === "string" && value.length > 0);
+  if (productIds.length === 0) {
+    noticeMessage = "请至少选择一个可授权通知的产品。";
+    noticeMessageKind = "warn";
+    renderNoticeMessage();
+    return;
+  }
+  if (events.length === 0) {
+    noticeMessage = "请至少选择一个可授权通知的事件。";
+    noticeMessageKind = "warn";
+    renderNoticeMessage();
+    return;
+  }
+  if (!password || password.length > 1024) {
+    noticeMessage = "请输入本人禅道密码以重新验证身份。";
+    noticeMessageKind = "warn";
+    renderNoticeMessage();
+    return;
+  }
+  noticeBusy = true;
+  noticeMessage = "正在提交显式通知授权…";
+  noticeMessageKind = "info";
+  renderNotice();
+  try {
+    const result = await post("/v1/notice_subscribe", { productIds, events, password });
+    if (!isNoticeStatus(result?.data)) {
+      throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
+    }
+    noticeStatus = result.data;
+    noticeFeature = "ready";
+    noticeFeatureError = "";
+    noticeMessage = "已保存独立后台通知授权。";
+    noticeMessageKind = "info";
+  } catch (err) {
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessageKind = "error";
+  } finally {
+    passwordInput.value = "";
+    noticeBusy = false;
+    renderNotice();
+    renderAuthBar();
+  }
+};
+
+el("noticeStop").onclick = async () => {
+  if (!token || noticeBusy) return;
+  noticeBusy = true;
+  noticeMessage = "正在停止发送通知…";
+  noticeMessageKind = "info";
+  renderNotice();
+  try {
+    const result = await post("/v1/notice_stop", {});
+    if (result?.data?.stopped !== true) {
+      throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
+    }
+    noticeBeginInfo = null;
+    try {
+      const refreshed = await post("/v1/notice_status", {});
+      if (isNoticeStatus(refreshed?.data)) {
+        noticeStatus = refreshed.data;
+      } else if (noticeStatus) {
+        noticeStatus = { ...noticeStatus, subscribed: false, productIds: [], events: [] };
+      }
+      noticeFeature = "ready";
+      noticeFeatureError = "";
+    } catch (refreshErr) {
+      if (refreshErr?.code === "UNAUTHORIZED" || refreshErr?.code === "AUTH_CHANGED") throw refreshErr;
+      if (noticeStatus) noticeStatus = { ...noticeStatus, subscribed: false, productIds: [], events: [] };
+      noticeFeature = "ready";
+      noticeFeatureError = "";
+    }
+    noticeMessage = "已停止发送通知。";
+    noticeMessageKind = "info";
+  } catch (err) {
+    if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
+      handleAuthRevoked(err);
+      return;
+    }
+    noticeMessage = formatErrorHint(err?.code, err?.opId);
+    noticeMessageKind = "error";
+  } finally {
+    noticeBusy = false;
+    renderNotice();
+    renderAuthBar();
+  }
+};
+
 el("login").onsubmit = async (event) => {
   event.preventDefault();
   el("enter").disabled = true;
@@ -528,16 +1188,25 @@ el("login").onsubmit = async (event) => {
     expiresAt = data.expiresAt;
     view = "work";
     updateViewTabs();
+    noticeStatus = null;
+    noticeFeature = "loading";
+    noticeFeatureError = "";
+    noticeBeginInfo = null;
+    noticeMessage = "";
+    noticeMessageKind = "info";
+    noticeBusy = false;
+    incomingCallback = null;
     el("login").hidden = true;
     el("explain").hidden = true;
     el("sessionActions").hidden = false;
     el("logout").hidden = false;
     el("controls").hidden = false;
     renderAuthBar();
+    renderNotice();
 
     const ok = await loadIdentityAndProducts(currentEpoch);
     if (ok && epoch === currentEpoch) {
-      await query(true);
+      await Promise.all([loadNoticeStatus(currentEpoch), query(true)]);
     }
   } catch (err) {
     el("status").textContent = formatErrorHint(err.code, err.opId);
@@ -554,7 +1223,7 @@ el("recheck").onclick = async () => {
   try {
     const ok = await loadIdentityAndProducts(currentEpoch);
     if (ok && epoch === currentEpoch) {
-      await query(true);
+      await Promise.all([loadNoticeStatus(currentEpoch), query(true)]);
     }
   } finally {
     el("recheck").disabled = false;
@@ -607,5 +1276,9 @@ el("logout").onclick = async () => {
     el("logout").disabled = false;
   }
 };
+
+incomingCallback = captureIncomingCallback();
+renderCallbackPanel();
+void handleIncomingCallback();
 
 window.addEventListener("pagehide", () => showLogin(true));

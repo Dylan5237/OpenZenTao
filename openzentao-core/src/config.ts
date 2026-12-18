@@ -25,8 +25,13 @@ export const configSchema=z.strictObject({
     productIds:z.array(z.int().positive()).optional(),
     ttlSeconds:z.int().min(60).max(28800),
     readOnly:z.boolean(),
+    selfWrites:z.array(z.strictObject({
+      productId:z.int().positive(),actions:z.array(z.enum(teamWriteActions)).min(1),
+      accounts:z.union([z.literal("native-employees"),z.array(userSchema.shape.account).min(1)])
+    })).optional(),
     members:z.array(member).optional()
   }).optional(), nativeUrl:z.string().optional(),
+  personalNotice:z.literal(true).optional(),
   teamNotice:z.enum(["observe","send"]).optional(),
   selfNotice:z.enum(["observe","send"]).optional(),
   port:z.int().min(0).max(65535),users:z.array(userSchema),channel:z.enum(["disabled","simulated","wecom"]),
@@ -34,6 +39,9 @@ export const configSchema=z.strictObject({
   if(c.mode==="production"){
     try{productionUrl(c.nativeUrl??"");}catch{ctx.addIssue({code:"custom",message:"正式实例地址无效"});}
     const a=c.access;
+    if(a?.selfWrites && (a.members || a.accounts!=="native-employees" || c.selfNotice ||
+       a.selfWrites.some(g=>a.productIds && !a.productIds.includes(g.productId))))
+      ctx.addIssue({code:"custom",message:"自助写入范围与访问策略冲突"});
     if(a?.members){
       const keys=new Set<string>(), names=new Set<string>();
       if(c.selfNotice || !Array.isArray(a.accounts) || a.accounts.length)
@@ -50,17 +58,19 @@ export const configSchema=z.strictObject({
           keys.add(pem);
         }catch{ctx.addIssue({code:"custom",message:"本人确认公钥必须有效且独立"});}
       }
-    }else if(a && !a.readOnly)ctx.addIssue({code:"custom",message:"写入需要逐人授权"});
+    }else if(a && !a.readOnly && !a.selfWrites?.length)ctx.addIssue({code:"custom",message:"写入需要逐人授权"});
+    if(c.personalNotice && (c.selfNotice || c.teamNotice || c.channel!=="wecom" || a?.accounts!=="native-employees"))
+      ctx.addIssue({code:"custom",message:"个人通知需要独立的正式员工配置"});
     if(c.teamNotice && (!a?.members || c.selfNotice || c.channel!=="wecom"))
       ctx.addIssue({code:"custom",message:"团队通知需要独立成员名册和企微渠道"});
     if(!c.access || c.users.length || !c.port || (c.selfNotice
       ? c.channel!=="wecom" || c.access.accounts==="native-employees" || c.access.accounts.length!==1 ||
         c.access.productIds?.length!==1 || !["task","bug","product"].every(k=>c.access!.reads.some(r=>r===k))
-      : c.teamNotice?c.channel!=="wecom":c.channel!=="disabled"))
+      : c.teamNotice || c.personalNotice?c.channel!=="wecom":c.channel!=="disabled"))
       ctx.addIssue({code:"custom",message:"正式环境需要个人登录和显式通知模式"});
     return;
   }
-  if(c.access || c.selfNotice || c.teamNotice || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
+  if(c.access || c.personalNotice || c.selfNotice || c.teamNotice || !c.users.length)ctx.addIssue({code:"custom",message:"非正式模式需要独立配置"});
   const unique=(values:string[])=>values.length===new Set(values).size;
   const normalized=c.users.map(u=>u.publicKey.replaceAll("\r\n","\n").trimEnd()+"\n");
   if(!unique(c.users.map(u=>u.tokenHash)) || !unique(c.users.map(u=>[u.account,u.purpose].join("/")))

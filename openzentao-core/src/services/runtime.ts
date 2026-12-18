@@ -1,3 +1,7 @@
+import { NoticeAccess } from "./notice-access.js";
+import { openSelfServiceWecom } from "../wecom/self-service.js";
+import { selfServiceSettingsSchema } from "../wecom/settings.js";
+import { digest, hash } from "../core/trust.js";
 import { join } from "node:path";
 import { ZenTao } from "../api/native.js";
 import { Synthetic } from "../api/synthetic.js";
@@ -8,6 +12,7 @@ import { Authority, changed, readJson } from "../core/trust.js";
 import { Wecom, settingsSchema, teamNotice } from "../wecom/index.js";
 import { configuredTransport, liveSettings, readAppSecret } from "../wecom/configuration.js";
 import { productionNotice } from "../wecom/production.js";
+import { PersonalKeys } from "./personal-keys.js";
 import { Sessions } from "./sessions.js";
 import { Application } from "./application.js";
 
@@ -38,7 +43,7 @@ export function openService(dir:string) {
         const c=current();
         pilot?.users(c);
         return c.access!;
-      },gateway,clock):undefined;
+      },gateway,clock,new PersonalKeys(store)):undefined;
     const auth=new Authority(sessions?()=>({
       users:[...sessions.access().users,...(pilot?.users(current())??[]),...teamUsers()]
     }):current,gateway,clock);
@@ -61,6 +66,64 @@ export function openService(dir:string) {
       ?readAppSecret(dir,join(process.env.CREDENTIALS_DIRECTORY!,"wecom.env"),true)
       :readAppSecret(dir,process.env.OZT_WECOM_SECRET_FILE);
     let channel:Wecom|undefined;
+    if(conf.personalNotice && sessions && gateway instanceof ZenTao){
+      const creds=process.env.CREDENTIALS_DIRECTORY;
+      if(!creds)throw Error("员工通知凭据目录缺失");
+      const key=()=>Buffer.from(readAppSecret(dir,join(creds,"notice.key")),"hex");
+      if(key().length!==32)throw Error("通知授权加密密钥无效");
+      const projection=new NoticeAccess(store,gateway,key);
+      const check=()=>{const c=current();if(!c.personalNotice)changed();return c;};
+      const {service,channel:personal}=openSelfServiceWecom({
+        store,config:check,settings:()=>selfServiceSettingsSchema.parse(readJson(join(dir,"wecom.json"))),
+        projection,personalAuthority:auth,now:clock,nativeOrigin:process.env.OZT_NATIVE_WEB_ORIGIN!,
+        callbackUrl:conf.access!.origin+"/",secret:()=>readAppSecret(dir,join(creds,"wecom.env"),true),
+        assertCurrent:user=>{
+          check();
+          if(!sessions.access().users.some(u=>digest(u)===digest(user)))changed();
+        }
+      });
+      personal.recoverInterrupted();
+      const app=new Application(store,auth,personal,sessions);
+      const pending=new Map<string,symbol>();
+      app.personalNotice=async(name,raw,token)=>{
+        const p=auth.bind(token).principal;
+        const user=sessions.access().users.find(u=>u.tokenHash===hash(token));
+        if(!user)changed();
+        check();
+        if(name==="notice_stop"){
+          pending.delete(p.account);
+          return store.transaction(()=>{
+            const result=service.stop(user,undefined,raw);
+            projection.stop(p.account);
+            return result;
+          });
+        }
+        const subscription=name==="notice_subscribe"?Symbol():undefined;
+        if(subscription)pending.set(p.account,subscription);
+        try{
+          const access=subscription?await projection.prepare(p.account,raw):undefined;
+          const ctx=await auth.load(p);
+          await auth.recheck(ctx,true);
+          check();
+          if(access){
+            if(pending.get(p.account)!==subscription)changed();
+            return store.transaction(()=>{
+              const result=service.subscribe(user,ctx.snapshot,access.scope);
+              access.save();
+              return result;
+            });
+          }
+          switch(name){
+            case "notice_begin":return service.beginBinding(user,ctx.snapshot,raw);
+            case "notice_complete":return service.completeBinding(user,ctx.snapshot,raw);
+            default:return service.status(user,ctx.snapshot,raw);
+          }
+        }finally{
+          if(subscription && pending.get(p.account)===subscription)pending.delete(p.account);
+        }
+      };
+      return {conf,gateway,app,auth,store,channel:personal,sessions};
+    }
     if(conf.channel!=="disabled"){
       try{
         const transport=configuredTransport(conf,readSettings,clock,secret);

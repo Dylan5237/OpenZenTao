@@ -279,13 +279,23 @@ trait OztProjection
             // A visible task can still need confirmation after its story was deleted.
             // Keep only the version used by the native task view, never the deleted relation.
             $deletedStoryVersions = [];
-            $bound = $this->noticeProduct === null ? '' : " AND IF(t.story>0,s.product,m.root) IN ($productIds)";
+            $taskProduct = 'IF(t.story>0,s.product,m.root)';
+            $productJoin = $bound = '';
+            if ($this->noticeProduct === null) {
+                // Count every native execution/product link, including products outside the viewer's scope.
+                $productJoin = ' LEFT JOIN (SELECT project,MIN(product) product FROM ' . TABLE_PROJECTPRODUCT .
+                    " WHERE project IN ($sprintIds) GROUP BY project HAVING COUNT(DISTINCT product)=1 AND MIN(product)>0
+                    ) soleProduct ON soleProduct.project=t.execution";
+                $taskProduct = "IF(t.story=0 AND t.module=0,soleProduct.product,$taskProduct)";
+            } else {
+                $bound = " AND $taskProduct IN ($productIds)";
+            }
             $taskData = $this->rows('SELECT t.id,t.project,t.execution,t.story,t.parent,t.isParent,t.name,t.type,t.mode,t.status,
                 t.assignedTo,t.openedBy,t.estimate,t.deadline,t.estStarted,t.lastEditedDate,t.left,t.consumed,t.storyVersion,
-                t.module,t.closedReason,t.finishedBy,IF(t.story>0,s.product,m.root) product,
+                t.module,t.closedReason,t.finishedBy,' . $taskProduct . ' product,
                 IF(s.deleted=\'1\' AND s.status=\'active\',s.version,0) deletedStoryVersion
                 FROM ' . TABLE_TASK . ' t LEFT JOIN ' . TABLE_STORY . ' s ON s.id=t.story LEFT JOIN ' .
-                TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0'
+                TABLE_MODULE . " m ON m.id=t.module AND m.type='story' AND m.deleted='0' $productJoin
                 WHERE t.execution IN ($sprintIds) AND t.isTpl='0' AND t.vision='rnd' AND t.deleted='0' $bound ORDER BY t.id");
             foreach ($taskData as $r) {
                 $p=(int)$r['product']; $e=(int)$r['execution']; $project=(int)$r['project'];
@@ -299,8 +309,11 @@ trait OztProjection
                     continue;
                 }
                 $actions=[];
-                if ($this->projectCan($project,'task','edit')) array_push($actions, 'task.reschedule','task.relink');
-                if ($this->projectCan($project,'task','assignTo') && $this->projectCan($project,'task','edit')) $actions[]='task.assign';
+                // Execution-level product evidence is only used for reads of standalone tasks.
+                if ((int)$r['story'] > 0 || (int)$r['module'] > 0) {
+                    if ($this->projectCan($project,'task','edit')) array_push($actions, 'task.reschedule','task.relink');
+                    if ($this->projectCan($project,'task','assignTo') && $this->projectCan($project,'task','edit')) $actions[]='task.assign';
+                }
                 $closedReason=trim((string)$r['closedReason']);
                 $finishedBy=$this->accountName($r['finishedBy']);
                 if ($finishedBy !== null && !isset($visibleAccounts[$p][$finishedBy])) $finishedBy = null;
@@ -331,6 +344,7 @@ trait OztProjection
         foreach ($executions as $byProduct) foreach ($byProduct as $item) $rows[]=$item;
         foreach ([$members,$stories,$plans,$tasks] as $group) foreach ($group as $item) $rows[]=$item;
         $this->quality($rows,$allow,$productIds,$projects,$executions,$stories,$tasks,$gaps);
+        $unmarkedProductGaps = array_diff_key($productGaps, $productRowIndex);
         foreach ($productRowIndex as $p => $index) {
             if (!isset($productGaps[$p])) continue;
             $rows[$index]['gaps'][] = 'TASK_PROGRESS_PARTIAL';
@@ -340,12 +354,14 @@ trait OztProjection
             if (isset($productGaps[$row['productId']]) && !isset($productRowIndex[$row['productId']])
                 && in_array($row['kind'], ['story','plan','member','execution'], true)) {
                 $row['gaps'][]='TASK_PROGRESS_PARTIAL';
+                unset($unmarkedProductGaps[$row['productId']]);
             }
             foreach (['planIds','storyIds','executionIds','relatedIds','gaps'] as $key) {
                 if (isset($row[$key])) $row[$key] = array_values(array_unique($row[$key]));
             }
         }
         unset($row);
+        if ($unmarkedProductGaps) $gaps[] = 'TASK_PROGRESS_PARTIAL';
         if ($this->missingExecutionScope) $gaps[] = 'EXECUTION_SCOPE_INCOMPLETE';
         $gaps=array_values(array_unique($gaps));
         if ($this->noticeProduct !== null) {
