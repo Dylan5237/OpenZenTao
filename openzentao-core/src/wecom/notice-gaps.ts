@@ -26,6 +26,13 @@ export function blockingNoticeGaps(
   gaps: readonly string[],
 ): string[] {
   return gaps.filter(gap => {
+    // The native projection omits unassigned product rows before returning tasks.
+    // Personal reminders use only verified rows, never aggregate progress.
+    if ((gap === "TASK_PRODUCT_UNVERIFIED" || gap === "TASK_PROGRESS_PARTIAL") &&
+        events.length && events.every(event => event === "task_assigned" || event === "task_today" ||
+          event === "task_due" || event === "task_overdue" || event === "task_digest" || event === "task_rescheduled")) {
+      return false;
+    }
     const scope = SCOPED_GAPS[gap];
     if (!scope) return true;
     return events.some(event => {

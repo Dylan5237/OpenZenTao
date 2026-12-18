@@ -135,7 +135,7 @@ test("通知缺口按事件所需数据判断，未知与全局缺口默认阻�
   assert.deepEqual(blockingNoticeGaps(["task_assigned", "design_handoff"], ["STORY_TYPE_RESTRICTED"]), ["STORY_TYPE_RESTRICTED"]);
   assert.deepEqual(
     blockingNoticeGaps(["task_assigned"], ["STORY_TYPE_RESTRICTED", "FUTURE_UNKNOWN_GAP", "TASK_PROGRESS_PARTIAL"]),
-    ["FUTURE_UNKNOWN_GAP", "TASK_PROGRESS_PARTIAL"],
+    ["FUTURE_UNKNOWN_GAP"],
   );
   assert.deepEqual(blockingNoticeGaps(["unknown_event"], ["STORY_TYPE_RESTRICTED"]), ["STORY_TYPE_RESTRICTED"]);
 });
@@ -144,9 +144,15 @@ test("仅 STORY_TYPE_RESTRICTED 时任务通知仍能发现并投递", async t =
   const w = fixture(t);
   const alice = w.user("alice", [1]);
   await w.bind(alice);
-  w.subscribe(alice, [1], ["task_assigned"]);
+  const gaps = ["STORY_TYPE_RESTRICTED", "TASK_PRODUCT_UNVERIFIED", "TASK_PROGRESS_PARTIAL"];
+  const events = ["task_assigned", "task_today", "task_due", "task_overdue", "task_digest", "task_rescheduled"];
+  assert.deepEqual(blockingNoticeGaps(events, gaps), []);
+  assert.equal(blockingNoticeGaps(["manager_rescheduled"], gaps).length, 2);
+  const snapshot = w.snapshot("alice", gaps);
+  assert.throws(() => w.service.subscribe(alice, snapshot, { productIds: [2], events: ["task_assigned"] }));
+  w.service.subscribe(alice, snapshot, { productIds: [1], events: ["task_assigned"] });
   w.task("alice", 11, 1);
-  w.gaps = () => ["STORY_TYPE_RESTRICTED"];
+  w.gaps = () => gaps;
   const baseline = await w.channel.tick();
   assert.equal(baseline.generated, 0);
   assert.equal(baseline.ok, true, JSON.stringify(baseline));
@@ -166,7 +172,7 @@ test("仅 STORY_TYPE_RESTRICTED 时任务通知仍能发现并投递", async t =
 test("未知、全局和任务缺口仍阻止任务通知发现与投递", async t => {
   for (const gaps of [
     ["STORY_TYPE_RESTRICTED", "FUTURE_UNKNOWN_GAP"],
-    ["TASK_PROGRESS_PARTIAL"],
+    ["EXECUTION_SCOPE_INCOMPLETE"],
     ["STORY_TYPE_RESTRICTED", "TASK_DEADLINE_HISTORY_INCOMPLETE"],
   ]) {
     const w = fixture(t);
