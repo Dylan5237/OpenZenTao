@@ -979,7 +979,7 @@ test("旧会话在途的停发请求在每次 await 后都被丢弃", async () =
   }
 });
 
-for (const statusCode of [401,503]) test("通知状态读取故障时有效本人会话仍可调用停发 "+statusCode, async () => {
+for (const [statusCode,coreValid] of [[401,true],[401,false],[503,true]]) test("通知状态故障清除旧数据并按 Core 会话保留停发 "+statusCode+" "+coreValid, async () => {
   const token = "C".repeat(40);
   let statusAvailable = false;
   let nativeDown = false;
@@ -988,7 +988,7 @@ for (const statusCode of [401,503]) test("通知状态读取故障时有效本�
     url: "https://core.example.test/",
     fetchImpl: async (call) => {
       if (call.path === "/session/login") return ok({ account: call.body.account, token, expiresAt: Date.now() + 3600_000 });
-      if (call.path === "/v1/notice_session") return ok({canStop:true});
+      if (call.path === "/v1/notice_session") return coreValid ? ok({canStop:true}) : apiError("UNAUTHORIZED",401);
       if (nativeDown && call.path === "/v1/whoami") return apiError("UNAUTHORIZED",401);
       if (call.path === "/v1/whoami") return ok({ account: "carol", expiresAt: Date.now() + 3600_000, mode: "production" });
       if (call.path === "/v1/capabilities") {
@@ -1002,8 +1002,9 @@ for (const statusCode of [401,503]) test("通知状态读取故障时有效本�
         return ok({ items: [{ id: 1, title: "产品一" }], page: 1, limit: 100, total: 1, hasMore: false });
       }
       if (call.path === "/v1/my_work") {
-        return ok({ items: [], page: 1, limit: 20, total: 0, hasMore: false, pageStamp: "6".repeat(64) });
+        return ok({ items: [{id:731,kind:"task",title:"旧任务",productId:1}], page: 1, limit: 20, total: 1, hasMore: false, pageStamp: "6".repeat(64) });
       }
+      if (call.path === "/v1/get_detail") return ok({id:731,kind:"task",title:"旧任务",productId:1});
       if (call.path === "/v1/notice_status") {
         if (!statusAvailable) return apiError(statusCode===401?"UNAUTHORIZED":"UPSTREAM_UNAVAILABLE", statusCode);
         return ok({
@@ -1028,9 +1029,23 @@ for (const statusCode of [401,503]) test("通知状态读取故障时有效本�
     assert.equal(harness.elements.get("noticeStop").disabled, false);
 
     if(statusCode===401){
+      const get=id=>harness.elements.get(id);
+      get("items").children[0].children[1].listeners.get("click")[0]();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.match(get("detailTitle").textContent, /#731/);
+      assert.match(get("authIdentity").textContent, /carol/);
       nativeDown=true;
       await harness.elements.get("recheck").onclick();
-      assert.equal(harness.elements.get("noticeSection").hidden,false);
+      for(const id of ["detailTitle","authIdentity","detailStatus","noticeAuthExpiry","account"])
+        assert.equal(id==="account"?get(id).value:get(id).textContent,"",id);
+      for(const id of ["authBadges","detailGrid","items","noticeProducts","noticeEvents"])
+        assert.equal(get(id).children.length,0,id);
+      assert.equal(get("noticeSection").hidden,!coreValid);
+      if(!coreValid){
+        assert.equal(get("login").hidden,false);
+        assert.equal(stopCalls.length,0);
+        return;
+      }
       assert.equal(harness.elements.get("controls").hidden,true);
       assert.equal(harness.elements.get("noticeStop").disabled,false);
     }

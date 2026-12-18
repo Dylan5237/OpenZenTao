@@ -283,6 +283,7 @@ function renderAuthBar() {
 
 function clearDetail() {
   el("detailPanel").hidden = true;
+  el("detailTitle").textContent = "";
   el("detailGrid").replaceChildren();
   el("detailStatus").textContent = "";
 }
@@ -342,6 +343,11 @@ function showLogin(clearAccountInput = false) {
   el("callbackFallbackInput").value = "";
   el("callbackCopyStatus").textContent = "";
   el("permissionSummary").textContent = "";
+  el("authIdentity").textContent = "";
+  el("authBadges").replaceChildren();
+  el("noticeAuthExpiry").textContent = "";
+  el("status").textContent = "";
+  totalCount = 0;
   if (clearAccountInput) {
     el("account").value = "";
   }
@@ -358,7 +364,7 @@ function updateViewTabs() {
 
 async function handleAuthRevoked(err) {
   const prior = token;
-  showLogin(false);
+  showLogin(true);
   const clearedEpoch = epoch;
   if (prior) {
     el("login").hidden = true;
