@@ -6,73 +6,263 @@
 <meta name="referrer" content="no-referrer">
 <script type="module" src="/access.js"></script>
 <style>
-:root{font:15px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;color:#163237;background:#f4f7f6;--accent:#08634f;--accent-hover:#064f3f;--border:#dbe6e1;--muted:#526962;--surface:#f8fbfa;--warn-bg:#fff8db;--warn-border:#d4a72c;--err-bg:#ffebe9;--err-border:#cf222e;--err-text:#82071e;--ok-bg:#eaf7f1;--ok-border:#2d8a68}
+:root{color-scheme:light;font:15px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;color:#191d45;background:#f6f8ff;--accent:#5646ee;--accent-hover:#4034ca;--border:#e1e5f4;--muted:#626984;--surface:#f7f8ff;--warn-bg:#fff8db;--warn-border:#d4a72c;--err-bg:#ffebe9;--err-border:#cf222e;--err-text:#82071e;--ok-bg:#efedff;--ok-border:#b9b3ff}
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0}main{max-width:980px;margin:auto;padding:32px 4% 48px}
 header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{font-weight:750;letter-spacing:-.4px;font-size:22px;margin-bottom:8px}header span,small{font-size:13px;color:var(--muted);font-weight:400}
 h1{margin:0;font-size:24px}h2{margin:0 0 10px;font-size:17px}h3{margin:0 0 8px;font-size:15px}
 section{border:1px solid var(--border);background:#fff;border-radius:14px;margin:20px 0;padding:24px}
-input,select,button{display:block;font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #afc6c0;background:#fff;color:inherit}
+input,select,button{display:block;font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #ccd2ea;background:#fff;color:inherit}
 input,select{width:100%;margin-top:5px}label{flex:1;min-width:160px;font-size:13px;color:var(--muted)}
 button{cursor:pointer;color:#fff;background:var(--accent);border:1px solid var(--accent);white-space:nowrap}
 button:hover:enabled{background:var(--accent-hover)}
-button.secondary{background:#fff;color:#163237;border-color:#afc6c0}
+button.secondary{background:#fff;color:#191d45;border-color:#ccd2ea}
 button.secondary:hover:enabled{background:var(--surface)}
 button.danger{background:#fff;color:var(--err-text);border-color:#e2a3a8}
 button.danger:hover:enabled{background:var(--err-bg)}
 button:disabled{opacity:.55;cursor:wait}
-form{align-items:end!important}p{color:#48635c;margin:8px 0}
+form{align-items:end!important}p{color:#535c7b;margin:8px 0}
 ul{list-style:none;padding:0;margin:12px 0 0}
-li{border-top:1px solid #e0eae5;padding:12px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+li{border-top:1px solid #e4e6f4;padding:12px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .item-main{flex:1;min-width:220px;overflow-wrap:anywhere}
-.item-title{font-weight:500;color:#163237}
+.item-title{font-weight:500;color:#191d45}
 .item-meta{font-size:13px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
-.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;background:var(--surface);border:1px solid var(--border);color:#234942;margin-right:6px}
-.badge.ok{background:var(--ok-bg);border-color:var(--ok-border);color:#0c513b}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;background:var(--surface);border:1px solid var(--border);color:#394167;margin-right:6px}
+.badge.ok{background:var(--ok-bg);border-color:var(--ok-border);color:#4638c6}
 .badge.warn{background:var(--warn-bg);border-color:var(--warn-border);color:#6e4f00}
 .auth-bar{margin:14px 0;padding:12px 14px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:grid;gap:6px;font-size:13px}
 .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:14px 0 8px}
 .tabs{display:flex;gap:8px;flex-wrap:wrap}
-.tab{background:#fff;color:#163237;border-color:#afc6c0}
+.tab{background:#fff;color:#191d45;border-color:#ccd2ea}
 .tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
-.alert{margin:12px 0;padding:10px 12px;border-radius:8px;font-size:13px;border:1px solid var(--border);background:var(--surface);color:#163237}
+.alert{margin:12px 0;padding:10px 12px;border-radius:8px;font-size:13px;border:1px solid var(--border);background:var(--surface);color:#191d45}
 .alert.warn{background:var(--warn-bg);border-color:var(--warn-border);color:#5c4200}
 .alert.error{background:var(--err-bg);border-color:var(--err-border);color:var(--err-text)}
 .detail-panel{margin-top:16px;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface)}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 14px;margin-top:8px;font-size:13px}
 .detail-kv{display:grid;gap:2px}.detail-k{font-size:12px;color:var(--muted)}.detail-v{font-weight:500;overflow-wrap:anywhere}
 #status{font-size:14px;color:#80551b;margin:10px 0}
-strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;border-radius:4px;font-size:13px}a{color:#075744}
+strong{font-weight:600}code{color:#4638c6;background:#f2f2ff;padding:1px 5px;border-radius:4px;font-size:13px}a{color:#4638c6}
 .guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
 .guide-card{border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);font-size:13px}
 .guide-card p{margin:6px 0}
 .notice-panel{margin-top:12px;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:grid;gap:10px}
 .notice-panel h3{margin:0}
 .check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 12px;margin:8px 0 4px}
-.check-grid label{display:flex;align-items:center;gap:6px;font-size:13px;color:#163237;min-width:0}
+.check-grid label{display:flex;align-items:center;gap:6px;font-size:13px;color:#191d45;min-width:0}
 .check-grid input[type=checkbox]{width:auto;margin:0;padding:0}
 #noticeMessage{margin:0}
+.hero{text-align:center;position:relative;padding:8px 0 18px}.hero svg{width:90px;filter:drop-shadow(0 10px 12px #6248fc38);animation:pop .65s both}.hero path{stroke-dasharray:90;animation:draw .5s .25s both}.hero i{position:absolute;top:58px;left:50%;width:6px;height:12px;border-radius:2px;animation:fly 1.6s both;pointer-events:none}@keyframes pop{0%{transform:scale(.2);opacity:0}65%{transform:scale(1.14)}}@keyframes draw{from{stroke-dashoffset:90}to{stroke-dashoffset:0}}@media(prefers-reduced-motion:reduce){*{animation:none!important}.hero i{display:none}}
+
+body{background:radial-gradient(ellipse at 50% 15%,#eaeaff,transparent 55%),#f6f8ff;min-height:100vh}
+main{max-width:1100px;padding:24px 4% 52px}
+header{margin-bottom:30px}header b{color:#5646ee}
+h1{text-align:center;font-size:30px}
+nav{display:flex;align-items:center;justify-content:center;gap:12px;margin:24px auto 36px}
+nav span{color:var(--muted);white-space:nowrap;font-size:14px}
+nav b{display:inline-grid;place-items:center;background:#e4e7f3;border-radius:50%;width:26px;height:26px;margin-right:7px}
+nav i{height:2px;background:#d8ddf1;width:6%}
+nav .current,nav .done{color:#4536cb;font-weight:600}
+nav .current b,nav .done b,.primary{background:linear-gradient(115deg,#4766ff,#7341ea);color:white}
+nav .current b{box-shadow:0 0 0 5px #dedfff}
+.card,.box{display:grid;grid-template-columns:38% minmax(0,1fr);background:white;border:1px solid var(--border);border-radius:20px;overflow:hidden;box-shadow:0 16px 45px #262e7c0a}
+aside{display:grid;place-items:center;background:linear-gradient(145deg,#eef6ff,#ece9ff)}
+aside svg{width:84%;max-width:310px}
+.card section{padding:36px;margin:0;border:0}
+h2{font-size:22px}
+#login{display:grid;grid-template-columns:1fr;gap:16px;margin-top:22px}
+input,select{font-size:15px;padding:12px}
+input[type=checkbox]{accent-color:var(--accent)}
+button{min-height:42px}
+:focus-visible{outline:3px solid #968fff;outline-offset:3px}
+#noticeAuthLink{display:inline-block;padding:10px 16px;border-radius:8px;text-decoration:none}
+#noticeBegin,#enter,#noticeSubscribe{background:linear-gradient(115deg,#4766ff,#6944ed)}
+#noticeBegin:hover,#enter:hover,#noticeSubscribe:hover{filter:brightness(.93)}
+#noticeSection:has(#noticeAuthPanel:not([hidden])) #noticeBegin{background:white;color:var(--accent)}
+#noticeSubscribeForm{padding:0;border:none;background:white;gap:18px}
+.check-grid label{gap:10px;min-height:32px;font-size:14px}
+#status:empty{display:none}
+#status{max-width:100%;overflow-wrap:anywhere}
+details{margin-top:22px}
+summary{cursor:pointer;color:#474497;padding:12px 0;font-weight:600}
+#finish{margin:0;padding:0;background:none;border:0}
+#finish h2{margin-top:26px}
+.hero{overflow:hidden}.hero h2{font-size:42px;margin:0!important}
+.box{grid-template-columns:30% minmax(0,1fr);margin-top:22px;overflow:visible}
+#sceneList{background:#fafaff;border-radius:20px 0 0 20px;border-right:1px solid var(--border);padding:20px 16px}
+#sceneList h3{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700;color:#242451;margin:26px 0 10px;padding-left:6px}
+#sceneList h3::before{content:'';width:4px;height:16px;border-radius:3px;background:#6857ee}
+#sceneList h3:first-child{margin-top:0}
+#sceneList button{display:block;width:100%;text-align:left;background:transparent;color:#40486c;border:0;min-height:48px;margin:6px 0;padding:12px 10px 12px 38px;white-space:normal}
+#sceneList button:hover{background:#f0efff}
+#sceneList button[aria-pressed=true]{background:#eae9ff;color:#4737cc;font-weight:650}
+#sceneList button[aria-pressed=true]:after{content:'›';float:right}
+#sceneBody{padding:32px;align-self:start;position:sticky;top:12px}
+#sceneTitle{font-size:20px;margin:0}
+#prompt{background:#f5f6fd;padding:22px;border-radius:12px;line-height:2;margin-top:22px;user-select:all;color:#292e56}
+main:has(#callbackCopyPanel:not([hidden])) > :is(.card,nav,h1){display:none}
+@media(max-width:760px){.card{display:block}aside{display:none}.card section,#sceneBody{padding:20px}.box{grid-template-columns:36% 1fr}#sceneList{padding:14px 6px}#sceneList button{padding-left:30px;font-size:14px}nav{gap:6px}nav b{display:grid;margin:0 auto 6px}nav span{font-size:12px}}
+#sceneBody .row{margin-bottom:22px}
+#sceneBody #prompt{margin-top:0}
+#copyStatus{color:var(--accent);font-size:14px;margin-top:12px}
+#finish:not([hidden]) ~ #status{display:none}
+@media(prefers-reduced-motion:reduce){.hero i{display:none}}
+header button{font-size:14px;font-weight:500;letter-spacing:0;min-height:38px}
+#manage{margin:14px auto 0;background:transparent;border:none;color:var(--accent)}
+#manage:hover{background:#eaeaff}
+#noticeState:empty{display:none}
+.hero i{opacity:0}
+@keyframes fly{0%{transform:translate(0,0);opacity:0}25%{opacity:1}100%{transform:translate(var(--x),var(--y)) rotate(310deg);opacity:0}}
+#noticeSection:has(#noticeSubscribeForm:not([hidden])) #noticeBadges{display:none}
+
+#noticeSubscribeForm{margin-top:8px;gap:12px}
+#noticeSubscribeForm .item-meta{margin:0}
+#noticeSection:has(#noticeSubscribeForm:not([hidden])) .toolbar:has(#noticeBegin[hidden]+#noticeStop[hidden]){display:none}
+
+main:has(#finish:not([hidden])) h1{display:none}
+main:has(#finish:not([hidden])) nav{margin:14px auto 18px}
+main:has(#finish:not([hidden])) header{margin-bottom:15px}
+#finish>h2,#finish>p{text-align:center}
+#finish>h2{font-size:26px;margin:10px 0}
+#finish .hero{padding-bottom:0}
+#finish .hero h2{margin:0;font-size:36px}
+#finish .hero svg{width:78px}
+#deck{position:relative;isolation:isolate;width:88%;margin:30px auto 0;perspective:1200px}
+#deck:before,#deck:after{content:"";position:absolute;inset:8% -2.5% 85px;background:#ede6ff;border:1px solid #d4c3ff;transform:rotate(-4deg);border-radius:20px;z-index:-1;box-shadow:0 6px 14px #4734ae10}
+#deck:after{background:#e0efff;border-color:#bedbff;transform:rotate(4deg);z-index:-2}
+#drawCard{display:grid;grid-template-columns:31% minmax(0,1fr);align-items:center;padding:20px;gap:28px;background:white;border:1px solid #c7ccff;box-shadow:0 12px 32px #34318a1c;border-radius:20px;transform-origin:50% 90%}
+#drawArt{display:grid;place-items:center;background:linear-gradient(140deg,#f1f6ff,#f4efff);border-radius:14px;height:100%;min-height:230px}
+#drawArt svg{width:96%;max-width:260px}
+#drawContent{padding:8px 10px 8px 0}
+#drawTitle{font-size:23px;margin:10px 0}
+#drawPrompt{background:#f1f4ff;padding:14px 18px;border-radius:10px;line-height:1.8;color:#303863;user-select:all;margin-bottom:18px}
+#drawActions{display:flex;flex-wrap:wrap;gap:12px}
+#drawActions button{display:flex;align-items:center;gap:8px;padding:10px 18px}
+#drawActions svg{width:17px;stroke:currentColor;fill:none;stroke-width:1.8}
+#drawStatus{text-align:center;color:var(--accent);font-size:14px;min-height:24px;margin:22px 0 0}
+#moreScenes,#returnDeck{margin:0 auto;background:transparent;color:var(--accent);border:0;font-weight:600}
+#moreScenes:hover,#returnDeck:hover{background:#ebeaff}
+@media(max-width:900px){#drawCard{gap:14px;padding:14px;grid-template-columns:27% minmax(0,1fr)}#drawActions button{padding:9px 12px}#drawArt{min-height:190px}}
+@media(max-width:620px){#deck{width:94%}#drawCard{display:block;padding:18px}#drawArt{display:none}#drawContent{padding:0}#finish>h2{font-size:21px}}
 </style>
 <main>
-<header>OpenZenTao <span>1.0　/　员工个人接入</span></header>
-
-<section>
-  <div class="row">
-    <h1 id="title">查看我的工作</h1>
-    <div class="row" id="sessionActions" hidden>
+<header><div><b>◈</b> OpenZenTao</div><div class="row" id="sessionActions" hidden>
       <button id="recheck" type="button" class="secondary">复核授权</button>
       <button id="logout" type="button" class="danger" hidden>退出并撤销会话</button>
-    </div>
+    </div></header>
+<section id="callbackCopyPanel" hidden>
+  <h2>完成本人企微验证</h2>
+  <div class="alert warn">已立即清除地址栏中的验证参数。当前页面没有原登录会话，请复制完整回调地址，粘贴到本人 CLI 或已登录的原网页交互输入中完成验证。请勿把回调地址发送给他人。</div>
+  <div class="toolbar">
+    <button id="copyCallbackUrl" type="button">复制完整回调地址</button>
   </div>
-  <p id="explain">使用本人禅道账号登录，查看在原生禅道与 Core 均有权访问的未关闭工作与本人提出的需求，并管理本人独立后台通知授权。可用范围按当前账号实际权限显示。</p>
+  <label id="callbackFallbackWrap" hidden>无法自动复制时，请手动选中并复制此地址
+    <input id="callbackFallbackInput" type="text" readonly autocomplete="off" spellcheck="false">
+  </label>
+  <p id="callbackCopyStatus" class="item-meta" role="status" aria-live="polite"></p>
+</section>
 
-  <form class="row" id="login" method="post" action="/session/login">
+
+<h1>开通企微通知</h1>
+<nav aria-label="开通进度"><span id="step1"><b id="number1">1</b>登录禅道</span><i></i><span id="step2"><b id="number2">2</b>关联企微</span><i></i><span id="step3"><b id="number3">3</b>通知配置</span><i></i><span id="step4"><b id="number4">4</b>完成</span></nav>
+<div class="card" id="wizard">
+<aside aria-hidden="true"><svg viewBox="0 0 240 240"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="#98c8ff"/><stop offset="1" stop-color="#7859ee"/></linearGradient></defs><circle cx="120" cy="120" r="106" fill="#fff" opacity=".48"/><g transform="rotate(-12 120 120)"><rect x="33" y="68" width="174" height="118" rx="19" fill="url(#a)"/><path d="M36 84L120 143 204 84" fill="#cbd8ff" stroke="white" stroke-width="3"/><path d="M37 176L96 126M203 176L144 126" stroke="#fff" stroke-width="2"/></g><path d="M99 73L211 19 165 119 147 81Z" fill="url(#a)" stroke="white" stroke-width="3"/><path d="M147 81L211 19" stroke="#fff" stroke-width="2"/></svg></aside>
+<section id="loginPanel">
+<h2>登录禅道</h2><div id="loginStatus"></div>
+<p id="explain">使用本人禅道账号登录，OpenZenTao 即可识别你的身份和可访问的产品。</p>
+<form id="login" method="post" action="/session/login">
     <label>禅道账号<input id="account" autocomplete="username" required maxlength="60"></label>
     <label>密码<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-    <button id="enter" type="submit">登录并查询</button>
+    <button id="enter" type="submit">登录并继续 →</button>
   </form>
 
-  <div id="authBar" class="auth-bar" hidden>
+
+</section>
+<section id="noticeSection" hidden>
+  <h2 id="stepTitle">关联企业微信</h2>
+  <button id="cancelEdit" class="secondary" hidden>返回完成页</button><div id="noticeBadges"></div>
+  <div id="noticeState" class="alert" role="status" aria-live="polite"></div>
+  <div id="noticeMessage" class="alert" hidden></div>
+  <div class="toolbar">
+    <button id="noticeBegin" type="button">开始企微身份验证</button>
+    <button id="noticeStop" type="button" class="danger">停止发送通知</button>
+  </div>
+  <div id="noticeAuthPanel" class="notice-panel" hidden>
+    <h3>使用本人企业微信扫码</h3>
+    <p id="noticeAuthExpiry" class="item-meta"></p>
+    <div class="toolbar">
+      <a id="noticeAuthLink" class="primary" target="_blank" rel="noopener noreferrer">打开企微扫码页 ↗</a>
+      <button id="noticeCopyAuth" type="button" class="secondary">复制授权链接</button>
+    </div>
+    <p class="item-meta">扫码后，请在新页面复制回调地址，返回此页粘贴。请勿将地址发给他人。</p>
+  </div>
+  <form id="noticeCompleteForm" class="notice-panel">
+    <h3>扫码后，回到这里完成验证</h3>
+    <label>粘贴完整回调地址（仅在本页交互提交，不写入浏览器存储）
+      <input id="noticeCallbackInput" type="text" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="/?code=...&amp;state=...">
+    </label>
+    <button id="noticeComplete" type="submit" class="secondary">完成企微身份验证</button>
+  </form>
+  <form id="noticeSubscribeForm" class="notice-panel">
+
+    <p class="item-meta">选择要接收的提醒，再输入本人禅道密码确认。关闭网页后仍能收到通知。</p>
+    <div><strong>产品范围</strong><div id="noticeProducts" class="check-grid"></div></div>
+    <div><strong>事件范围</strong><div id="noticeEvents" class="check-grid"></div></div>
+    <label>本人禅道密码
+      <input id="noticePassword" type="password" autocomplete="off" maxlength="1024" spellcheck="false">
+    </label>
+    <button id="noticeSubscribe" type="submit">确认开通</button>
+  </form>
+</section>
+
+</div>
+<div id="finish" hidden><div class="hero" id="hero" role="status"><svg viewBox="0 0 100 100"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#709aff"/><stop offset="1" stop-color="#6633ef"/></linearGradient></defs><circle cx="50" cy="50" r="48" fill="url(#g)"/><path d="M26 51L43 68 75 33" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/></svg><h2>完成！</h2><p>企微通知已开通，关闭网页后也能收到你订阅的提醒。</p><button id="manage">管理通知 →</button></div><h2>接下来，打造自己的专属禅道</h2><p>复制提示词，粘贴到你的本地 AI 助手中。</p>
+<div id="deck">
+  <div id="drawCard">
+    <div id="drawArt"><svg viewBox="0 0 250 240" aria-hidden="true">
+<defs>
+ <linearGradient id="paper" x2=".7" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d2dfff"/></linearGradient>
+ <linearGradient id="ink" x2="1" y2=".8"><stop stop-color="#81bcff"/><stop offset="1" stop-color="#7051ed"/></linearGradient>
+ <linearGradient id="rim" x2="1" y2="1"><stop stop-color="#cecaff"/><stop offset="1" stop-color="#5049cf"/></linearGradient>
+</defs>
+<ellipse cx="125" cy="202" rx="94" ry="9" fill="#aba9fa" opacity=".28"/>
+<g transform="rotate(-10 120 116)">
+ <rect x="49" y="45" width="161" height="141" rx="21" fill="url(#rim)"/>
+ <rect x="42" y="39" width="160" height="141" rx="20" fill="url(#paper)" stroke="#a7b5ff" stroke-width="2"/>
+ <path d="M42 80V59Q42 39 62 39H182Q202 39 202 59V80Z" fill="url(#ink)"/>
+ <path d="M80 31v20m82-20v20" stroke="#554ad0" stroke-width="13" stroke-linecap="round"/>
+ <path d="M78 30v18m82-18v18" stroke="#c1caff" stroke-width="6" stroke-linecap="round"/>
+ <path d="M73 102h100M73 128h100M73 154h100" stroke="#afbbf9" stroke-width="15" stroke-linecap="round" stroke-dasharray="3 29"/>
+ <rect x="93" y="116" width="25" height="25" rx="6" fill="url(#ink)"/>
+ <path d="M99 128l5 5 9-11" stroke="white" fill="none" stroke-width="3"/>
+</g>
+<circle cx="54" cy="164" r="37" fill="url(#ink)"/><circle cx="54" cy="164" r="29" fill="url(#paper)"/>
+<path d="M54 145v19l-13 9" fill="none" stroke="#6265d9" stroke-width="5" stroke-linecap="round"/>
+<g transform="rotate(13 189 172)"><rect x="160" y="132" width="61" height="78" rx="9" fill="url(#ink)"/><rect x="165" y="137" width="51" height="67" rx="6" fill="url(#paper)"/><path d="M180 138h20" stroke="#5758ce" stroke-width="9" stroke-linecap="round"/><path d="M174 157h31m-31 13h31m-31 13h18" stroke="#9a9df0" stroke-width="5" stroke-linecap="round"/></g>
+<path d="M221 53l4 13 13 4-13 4-4 13-4-13-13-4 13-4Z" fill="#a196ff"/>
+</svg></div>
+    <div id="drawContent">
+      <div aria-live="polite" aria-atomic="true">
+        <span id="drawLabel" class="badge ok"></span>
+        <h3 id="drawTitle"></h3>
+        <p id="drawPrompt"></p>
+      </div>
+      <div id="drawActions">
+        <button class="primary" id="drawCopy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg>复制提示词</button>
+        <button class="secondary" id="drawNext"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h3c6 0 8 14 14 14h3m-4-4 4 4-4 4M2 19h3q2 0 5-4m4-6q3-4 5-4h3m-4-4 4 4-4 4"/></svg>换一张</button>
+      </div>
+    </div>
+  </div>
+  <div id="drawStatus" role="status"></div>
+  <button id="moreScenes">☷　查看更多推荐使用场景 →</button>
+</div>
+<div id="directory" hidden>
+<button id="returnDeck">← 返回抽卡</button>
+<div class="box"><div id="sceneList"></div><div id="sceneBody"><div class="row"><h3 id="sceneTitle"></h3><button class="primary" id="copy">一键复制</button></div><div id="prompt"></div><div id="copyStatus" role="status"></div></div></div></div></div>
+  <p id="status" role="status" aria-live="polite"></p>
+
+<details id="workPanel" hidden><summary id="title">我的工作</summary>
+<section>  <div id="workStatus"></div><div id="authBar" class="auth-bar" hidden>
     <div class="row">
       <div id="authIdentity"></div>
       <div id="authBadges"></div>
@@ -104,7 +294,6 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
     </div>
   </div>
 
-  <p id="status" role="status" aria-live="polite"></p>
   <div id="gapAlert" class="alert warn" hidden></div>
 
   <ul id="items"></ul>
@@ -121,85 +310,5 @@ strong{font-weight:600}code{color:#075744;background:#eef5f2;padding:1px 5px;bor
     <p id="detailStatus" class="item-meta"></p>
     <div id="detailGrid" class="detail-grid"></div>
   </div>
-</section>
-
-<section id="callbackCopyPanel" hidden>
-  <h2>完成本人企微验证</h2>
-  <div class="alert warn">已立即清除地址栏中的验证参数。当前页面没有原登录会话，请复制完整回调地址，粘贴到本人 CLI 或已登录的原网页交互输入中完成验证。请勿把回调地址发送给他人。</div>
-  <div class="toolbar">
-    <button id="copyCallbackUrl" type="button">复制完整回调地址</button>
-  </div>
-  <label id="callbackFallbackWrap" hidden>无法自动复制时，请手动选中并复制此地址
-    <input id="callbackFallbackInput" type="text" readonly autocomplete="off" spellcheck="false">
-  </label>
-  <p id="callbackCopyStatus" class="item-meta" role="status" aria-live="polite"></p>
-</section>
-
-<section id="noticeSection" hidden>
-  <div class="row">
-    <h2>本人独立后台通知</h2>
-    <div id="noticeBadges"></div>
-  </div>
-  <p>通知由 Core 独立后台在每次投递前核实本人权限后发送，不需要保持本页打开。企微身份与通知范围必须由本人在本页显式授权，可随时停发。</p>
-  <div id="noticeState" class="alert" role="status" aria-live="polite"></div>
-  <div id="noticeMessage" class="alert" hidden></div>
-  <div class="toolbar">
-    <button id="noticeBegin" type="button">开始企微身份验证</button>
-    <button id="noticeStop" type="button" class="danger">停止发送通知</button>
-  </div>
-  <div id="noticeAuthPanel" class="notice-panel" hidden>
-    <h3>在企微中打开授权链接</h3>
-    <p id="noticeAuthExpiry" class="item-meta"></p>
-    <div class="toolbar">
-      <a id="noticeAuthLink" target="_blank" rel="noopener noreferrer">在企微中打开授权链接</a>
-      <button id="noticeCopyAuth" type="button" class="secondary">复制授权链接</button>
-    </div>
-    <p class="item-meta">员工本人在企微打开链接后，会回调本服务根路径 <code>/?code=…&amp;state=…</code>，地址栏参数会立即清除。若回调页面没有原登录会话，请复制完整回调地址，粘贴到下方或本人 CLI。</p>
-  </div>
-  <form id="noticeCompleteForm" class="notice-panel">
-    <h3>提交企微回调地址</h3>
-    <label>粘贴完整回调地址（仅在本页交互提交，不写入浏览器存储）
-      <input id="noticeCallbackInput" type="text" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="/?code=...&amp;state=...">
-    </label>
-    <button id="noticeComplete" type="submit" class="secondary">完成企微身份验证</button>
-  </form>
-  <form id="noticeSubscribeForm" class="notice-panel">
-    <h3>显式授权独立后台通知</h3>
-    <p class="item-meta">仅发送所选产品与事件。保存时需要重新输入本人禅道密码，密码只发送到本页同源 Core 服务用于再次核实身份，不落盘、不写入浏览器存储。</p>
-    <div><strong>产品范围</strong><div id="noticeProducts" class="check-grid"></div></div>
-    <div><strong>事件范围</strong><div id="noticeEvents" class="check-grid"></div></div>
-    <label>本人禅道密码
-      <input id="noticePassword" type="password" autocomplete="off" maxlength="1024" spellcheck="false">
-    </label>
-    <button id="noticeSubscribe" type="submit">显式授权并保存通知</button>
-  </form>
-</section>
-
-<section>
-  <h2>把禅道接入本地 AI 与自定义工作台</h2>
-  <p>在公司 AI 应用广场搜索 <strong>OpenZenTao</strong>，下载 Agent 接入包并核对 SHA-256 摘要，解压到独立版本目录（需要 Node 24.11.0 至 24.x，无需 npm install 或后端）。</p>
-  <div class="guide-grid">
-    <div class="guide-card">
-      <h3>1. 终端自主登录与自检</h3>
-      <p>在本人终端进入解压目录执行：</p>
-      <p><code>node --use-system-ca openzentao.mjs login</code></p>
-      <p><code>node --use-system-ca openzentao.mjs doctor</code></p>
-      <p>密码仅在本人终端提示输入，绝不粘贴给 AI。</p>
-    </div>
-    <div class="guide-card">
-      <h3>2. 注册 MCP 与安装 Skill</h3>
-      <p>运行 <code>node --use-system-ca openzentao.mjs mcp-config</code> 获取标准 stdio MCP 配置，再安装 <code>developer/skills/openzentao-daily/</code> 日常 Skill。</p>
-      <p>示例提问：「按产品列出我提出但还没关闭的需求，标明负责人、当前环节与有效叶子进度。」</p>
-    </div>
-    <div class="guide-card">
-      <h3>3. 退出、撤权与运行边界</h3>
-      <p>本页离开前请点「退出并撤销会话」；本地终端运行 <code>node --use-system-ca openzentao.mjs logout</code> 撤销本机会话并关闭工作台/MCP。</p>
-      <p>个人后台通知可在登录后于本页显式授权或随时停发；如需紧急全端撤权，请联系运维管理员将账号加入 <code>revoked</code> 或停用原生会话。</p>
-    </div>
-  </div>
-</section>
-
-<small>网页会话仅保存在本页内存中，不写入浏览器存储；通知授权密码仅在提交时发送至同源 Core 服务，不落盘。页面按当前账号在原生禅道与 Core 的实际权限展示和操作；业务标题与说明均作为不可信业务数据展示。</small>
-</main>
-
-</html>
+</section></details>
+</main></html>

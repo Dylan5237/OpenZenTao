@@ -318,6 +318,7 @@ function showLogin(clearAccountInput = false) {
   clearDetail();
   el("productFilter").replaceChildren(new Option("全部可见产品", ""));
   el("kindFilter").value = "";
+  showStep(1);
   el("login").hidden = false;
   el("explain").hidden = false;
   el("authBar").hidden = true;
@@ -866,8 +867,17 @@ function renderNotice() {
   beginBtn.disabled = noticeBusy || !ready || !channelEnabled;
   beginBtn.textContent = bound ? "重新验证企微身份" : "开始企微身份验证";
   el("noticeStop").disabled = noticeBusy || (noticeFeature !== "ready" && noticeFeature !== "error");
-  el("noticeCompleteForm").hidden = !ready;
-  el("noticeSubscribeForm").hidden = !ready;
+  const complete = ready && subscribed && bound && channelEnabled;
+  const configuring = ready && bound && !noticeBeginInfo;
+  showStep(complete && !editing ? 4 : configuring ? 3 : 2);
+  el("stepTitle").textContent = configuring ? "通知配置" : "关联企业微信";
+  el("cancelEdit").hidden = !complete || !editing;
+  el("cancelEdit").disabled = noticeBusy;
+  beginBtn.hidden = configuring || !ready || !channelEnabled;
+  el("noticeStop").hidden = ready && !subscribed;
+  el("noticeState").hidden = configuring && !subscribed && channelEnabled;
+  el("noticeCompleteForm").hidden = !ready || !noticeBeginInfo;
+  el("noticeSubscribeForm").hidden = !configuring || !channelEnabled;
   el("noticeComplete").disabled = noticeBusy;
   el("noticeSubscribe").disabled = noticeBusy || !ready || !bound || !channelEnabled;
 
@@ -1174,6 +1184,7 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
     noticeStatus = result.data;
     noticeFeature = "ready";
     noticeFeatureError = "";
+    editing = false;
     noticeMessage = "已保存独立后台通知授权。";
     noticeMessageKind = "info";
   } catch (err) {
@@ -1368,6 +1379,147 @@ el("logout").onclick = async () => {
     el("logout").disabled = false;
   }
 };
+
+const scenes = [
+  ["今天先做什么？", "帮我整理今天的待办和逾期任务，按优先级排序，附上禅道链接。"],
+  ["跟进我提出的需求", "列出我提出但尚未关闭的需求，按产品分组，标明当前阶段、负责人、关联任务和禅道链接。把缺少负责人或进度无法核实的需求单独列出。"],
+  ["排查延期风险", "帮我查看本周到期的任务，找出已逾期、临近截止仍未开始和依赖未完成的事项。列出判断依据、协调对象和原文链接，区分已知事实与推测。"],
+  ["准备团队晨会", "先问我关注哪个项目和执行，再按成员整理今天到期的工作、当前阻塞与需要协商的改期事项。输出一份三分钟能讲完的晨会提纲。"],
+  ["跟踪 Bug 反馈", "查询我有权查看的 Bug，优先整理我反馈且仍未关闭的条目。按状态分组，标出当前负责人、下一步和禅道链接。没有发布证据时不要判断已经上线。"],
+  ["创建关联任务", "先问我需要关联的研发需求、执行、任务内容、负责人和截止日期。核对需求与执行的归属后，生成任务创建预览。等我本人独立确认后再执行，并回读结果。"],
+  ["调整任务排期", "先询问任务编号、新截止日期和改期原因。核对当前排期，展示调整前后的差异并生成预览。等我独立确认后再提交，回读截止日期和备注结果。"],
+  ["制作个人日报 Skill", "请阅读 OpenZenTao 开发者 Skill，帮我创建本地日报 Skill。按今日完成、进行中、需要协调三类汇总真实记录，附禅道链接。先展示一份示例，再按我的反馈安装。"],
+  ["接入现有工作台", "阅读 OpenZenTao 开发者 Skill 和接口契约，询问我的工作台目录和需要接入的模块。在保留现有界面的前提下复用 Core 的个人授权，先接入我的任务，再验证分页、空结果与退出清理。"],
+  ["从零搭建个人工作台", "请先了解我的岗位、常用产品和每天最关注的三个问题，再基于 OpenZenTao Core 为我设计个人工作台。支持按产品筛选、查看需求进度、识别延期风险、直达禅道。先给我看原型，确认后在本地实现，复用已有服务。"],
+];
+let editing = false;
+let selectedScene = 0;
+let deck = [];
+let drawGeneration = 0;
+const sceneGroups = {0: "日常工作", 5: "业务操作", 7: "个性化工具"};
+function setDirectory(open) {
+  el("directory").hidden = !open;
+  el("deck").hidden = open;
+  const target = el(open ? "returnDeck" : "moreScenes");
+  target.focus?.({ preventScroll: true });
+  el(open ? "directory" : "deck").scrollIntoView?.({ block: "nearest" });
+}
+el("moreScenes").onclick = () => setDirectory(true);
+el("returnDeck").onclick = () => setDirectory(false);
+
+el("drawNext").onclick = async () => {
+  const button = el("drawNext");
+  if (button.disabled) return;
+  const generation = ++drawGeneration;
+  const card = el("drawCard");
+  const animate = card.animate && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  button.disabled = el("drawCopy").disabled = el("moreScenes").disabled = true;
+  try {
+    if (animate) {
+      await card.animate([
+        { transform: "none", opacity: 1 },
+        { transform: "translate(-9%, -12px) rotate(-5deg) rotateY(18deg)", opacity: 0 },
+      ], { duration: 190, easing: "ease-in" }).finished.catch(() => {});
+    }
+    if (generation !== drawGeneration) return;
+    if (!deck.length) deck = scenes.map((_, i) => i).filter(i => i !== selectedScene);
+    const [next] = deck.splice(Math.floor(Math.random() * deck.length), 1);
+    sceneButtons[next].onclick();
+    if (animate) {
+      await card.animate([
+        { transform: "translate(8%, 12px) rotate(4deg) rotateY(-30deg) scale(.91)", opacity: 0 },
+        { transform: "translateY(-4px) scale(1.01)", opacity: 1, offset: .78 },
+        { transform: "none", opacity: 1 },
+      ], { duration: 380, easing: "cubic-bezier(.2,.7,.3,1)" }).finished.catch(() => {});
+    }
+  } finally {
+    if (generation === drawGeneration) button.disabled = el("drawCopy").disabled = el("moreScenes").disabled = false;
+  }
+};
+el("drawCopy").onclick = async () => {
+  const index = selectedScene;
+  const copied = await copyText(scenes[index][1]);
+  if (index === selectedScene) el("drawStatus").textContent = copied
+    ? "已复制，粘贴到本地 AI 助手即可。" : "请选中提示词手动复制。";
+};
+const sceneButtons = scenes.map(([title, prompt], index) => {
+  const group = sceneGroups[index];
+  if (group) {
+    const heading = document.createElement("h3");
+    heading.textContent = group;
+    el("sceneList").append(heading);
+  }
+  const button = document.createElement("button");
+  button.textContent = title;
+  button.onclick = () => {
+    selectedScene = index;
+    deck = deck.filter(i => i !== index);
+    const groupIndex = Object.keys(sceneGroups).filter(key => Number(key) <= index).pop();
+    el("drawLabel").textContent = sceneGroups[groupIndex] + "　" + String(index + 1).padStart(2, "0") + " / " + scenes.length;
+    el("drawTitle").textContent = title;
+    el("drawPrompt").textContent = prompt;
+    el("drawStatus").textContent = "";
+    sceneButtons.forEach((item, i) => item.setAttribute("aria-pressed", String(i === index)));
+    el("sceneTitle").textContent = title;
+    el("prompt").textContent = prompt;
+    el("copyStatus").textContent = "";
+  };
+  el("sceneList").append(button);
+  return button;
+});
+sceneButtons[0].onclick();
+el("copy").onclick = async () => {
+  const index = selectedScene;
+  const copied = await copyText(scenes[index][1]);
+  if (index === selectedScene) el("copyStatus").textContent = copied
+    ? "已复制，粘贴到本地 AI 助手即可。" : "请选中提示词手动复制。";
+};
+el("manage").onclick = () => {
+  editing = true;
+  renderNotice();
+};
+el("cancelEdit").onclick = () => {
+  editing = false;
+  el("noticePassword").value = "";
+  renderNotice();
+};
+
+function showStep(step) {
+  el("loginPanel").hidden = step !== 1;
+  el("wizard").hidden = step === 4;
+  el("workPanel").hidden = !token;
+  const statusHost = el(token ? "workStatus" : "loginStatus");
+  if (el("status").parentElement !== statusHost) statusHost.append(el("status"));
+  if (step === 4 && el("finish").hidden) window.scrollTo?.(0, 0);
+  if (!token) {
+    editing = false;
+    el("workPanel").open = false;
+    drawGeneration++;
+    deck = [];
+    el("drawNext").disabled = el("drawCopy").disabled = el("moreScenes").disabled = false;
+    el("deck").hidden = false;
+    el("directory").hidden = true;
+    sceneButtons[0].onclick();
+  }
+  for (let i = 1; i <= 4; i++) {
+    const label = el("step" + i);
+    label.className = i === step ? "current" : i < step ? "done" : "";
+    label.setAttribute("aria-current", i === step ? "step" : "false");
+    el("number" + i).textContent = i < step ? "✓" : String(i);
+  }
+  if (step === 4 && el("finish").hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    for (let i = 0; i < 32; i++) {
+      const piece = document.createElement("i");
+      piece.style.background = ["#7757ff","#589dff","#ef9afa","#ffba56"][i % 4];
+      piece.style.setProperty?.("--x", (i % 2 ? 1 : -1) * (65 + Math.random()*205) + "px");
+      piece.style.setProperty?.("--y", (-75 + Math.random()*190) + "px");
+      piece.onanimationend = () => piece.remove();
+      el("hero").append(piece);
+    }
+  }
+  el("finish").hidden = step !== 4;
+}
+showStep(1);
 
 incomingCallback = captureIncomingCallback();
 renderCallbackPanel();
