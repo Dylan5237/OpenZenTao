@@ -1550,6 +1550,10 @@ function showStep(step) {
       el("hero").append(piece);
     }
   }
+  el("welcomeStatus").textContent = noticeStatus?.welcome === "accepted"
+    ? "企微已受理开通消息，请到企业微信「禅道应用」确认是否收到。"
+    : noticeStatus?.welcome ? "订阅已保存，开通消息暂未确认送达。无需重复开通。"
+    : "企微通知已开通，关闭网页后也能收到你订阅的提醒。";
   el("finish").hidden = step !== 4;
 }
 showStep(1);

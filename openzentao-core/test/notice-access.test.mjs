@@ -56,8 +56,14 @@ test("employee production routes bind, opt in, survive logout and restart, then 
    access:{origin:"https://core.example.org",ttlSeconds:600,accounts:"native-employees",revoked:[],reads:["task","product"],readOnly:true},
    channel:"wecom",personalNotice:true});
  write(join(dir,"wecom.json"),{version:1,channel:"wecom",app:{corpId:"testcorp",agentId:100001,workbenchUrl:"https://core.example.org/"},
-   recipients:[{account:"alice",externalId:"employee",productIds:[1],events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]}],limits:demoSettings().limits});
- global.fetch=async url=>{
+   recipients:[{account:"alice",externalId:"employee",productIds:[1],events:["task_assigned","task_due","task_overdue","task_today","task_digest","task_rescheduled"]}],schedule:{defaults:{quiet:null}},limits:demoSettings().limits});
+ let posts=0;
+ global.fetch=async (url,init)=>{
+   if(new URL(url).pathname==="/cgi-bin/message/send"){
+     posts++;
+     assert.equal(JSON.parse(init.body).touser,"employee");
+     return Response.json({errcode:0,msgid:"welcome123"});
+   }
    const path=new URL(url).pathname;
    if(path==="/cgi-bin/gettoken")return Response.json({errcode:0,access_token:"mocked-access-token",expires_in:7200});
    if(path==="/cgi-bin/auth/getuserinfo")return Response.json({errcode:0,userid:"employee"});
@@ -80,12 +86,16 @@ test("employee production routes bind, opt in, survive logout and restart, then 
  const {authorizationUrl}=await call("begin");
  const state=new URL(authorizationUrl).searchParams.get("state");
  assert.equal((await call("complete",{state,code:"fixturecode"})).bound,true);
- assert.equal((await call("subscribe",{events:["task_due"],productIds:[1]})).subscribed,true);
+ const scope={events:["task_due"],productIds:[1]};
+ assert.equal((await call("subscribe",scope)).welcome,"accepted");
+ assert.equal((await call("subscribe",scope)).subscribed,true);
+ assert.equal(posts,1);
  await service.sessions.invoke("logout",{},token);
  service.app.close();service=undefined;
  token=await start();
  assert.equal((await call("status")).subscribed,true);
  assert.equal((await call("subscribe",{events:["task_due"],productIds:[1],password:"fixture"})).subscribed,true);
+ assert.equal(posts,1);
  const before=service.gateway.read;
  service.gateway.read=async()=>{const {expired}=await import("../dist/core/errors.js");expired()};
  const unavailable=await service.app.invoke("notice_status",{},token);

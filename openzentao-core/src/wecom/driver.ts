@@ -543,6 +543,18 @@ class WecomAppDriver implements Transport {
     }
   }
 
+  async welcome(account:string, recipient:string, products:number, events:number, reserve:()=>boolean) {
+    const secret=this.readSecret();
+    if(!secret) return failed("invalid_secret",false);
+    const token=await this.obtainToken(secret);
+    if(!token.ok) return token.receipt;
+    if(this.readSecret()!==secret || parseAllowlist(this.allowlist()).get(account)!==recipient || !reserve())
+      return failed("authorization_changed",false);
+    const content="**OpenZenTao · 个人通知已开通**\n\n你已订阅 "+products+" 个产品、"+events+" 类提醒。收到这条消息，说明企业微信通知已打通。\n\n关闭网页后，你仍会收到提醒。\n\n[管理通知]("+this.workbenchBase+")";
+    return (await this.postPayload(token.token,{touser:recipient,agentid:this.agentId,msgtype:"markdown",
+      markdown:{content},enable_duplicate_check:1,duplicate_check_interval:1800})).receipt;
+  }
+
   async send(message: OutgoingMessage): Promise<TransportReceipt> {
     if (message === null || typeof message !== "object") {
       return failed("invalid_message", false);
@@ -671,6 +683,7 @@ class WecomAppDriver implements Transport {
 
 /** Real WeCom self-built app driver. The app token stays in this process. */
 export function createAppDriver(options: AppDriverOptions): Transport & {
+  welcome: WecomAppDriver["welcome"];
   verifyMember(code: string, assertCurrent: () => void): Promise<string>;
 } {
   return new WecomAppDriver(options);
