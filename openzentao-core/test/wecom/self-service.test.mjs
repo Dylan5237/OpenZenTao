@@ -64,6 +64,11 @@ function fixture(t) {
       rows.get(viewer).push(task);
       return task;
     },
+    feedback(viewer, id, productId) {
+      rows.get(viewer).push({ kind: "bug", id, productId, title: "未核准原文", status: "active", assignedTo: null,
+        openedBy: "reporter", revision: "bug-v1", allowed: [], gaps: [], storyId: null, taskId: null, severity: 2,
+        resolution: null, resolvedBuildId: null, feedbackBy: "approved-alias", openedAt: now });
+    },
     async bind(user, id) {
       const { authorizationUrl } = fixture.service.beginBinding(user, fixture.snapshot(user.account), {});
       const state = new URL(authorizationUrl).searchParams.get("state");
@@ -244,6 +249,51 @@ test("每日多产品汇总逐条给出原生链接", async t => {
   const content = w.posts[0].markdown.content;
   assert.match(content, /任务日报/);
   for (const id of [21, 22]) assert.ok(content.includes(nativeOrigin + "/index.php?m=task&f=view&taskID=" + id));
+});
+
+test("有可信映射、产品和反馈授权的进件才发受理通知", async t => {
+  const w = fixture(t);
+  w.settings.feedbackProducts = [{ productId: 1, name: "示例产品" }];
+  w.settings.recipients = [{
+    account: "alice", externalId: "wx-alice", productIds: [1], events: ["bug_accepted"],
+    feedback: { verifiedAliases: ["approved-alias"], validUntil: w.now() + day },
+  }];
+  const user = w.user("alice", [1, 2]);
+  await w.bind(user, "wx-alice");
+  w.subscribe(user, [1], ["bug_accepted"]);
+  assert.equal((await w.channel.tick()).sent, 0);
+  w.advance(minute);
+  w.feedback("alice", 101, 1);
+  w.feedback("alice", 102, 2);
+  const result = await w.channel.tick();
+  assert.equal(result.accepted, 1, JSON.stringify(result));
+  const content = w.posts[0].markdown.content;
+  assert.ok(content.includes(nativeOrigin + "/index.php?m=bug&f=view&bugID=101"));
+  assert.doesNotMatch(content, /bugID=102|未核准原文|approved-alias/);
+  w.settings.recipients = [];
+  assert.equal(w.service.status(user, w.snapshot("alice"), {}).bound, false);
+});
+
+test("个人通道在静默期保留消息并继续使用应用限额", async t => {
+  const w = fixture(t);
+  w.time(Date.UTC(2026, 11, 16, 11, 59));
+  w.settings.limits.quota.max = 1;
+  const user = w.user("alice", [1]);
+  await w.bind(user, "wx-alice");
+  w.subscribe(user, [1]);
+  await w.channel.tick();
+  w.advance(2 * minute);
+  w.task("alice", 25, 1);
+  const quiet = await w.channel.tick();
+  assert.equal(quiet.generated, 1);
+  assert.equal(quiet.sent, 0);
+  w.time(Date.UTC(2026, 11, 17, 0, 31));
+  assert.equal((await w.channel.tick()).accepted, 1);
+  w.advance(minute);
+  w.task("alice", 26, 1);
+  const limited = await w.channel.tick();
+  assert.equal(limited.sent, 0);
+  assert.equal(limited.status, "stopped");
 });
 
 test("停订无需原生读取，也会拦截取应用令牌期间尚未发出的消息", async t => {

@@ -326,8 +326,12 @@ export class Wecom implements Channel {
   recoverInterrupted(): { unknown: number; released: number } {
     let unknown = 0;
     let released = 0;
-    const settings = this.currentSettings();
-    if (!settings || settings.channel === "disabled") return {unknown, released};
+    const current = this.currentSettings();
+    if (!current) return {unknown, released};
+    // A restart during an emergency stop must still settle claims from the pinned app.
+    const settings: Settings = this.selfService && current.channel === "disabled" && current.app
+      ? { ...current, channel: "wecom" } : current;
+    if (settings.channel === "disabled") return {unknown, released};
     this.store.transaction(() => {
       const rows = this.store.db.prepare(
         `SELECT * FROM wecom_messages WHERE claim_id IS NOT NULL AND claim_id <> ''

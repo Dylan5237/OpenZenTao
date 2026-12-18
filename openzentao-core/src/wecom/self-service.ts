@@ -130,11 +130,11 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
   function policy(): NoticePolicy {
     const access = accessPolicy();
     const live = selfServiceSettingsSchema.parse(options.settings());
-    if (live.channel === "simulated" || (live.channel === "wecom" && digest(live.app) !== appConfig) ||
+    if (live.channel === "simulated" || (live.app && digest(live.app) !== appConfig) ||
         live.limits.quota.max === "unlimited") changed();
     const mappings = parseAllowlist(live.recipients.map(r => ({ account: r.account, recipient: r.externalId })));
     return {
-      access, settings: live,
+      access, settings: { ...live, app },
       trusted: new Map(live.recipients.map(r => [r.account, r])),
       owners: new Map([...mappings].map(([account, id]) => [memberId(id), account])),
     };
@@ -286,7 +286,11 @@ export function openSelfServiceWecom(options: SelfServiceWecomOptions) {
             (current?.app_key === appKey && memberId(current.external_id) !== memberId(externalId) && !trusted)) {
           throw mappingConflict();
         }
-        if (validBinding(live, current) && memberId(current.external_id) === memberId(externalId)) return;
+        if (validBinding(live, current) && memberId(current.external_id) === memberId(externalId)) {
+          store.db.prepare("UPDATE wecom_employee_subscriptions SET verified_at=?, trusted=? WHERE account=?")
+            .run(now(), Number(!!trusted), user.account);
+          return;
+        }
         store.db.prepare(`INSERT INTO wecom_employee_subscriptions VALUES (?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(account) DO UPDATE SET external_id=excluded.external_id, app_key=excluded.app_key,
           trusted=excluded.trusted, verified_at=excluded.verified_at, generation=excluded.generation, subscription=NULL`)
