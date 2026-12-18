@@ -322,6 +322,7 @@ function showLogin(clearAccountInput = false) {
   el("authBar").hidden = true;
   el("controls").hidden = true;
   el("sessionActions").hidden = true;
+  el("recheck").hidden = false;
   el("logout").hidden = true;
   el("next").hidden = true;
   el("title").textContent = "查看我的工作";
@@ -355,8 +356,29 @@ function updateViewTabs() {
   el("kindWrap").hidden = !isWork;
 }
 
-function handleAuthRevoked(err) {
+async function handleAuthRevoked(err) {
+  const prior = token;
   showLogin(false);
+  const clearedEpoch = epoch;
+  if (prior) {
+    el("login").hidden = true;
+    const local = await post("/v1/notice_session", {}, { auth: prior }).catch(() => null);
+    if (epoch !== clearedEpoch) return;
+    el("login").hidden = false;
+    if (local?.data?.canStop === true) {
+      token = prior;
+      el("login").hidden = true;
+      el("explain").hidden = true;
+      el("sessionActions").hidden = false;
+      el("logout").hidden = false;
+      el("recheck").hidden = true;
+      el("status").textContent = "禅道授权无法核实，已清除业务数据。仍可停止通知或退出，退出后可重新登录。";
+      noticeFeature = "error";
+      noticeFeatureError = "仅保留停发和退出功能。";
+      renderNotice();
+      return;
+    }
+  }
   el("status").textContent =
     err.code === "AUTH_CHANGED"
       ? `授权已变更或已被撤权（AUTH_CHANGED${err.opId ? `，opId: ${err.opId}` : ""}），已清除本页全部数据，请重新登录。`
@@ -374,7 +396,7 @@ async function loadIdentityAndProducts(expectedEpoch) {
 
   for (const res of [whoRes, capRes, prodRes]) {
     if (res.status === "rejected" && (res.reason?.code === "UNAUTHORIZED" || res.reason?.code === "AUTH_CHANGED")) {
-      handleAuthRevoked(res.reason);
+      await handleAuthRevoked(res.reason);
       return false;
     }
   }
@@ -475,7 +497,7 @@ async function openItemDetail(kind, id, productId) {
   } catch (err) {
     if (err?.name === "AbortError" || epoch !== currentEpoch) return;
     if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     el("detailStatus").textContent = formatErrorHint(err.code, err.opId);
@@ -623,7 +645,7 @@ async function query(reset = false) {
   } catch (err) {
     if (err?.name === "AbortError" || epoch !== currentEpoch) return;
     if (err.code === "UNAUTHORIZED" || err.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     clearList();
@@ -929,7 +951,7 @@ async function loadNoticeStatus(expectedEpoch) {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     if (err?.code === "UNSUPPORTED") {
@@ -978,7 +1000,7 @@ async function handleIncomingCallback() {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     noticeMessage = formatErrorHint(err?.code, err?.opId);
@@ -1033,7 +1055,7 @@ el("noticeBegin").onclick = async () => {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     noticeMessage = formatErrorHint(err?.code, err?.opId);
@@ -1080,7 +1102,7 @@ el("noticeCompleteForm").onsubmit = async (event) => {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     noticeMessage = formatErrorHint(err?.code, err?.opId);
@@ -1151,7 +1173,7 @@ el("noticeSubscribeForm").onsubmit = async (event) => {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     noticeMessage = formatErrorHint(err?.code, err?.opId);
@@ -1180,6 +1202,11 @@ el("noticeStop").onclick = async () => {
       throw Object.assign(new Error("INVALID_RESPONSE"), { code: "INVALID_RESPONSE", opId: result?.opId });
     }
     noticeBeginInfo = null;
+    if (!account) {
+      noticeMessage = "已停止发送通知。";
+      noticeMessageKind = "info";
+      return;
+    }
     try {
       const refreshed = await fetchNoticeStatus(expectedEpoch);
       if (epoch !== expectedEpoch) return;
@@ -1212,7 +1239,7 @@ el("noticeStop").onclick = async () => {
   } catch (err) {
     if (epoch !== expectedEpoch) return;
     if (err?.code === "UNAUTHORIZED" || err?.code === "AUTH_CHANGED") {
-      handleAuthRevoked(err);
+      await handleAuthRevoked(err);
       return;
     }
     noticeMessage = formatErrorHint(err?.code, err?.opId);

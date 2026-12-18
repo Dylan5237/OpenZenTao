@@ -982,11 +982,14 @@ test("旧会话在途的停发请求在每次 await 后都被丢弃", async () =
 for (const statusCode of [401,503]) test("通知状态读取故障时有效本人会话仍可调用停发 "+statusCode, async () => {
   const token = "C".repeat(40);
   let statusAvailable = false;
+  let nativeDown = false;
   const stopCalls = [];
   const harness = createHarness({
     url: "https://core.example.test/",
     fetchImpl: async (call) => {
       if (call.path === "/session/login") return ok({ account: call.body.account, token, expiresAt: Date.now() + 3600_000 });
+      if (call.path === "/v1/notice_session") return ok({canStop:true});
+      if (nativeDown && call.path === "/v1/whoami") return apiError("UNAUTHORIZED",401);
       if (call.path === "/v1/whoami") return ok({ account: "carol", expiresAt: Date.now() + 3600_000, mode: "production" });
       if (call.path === "/v1/capabilities") {
         return ok({
@@ -1024,6 +1027,13 @@ for (const statusCode of [401,503]) test("通知状态读取故障时有效本�
     assert.match(harness.elements.get("noticeState").textContent, /通知状态暂不可用/);
     assert.equal(harness.elements.get("noticeStop").disabled, false);
 
+    if(statusCode===401){
+      nativeDown=true;
+      await harness.elements.get("recheck").onclick();
+      assert.equal(harness.elements.get("noticeSection").hidden,false);
+      assert.equal(harness.elements.get("controls").hidden,true);
+      assert.equal(harness.elements.get("noticeStop").disabled,false);
+    }
     await harness.elements.get("noticeStop").onclick();
     assert.equal(stopCalls.length, 1);
     assert.deepEqual(stopCalls[0].body, {});
@@ -1035,7 +1045,7 @@ for (const statusCode of [401,503]) test("通知状态读取故障时有效本�
     statusAvailable = true;
     await harness.elements.get("noticeStop").onclick();
     assert.equal(stopCalls.length, 2);
-    assert.match(harness.elements.get("noticeState").textContent, /企微身份已验证，尚未授权通知/);
+    assert.match(harness.elements.get("noticeState").textContent, nativeDown ? /仅保留停发和退出功能/ : /企微身份已验证，尚未授权通知/);
     assert.equal(harness.elements.get("noticeMessage").textContent, "已停止发送通知。");
   } finally {
     harness.restore();

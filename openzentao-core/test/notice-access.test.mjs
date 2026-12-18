@@ -89,6 +89,8 @@ test("employee production routes bind, opt in, survive logout and restart, then 
  service.gateway.read=async()=>{const {expired}=await import("../dist/core/errors.js");expired()};
  const unavailable=await service.app.invoke("notice_status",{},token);
  assert.equal(unavailable.status,503);
+ assert.equal((await call("session")).canStop,true);
+ assert.equal((await service.app.invoke("notice_session",{},"invalid")).status,401);
  assert.equal(unavailable.body.error.code,"UPSTREAM_UNAVAILABLE");
  assert.equal((await call("stop")).stopped,true);
  service.gateway.read=before;

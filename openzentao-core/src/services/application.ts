@@ -80,7 +80,7 @@ export class Application {
     try {
       const binding=this.auth.bind(token), p=binding.principal;
       actor=p.account;owner=p.sessionId;
-      if(this.personalNotice && /^notice_(status|begin|complete|subscribe|stop)$/.test(name)){
+      if(this.personalNotice && /^notice_(session|status|begin|complete|subscribe|stop)$/.test(name)){
         const data=await this.personalNotice(name,raw,token);
         this.store.audit(this.auth.time(),actor,name,opId,"ok");
         return {status:200,body:{ok:true,data,opId,untrusted:true,gaps:[],completeness:"complete"}};

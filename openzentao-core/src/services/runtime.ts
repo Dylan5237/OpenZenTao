@@ -91,6 +91,11 @@ export function openService(dir:string) {
         const user=sessions.access().users.find(u=>u.tokenHash===hash(token));
         if(!user)changed();
         check();
+        if(name==="notice_session"){
+          if(!raw || typeof raw!=="object" || Array.isArray(raw) || Object.keys(raw).length)
+            throw new BztError("INVALID_INPUT","此操作不接受参数",400);
+          return {canStop:true};
+        }
         if(name==="notice_stop"){
           pending.delete(p.account);
           return store.transaction(()=>{
